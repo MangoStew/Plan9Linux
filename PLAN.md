@@ -1,6 +1,6 @@
-# Plan9Linux — system plan
+# Plan9Linux: system plan
 
-Status: experimental. Language: Go. Wire protocol and auth: same as 9front.
+Status: experimental; §5 says what is done. Language: Go. Wire protocol and auth: same as 9front.
 
 `README.org` describes the device vision: camera, screen, mic and so on as
 9P files. This file plans the core those devices plug into:
@@ -31,9 +31,8 @@ Decisions:
   the reference client implementation to port.
   - Go's `crypto/tls` has no PSK support, so we need a minimal TLS 1.2 PSK
     implementation with the cipher suite 9front uses.
-  - This is the biggest interop chunk of work.
-- Linux↔Linux links can use the same dp9ik/TLS path. Until that exists,
-  9P over SSH/WireGuard (as in README) is the stopgap.
+  - This was the biggest interop chunk of work (done, step 3).
+- Linux↔Linux links use the same dp9ik/TLS path.
 
 How remote 9P reaches the kernel: v9fs can't authenticate. So **p9d is
 always the network endpoint**:
@@ -55,17 +54,18 @@ p9d (per user, unprivileged)              p9mountd (root, tiny, audited)
 ├─ listener: rcpu/rexport on :17019
 └─ exports policy (~/.config/p9/exports)
 
-cmd tools: rfork bind mount unmount ns newns import exportfs srv
+p9 (one program, by its name): rfork newns bind mount unmount ns import rexport rcpu
 ```
 
 Go layout:
 
 ```
-cmd/p9d  cmd/p9mountd  cmd/{rfork,bind,mount,unmount,ns,newns,import}
+cmd/        p9d p9mountd p9, and p9wm p9msg p9mcp
 proto/      9P2000 message codec (own; ~13 message types, needs exact Tflush semantics)
 srv9p/      server framework: fid table, blocking reads, flush/cancel
-dev/net dev/srv dev/proc dev/cons dev/env dev/union
-auth/dp9ik  auth/tlspsk  auth/factotum
+client9p/   client
+dev/        ipnet (/net) ufs export union remote proc sd media
+internal/   dp9ik ed448pak tlspsk ccpoly rcscript mountapi fdmsg
 ```
 
 Use our own 9P codec rather than a library: `hugelgupf/p9` is
@@ -193,9 +193,8 @@ unprivileged user, while the user controls what is shared.
      (`guix-tools.scm`). In strict mode it trusts only a store-built p9d.
    - Nested `rfork` creates only a new mount namespace, never a new user
      namespace: inherited mounts would otherwise be locked.
-   - Not done yet: installing the Shepherd service
-     (`etc/p9mountd-service.scm`, needs a system reconfigure and a `p9`
-     group), and a Guix Home service to start p9d at login.
+   - The Shepherd service (`etc/p9mountd-service.scm`) is installed.
+   - Not done yet: a Guix Home service to start p9d at login.
 3. **Distribution — Linux↔Linux done 2026-12-22** (`spikes/RESULTS.md`,
    step 9); **not tried with a real 9front**:
    - dp9ik (with or without an authentication server), TLS-PSK, `import`,
@@ -234,8 +233,6 @@ unprivileged user, while the user controls what is shared.
 - **TLS-PSK in Go**: we have to write our own minimal implementation and
   test it against 9front. Security-sensitive code. Written; tested against
   OpenSSL, not 9front, and not reviewed by anyone else.
-- **Moving detached mounts across user namespaces**: depends on the
-  kernel's rules. Spike 0 settles it.
 - **Union semantics through v9fs caching**: may need `cache=none` and
   careful qid and version handling.
 - **Performance**: each `data` read or write is a 9P round trip plus a
@@ -243,5 +240,3 @@ unprivileged user, while the user controls what is shared.
   loses to native sockets. Use msize ≥ 128K.
 - **Mapping 9P uid strings to Linux users** for exported trees: who does
   a remote `glenda` act as locally? For now: as whoever runs p9d.
-- **On this Guix machine**: p9mountd needs a Shepherd service in
-  `~/.config/guix/config.scm`. Build with Go from `guix shell go`.

@@ -4,8 +4,34 @@
 * Idea
 Linux resources (camera, mic, screen, network, files, processes) as plain
 9P files, as on Plan 9: sharing between machines is mounting a file tree.
-Docs: =PLAN.md= core (p9d, namespaces, import/export), =RENDER.md= renderer
-steps, =NEXT.md= what's being worked on.
+Three parts, all experimental:
+- *p9d* and *p9*: =/net=, services and devices as files, a namespace for each
+  process (=rfork=, =bind=, =mount=), other machines' trees (=import=, =rcpu=).
+- *p9mountd*: the small root daemon that does the mounting.
+- *p9wm*: a window system whose interface is files. It runs Plan 9 programs
+  (acme, 9term), and Wayland and X ones.
+
+* Start
+On Linux, x86_64:
+#+begin_example
+ ./install.sh          # p9d, p9, p9mountd; --wm: p9wm too
+ p9d &                 # after logging in again
+ export PATH=/usr/local/bin/9:$PATH
+ rfork                 # a shell in a namespace of its own
+ mount /srv/net /net && ls /net
+#+end_example
+Guix System is what it is developed on; [[file:INSTALL.md][INSTALL.md]] says what has been tried
+elsewhere.
+
+| [[file:INSTALL.md][INSTALL.md]]    | installing, checking, setting up other machines       |
+| [[file:BUILDING.md][BUILDING.md]]   | building by hand on Debian, Fedora, Arch, Alpine, ... |
+| [[file:POLICY.md][POLICY.md]]     | configuring p9wm: keys, layouts, looks, in Lua        |
+| [[file:PORTING.md][PORTING.md]]    | making a Wayland program use p9wm's files             |
+| [[file:rice/README.md][rice/README.md]] | a finished desktop on p9wm                         |
+| [[file:PLAN.md][PLAN.md]]       | design of the core: p9d, namespaces, import/export    |
+| [[file:RENDER.md][RENDER.md]]     | design of the renderer                                |
+| [[file:NEXT.md][NEXT.md]]       | state, open items, code map                           |
+| [[file:spikes/RESULTS.md][spikes/RESULTS.md]] | findings and test results, by step              |
 
 * Devices
 The exporter serves a device as files; the importer turns them back into a
@@ -227,3 +253,7 @@ Through p9wl or Xwayland; native Plan 9 apps have no GPU API.
 * Prior art
 Inferno hosted mode, drawterm, u-root cpu, wio (rio-style Wayland
 compositor), 9P in WSL2 / QEMU / Crostini / gVisor.
+
+* Licence
+MIT, see [[file:LICENSE][LICENSE]]. =wm/p9p-*= is plan9port's devdraw, modified, also MIT:
+=wm/p9p-LICENSE=.

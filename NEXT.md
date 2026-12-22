@@ -1,7 +1,8 @@
 # Next
 
 What is being worked on, and what to know to work on it. Design:
-`README.org`, `PLAN.md`, `RENDER.md`, `POLICY.md`. History and findings:
+`README.org`, `PLAN.md`, `RENDER.md`, `POLICY.md`. Installing: `INSTALL.md`,
+`BUILDING.md`. History and findings:
 `spikes/RESULTS.md`. Tick items off; write findings there.
 
 ## State (2026-12-22)
@@ -60,11 +61,6 @@ What is being worked on, and what to know to work on it. Design:
    machines; `rimport linuxbox /net` from 9front; `p9 import 9frontbox /`;
    `rcpu` and `rexport` both ways: 9front's scripts are as of 2023, and its
    client was not run. Missing: `rexport -m`, aan (`-p`).
-5g. [ ] X on tty2 (needs you). xwayland-satellite notes: xdg_wm_base 2 (menus aren't
-   moved at screen edges), no fractional scale, no primary selection.
-5h. [ ] Devices for real (needs you): `cat /n/dev/cam/frame`, `/n/dev/audio`,
-   a disk. Missing: v4l2loopback and pipe-source on the importing side tried
-   out, H.264, X screens.
 5d. [ ] SDL on tty2 (needs you): INSTALL.md "SDL programs"; mouse-look and
    vsync there, a game with OpenGL. acme now moves the pointer: see if it is
    right. Missing: more than one window, focus, Vulkan; SDL over an import.
@@ -79,6 +75,11 @@ What is being worked on, and what to know to work on it. Design:
    from `ports.scm`; then over an import between two machines. Missing:
    menus taller than their window. `ctl key` with more than
    about 80 characters at once loses some (the 256-rune ring, `p9p-devdraw.h`).
+5g. [ ] X on tty2 (needs you). xwayland-satellite notes: xdg_wm_base 2 (menus aren't
+   moved at screen edges), no fractional scale, no primary selection.
+5h. [ ] Devices for real (needs you): `cat /n/dev/cam/frame`, `/n/dev/audio`,
+   a disk. Missing: v4l2loopback and pipe-source on the importing side tried
+   out, H.264, X screens.
 6. [ ] p9d at login for gunter (glenda's session already starts it).
 
 ## Order (goal, 2026-12-22: compete with Wayland, as a normal 9P file system)
@@ -113,26 +114,33 @@ Everything runs inside `./dev.sh` (Guix shell from `manifest.scm`, PLAN9 set).
 - Run nested in the desktop: `./dev.sh bin/p9wm`. Headless:
   `bin/p9wm -b headless -o frame.ppm`. KMS (a free VT only):
   `bin/p9wm -b kms`; `bin/p9wm -probe` lists outputs and tries GPU buffers, showing nothing.
-- Tests: `spikes/step3-p9wm.sh` (stage 1 under rio, 33 checks),
-  `spikes/step4-policy.sh` (policy and events, 41), `spikes/step5-wsys.sh`
-  (window views, `-ns`; 18 with p9mountd, see its top; 13 without), `spikes/step6-outputs.sh`
-  (monitors, 32; fakes them with `ctl outputs A 800x600 B 1000x700`),
-  `spikes/step7-wayland.sh` (real foot and wmenu, bars, 49; `P9WL_ASAN=1` for
-  the sanitizers), `spikes/step8-files.sh` (window files, 55 with p9mountd, run as step 5),
-  `spikes/step9-import.sh` (import/export between two p9d, 17, run as step 5; `P9D` from
-  `guix build -f guix-tools.scm` if the installed one is older), `spikes/step10-sdl.sh`
-  (SDL, OpenGL, chocolate-doom, 33, with `P9WM_GPU=on` 35, run as step 5),
-  `spikes/step11-gpu.sh` (GPU against CPU pixels with `ctl gpucheck`, OpenGL clients, viewports, explicit sync, 49; `P9WL_ASAN=1` too),
-  `spikes/step12-kms.sh` (kms.c with a faked seat and commits, 85),
-  `spikes/step13-ports.sh` (foot, emacs, mpv, kitty by window files, kitty on the GPU too; 79, run as step 5),
-  `spikes/step16-remote.sh` (rcpu, rexport, reconnecting, devices, `/env`; 37, run as
-  step 9, but not at the same time: the ports may clash), `spikes/step17-x.sh` (X programs, a window's text; 19, see its top),
-  `go test ./...`. `P9WM_GPU=on` runs any of them on the GPU. The scripts are independent (run them in parallel), headless and drive p9wm through `/wm/ctl`
-  (`mouse x y b [mods]`, `key text`, `rune N mods`, `press N`, `release N`, `dump file.ppm`, `redraw`).
+- Tests: `go test ./...`, and the scripts below: headless, and independent
+  (run them in parallel, but not 9 with 16: the ports may clash). They drive
+  p9wm through `/wm/ctl` (`mouse x y b [mods]`, `key text`, `rune N mods`,
+  `press N`, `release N`, `dump file.ppm`, `redraw`). `P9WM_GPU=on` runs any of
+  them on the GPU, `P9WL_ASAN=1` 7 and 11 with the sanitizers.
 - By Claude: `.mcp.json` runs `bin/p9mcp` (build first): tools start,
   attach, screenshot, key, type, mouse, windows, ctl, read, log, stop.
 - Policy: `-init file` or `$P9WM_INIT` (`none`: no policy);
   `p9wm -module dwl` prints a built-in module.
+
+| `spikes/` | Covers | Checks |
+|---|---|---|
+| `step3-p9wm.sh` | stage 1 under rio | 33 |
+| `step4-policy.sh` | policy and events | 41 |
+| `step5-wsys.sh` | window views, `-ns`; see its top for p9mountd | 18 with p9mountd, 13 without |
+| `step6-outputs.sh` | monitors, faked with `ctl outputs A 800x600 B 1000x700` | 32 |
+| `step7-wayland.sh` | real foot and wmenu, bars | 49 |
+| `step8-files.sh` | window files; run as step 5 | 55 with p9mountd |
+| `step9-import.sh` | import/export between two p9d; run as step 5. `P9D` from `guix build -f guix-tools.scm` if the installed one is older | 17 |
+| `step10-sdl.sh` | SDL, OpenGL, chocolate-doom; run as step 5 | 33, on the GPU 35 |
+| `step11-gpu.sh` | GPU against CPU pixels with `ctl gpucheck`, OpenGL clients, viewports, explicit sync | 49 |
+| `step12-kms.sh` | kms.c with a faked seat and commits | 85 |
+| `step13-ports.sh` | foot, emacs, mpv, kitty by window files, kitty on the GPU too; run as step 5 | 79 |
+| `step14-views.sh` | wsyswin: a program sees only its own windows; run as step 5 | |
+| `step15-ember.sh` | ember and the effects; needs a GPU or llvmpipe | |
+| `step16-remote.sh` | rcpu, rexport, reconnecting, devices, `/env`; run as step 9 | 37 |
+| `step17-x.sh` | X programs, a window's text; see its top | 19 |
 
 ## Code map
 
@@ -202,17 +210,15 @@ instead of dwl: glenda's `~/.config/p9wm/init.lua` with `require "rio"`.
   `/etc/profile.d`); `herd` for system services needs sudo; the `lua`
   variable isn't 5.4, use `lua-5.4`.
 - No DISPLAY on a VT: p9wm sets NAMESPACE ($XDG_RUNTIME_DIR/ns) itself.
-- 9term sometimes segfaults at startup (about 1 in 40 on a loaded machine):
-  (also seen: exit status 255) a plan9port bug, a signal handled in a new thread before libthread has
+- 9term sometimes segfaults at startup (about 1 in 40 on a loaded machine;
+  also seen: exit status 255): a plan9port bug, a signal handled in a new thread before libthread has
   set it up. The window closes; p9wm logs it. It can fail step 3: run that
   again, without a build alongside. Fix: patch plan9port (block signals
   around pthread_create).
 - plan9port's rectclip passes empty rectangles; pixman reads negative
   sizes as huge. `fill`/`blit` drop them (the tty2 crash).
-
 - v9fs: read a record's exact size from files that are also written, and
   open twice to read and write at once (RESULTS.md, step 10).
-
 - `$` has two keys in newer keymaps, one above 255, which X programs never see:
   p9wl types with the others (`onrune`).
 - A program from `&` or nohup ignores signals, and so do its children: p9d

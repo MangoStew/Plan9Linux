@@ -22,6 +22,7 @@ umask 022
 go_version=1.27.5
 go_sum_amd64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 p9p_commit=b379c7cc9dd9a810a9873d444e9742fcad3f5997	# the one Guix has
+wlr_commit=1106a4a1c57562ddd438c547da4c0d6dc150d624
 links="rfork newns bind mount import rexport rcpu unmount ns"
 
 say() { printf '%s\n' "$*"; }
@@ -140,23 +141,45 @@ find_plan9() {	# sets plan9 to an existing plan9port, or where ours will go
 	return 1
 }
 
+fetch_commit() {	# fetch_commit URL COMMIT DIR
+	[ "$(git -C "$3" rev-parse HEAD 2>/dev/null)" != "$2" ] || return 0
+	rm -rf "$3"; mkdir -p "$3"
+	git -C "$3" init -q
+	git -C "$3" fetch -q --depth 1 "$1" "$2"
+	git -C "$3" -c advice.detachedHead=false checkout -q FETCH_HEAD
+}
+
+find_wlr() {	# Debian, Ubuntu, Void and openSUSE have no wlr-protocols: XML files
+	! pkg-config --exists wlr-protocols || return 0
+	step "Getting wlr-protocols into $cache"
+	fetch_commit https://gitlab.freedesktop.org/wlroots/wlr-protocols.git $wlr_commit "$cache/wlr-protocols"
+	mkdir -p out/pkgconfig
+	printf 'Name: wlr-protocols\nDescription: wlroots protocol files\nVersion: 0\npkgdatadir=%s\n' \
+		"$cache/wlr-protocols" >out/pkgconfig/wlr-protocols.pc
+	export PKG_CONFIG_PATH="$PWD/out/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+}
+
 build_plan9port() {
 	step "Building plan9port, for $plan9 (some minutes)"
 	src=$cache/plan9port
-	if [ "$(git -C "$src" rev-parse HEAD 2>/dev/null)" != $p9p_commit ]; then
-		rm -rf "$src"; mkdir -p "$src"
-		git -C "$src" init -q
-		git -C "$src" fetch -q --depth 1 https://github.com/9fans/plan9port $p9p_commit
-		git -C "$src" -c advice.detachedHead=false checkout -q FETCH_HEAD
-	fi
+	fetch_commit https://github.com/9fans/plan9port $p9p_commit "$src"
+	# no X11 display driver: p9wm takes its place, and it needs X11's headers
+	echo 'WSYSTYPE=nowsys' >"$src/LOCAL.config"
 	(cd "$src" && env -u PLAN9 ./INSTALL -b -r "$plan9") >"$cache/plan9port.log" 2>&1 ||
 		{ tail -n 20 "$cache/plan9port.log"; die "plan9port didn't build; see $cache/plan9port.log"; }
-	[ -f "$src/lib/libmemdraw.a" ] || die "plan9port has no libmemdraw; see $cache/plan9port.log"
+	# its INSTALL can stop half way and still report success
+	for f in lib/libmemdraw.a bin/9term bin/acme; do
+		[ -f "$src/$f" ] || die "plan9port's build made no $f; see $cache/plan9port.log"
+	done
 	p9src=$src
 }
 
 build_wm() {
-	find_plan9 || build_plan9port
+	if find_plan9; then
+		[ -x "$plan9/bin/9term" ] || warn "the plan9port in $plan9 has no 9term"
+	else build_plan9port
+	fi
+	find_wlr
 	p9build=${p9src:-$plan9}
 	step "Building p9wm and p9wl"
 	# distributions name Lua 5.4's pkg-config file differently
@@ -211,7 +234,7 @@ install_deps() {
 		extra="wlr-protocols-devel $extra";;
 	*" alpine "*)
 		pkg="apk add"
-		$pkg build-base linux-headers git perl pkgconf procps pixman-dev lua5.4-dev libdrm-dev mesa-dev seatd-dev \
+		$pkg build-base linux-headers git perl pkgconf procps pixman-dev lua5.4-dev libdrm-dev mesa-dev libseat-dev \
 			libinput-dev eudev-dev libxkbcommon-dev wayland-dev wayland-protocols
 		extra="wlr-protocols $extra";;
 	*" void "*)
