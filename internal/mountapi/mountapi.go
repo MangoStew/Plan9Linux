@@ -16,7 +16,6 @@ const (
 	sysFsconfig  = 431
 	sysFsmount   = 432
 	sysPidfdOpen = 434
-	sysSetns     = 308
 
 	FSOPEN_CLOEXEC = 0x1
 
@@ -105,12 +104,4 @@ func PidfdOpen(pid int) (int, error) {
 		return -1, fmt.Errorf("pidfd_open %d: %w", pid, e)
 	}
 	return int(fd), nil
-}
-
-func Setns(fd int, nstype uintptr) error {
-	_, _, e := syscall.Syscall(sysSetns, uintptr(fd), nstype, 0)
-	if e != 0 {
-		return fmt.Errorf("setns: %w", e)
-	}
-	return nil
 }

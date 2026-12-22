@@ -1,11 +1,8 @@
 # Step 0 spike results (2026-12-17, Linux 7.3.8, Go 1.27.3, Guix)
 
-Reproduce:
-```
-./dev.sh go test ./...                  # 9P codec round trips
-sudo ./bin/spikemount serve             # other terminal (static binary)
-./dev.sh spikes/step0-mount.sh          # 29 checks, all pass
-```
+The prototypes used here (`spikemount`, `hello9p`, `union9p`, `errmap`,
+`step0-mount.sh`) were replaced by p9mountd and p9d and then deleted; they
+are in the first git commit.
 
 ## Results
 
