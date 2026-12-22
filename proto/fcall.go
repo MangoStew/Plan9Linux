@@ -47,7 +47,8 @@ const (
 	NoTag    = uint16(0xFFFF)
 	NoFid    = uint32(0xFFFFFFFF)
 	MaxWElem = 16
-	IOHdrSz  = 24 // size of Twrite/Rread header, subtracted from msize for iounit
+	MinMsize = 256 // smallest msize taken: enough for short messages
+	IOHdrSz  = 24  // size of Twrite/Rread header, subtracted from msize for iounit
 )
 
 // Open modes.

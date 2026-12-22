@@ -6,27 +6,37 @@
  *	p9wl SOCKET	connect to p9wm there; prints the display name
  *			(WAYLAND_DISPLAY) on stdout, exits when p9wm does
  *
- * CPU path: a client's wl_shm buffer is copied at the commit and released
- * at once; the surface and its subsurfaces are composed into a memfd that
- * p9wm maps. Done by hand rather than with wlroots: no display, no GPU, and
- * p9wm decides everything about windows. MIT licence, as the rest.
+ * A client's wl_shm buffer is copied at the commit and released at once;
+ * the surface and its subsurfaces are composed into a memfd that p9wm maps.
+ * If p9wm draws on the GPU, clients may give dmabufs too: a surface tree
+ * with one in it isn't composed here, p9wm gets its parts ("Trees") and
+ * reads the dmabufs where they are. Done by hand rather than with wlroots:
+ * no display, no GPU of our own, and p9wm decides everything about windows.
+ * MIT licence, as the rest.
  *
- * Not here yet: dmabuf (GL clients fall back to software), exclusive zones
- * (bars), drag and drop, primary selection, scaling, synchronized
- * subsurfaces (their commits show at once).
+ * With explicit sync a commit waits here until its picture is drawn, so
+ * p9wm never waits; the client's release points get p9wm's own fence.
+ *
+ * Not here yet: drag and drop, primary selection, output scales,
+ * synchronized subsurfaces (their commits show at once).
  */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <pixman.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#include <sys/eventfd.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -37,6 +47,12 @@
 #include "layer-shell.h"
 #include "xdg-decoration.h"
 #include "xdg-activation.h"
+#include "linux-dmabuf.h"
+#include "viewporter.h"
+#ifdef SYNCOBJ
+#include "syncobj.h"
+#endif
+#include <xf86drm.h>
 
 #define nelem(a) ((int)(sizeof(a)/sizeof(a)[0]))
 #define NEW(p) ((p) = xcalloc(sizeof *(p)))
@@ -47,20 +63,94 @@ enum { None, Sub, Toplevel, Popup, Layer, Cursorrole };
 typedef struct Box Box;
 struct Box { int x0, y0, x1, y1; };
 
+/* A client's drm_syncobj, and a point on it to signal. */
+typedef struct Timeline Timeline;
+struct Timeline {
+	uint32_t handle;
+	int refs;
+};
+typedef struct Point Point;
+struct Point {
+	Timeline *t;
+	uint64_t n;
+};
+
+/* What part of the buffer to show, and how big: unset if negative. */
+typedef struct View View;
+struct View {
+	double x, y, w, h;
+	int dw, dh;
+};
+
+/* A commit: made at once, or when its picture is drawn. */
+typedef struct Dbuf Dbuf;
+typedef struct Commit Commit;
+struct Commit {
+	struct wl_list link;		/* Surf.waiting */
+	int attached;
+	Dbuf *db;
+	struct wl_resource *shm;	/* only at once: never waiting */
+	Box dmg;
+	View view;
+	struct wl_list frames;
+	Point rel;
+	int evfd;			/* -1: ready */
+	struct wl_event_source *ev;
+	struct Surf *s;
+};
+
+/* A client's dmabuf. It lives while the client, a surface or p9wm has it. */
+struct Dbuf {
+	int id;
+	struct wl_list link;		/* dbufs */
+	struct wl_resource *res;	/* wl_buffer; NULL: destroyed */
+	int w, h, n, fd[4];
+	uint32_t format, off[4], stride[4];
+	uint64_t mod;
+	int sent;		/* p9wm knows it, and has the fds */
+	int attached;		/* surfaces showing it */
+	int uses;		/* times it is in trees */
+	int held;		/* times p9wm took it, and hasn't said rel yet */
+	int owed;		/* the client waits for a release, */
+	Point *rel;		/* or for these points */
+	int nrel;
+	int fence;		/* p9wm's reading ends with it; -1 */
+};
+
+typedef struct Part Part;
+struct Part {
+	int id, v[8];			/* x y w h, of the buffer in 1/256 x y w h */
+	Dbuf *d;			/* or NULL: shared memory */
+};
+enum { Maxpart = 256 };
+
 typedef struct Surf Surf;
 struct Surf {
 	int id;
 	struct wl_resource *res;
 	struct wl_list link;		/* surfs */
 	int role;
-	/* committed content, ARGB */
+	/* committed content: ARGB, or a dmabuf */
 	uint32_t *pix;
+	Dbuf *db;
+	int bw, bh;		/* the buffer's size; as shown: */
 	int w, h;
+	View view;
+	int scaled;		/* they differ, or the part isn't all of it */
+	/* pix again, shared with p9wm, for trees */
+	uint32_t *pmap;
+	int pid, pw, ph;
+	Box pstale;		/* not yet copied there */
 	/* pending state */
 	int attached;
 	struct wl_resource *buf;
 	struct wl_listener bufgone;
 	Box dmg;
+	View pview;
+	struct wl_resource *viewres, *syncres;
+	struct wl_list feedbacks;	/* resources: its dmabuf feedback */
+	Point acq, rel;
+	struct wl_list waiting;		/* commits, oldest first */
 	struct wl_list pframes, frames;	/* wl_callback resources */
 	/* subsurfaces */
 	Surf *parent;
@@ -73,6 +163,7 @@ struct Surf {
 	int sentnew;
 	Box geom;			/* window geometry; x1 0: the surface */
 	int cw, ch;			/* size p9wm gave the window */
+	int wantfull, full;		/* fullscreen: asked for, and so */
 	char *title;
 	/* popup and layer: the overlay */
 	Surf *pparent;
@@ -80,9 +171,14 @@ struct Surf {
 	int grab;
 	uint32_t anchor, kbd;
 	int mt, mr, mb, ml, lw, lh, lout;
+	int zone, under, reconf;	/* under: below the windows */
+	uint32_t edge;
 	/* the image shared with p9wm */
 	uint32_t *map;
 	int mw, mh;
+	/* or the tree p9wm composes */
+	Part *tree;
+	int ntree, tw, th;
 };
 
 typedef struct Pos Pos;
@@ -95,6 +191,7 @@ typedef struct Out Out;
 struct Out {
 	char name[32];
 	int x, y, w, h;
+	Box use;		/* what bars leave for windows */
 	struct wl_global *g;
 };
 
@@ -108,10 +205,10 @@ struct Source {
 static struct wl_display *dpy;
 static struct wl_event_loop *loop;
 static int sock;
-static struct wl_list surfs, pointers, keyboards, datadevs;
+static struct wl_list surfs, dbufs, pointers, keyboards, datadevs;
 static int nextid = 1;
 static Out *outs[Maxout];
-static int nout, curout;
+static int nout, curout, gotouts;
 static struct wl_event_source *frametimer;
 static int framearmed;
 
@@ -133,6 +230,15 @@ static char *snarf;
 static char *selbuf;			/* being read from selsrc */
 static int nsel;
 static struct wl_event_source *selev;
+
+static struct { uint32_t format, pad; uint64_t mod; } *formats;	/* what p9wm's GPU reads */
+static int nformats, formatfd = -1;
+static void sendfeedback(struct wl_resource*, int);
+static uint16_t *scans;			/* those the display can show itself */
+static int nscans;
+static dev_t gpudev;
+static struct wl_global *dmaglobal, *syncglobal;
+static int drmfd = -1;			/* for syncobjs only */
 
 static void*
 xcalloc(size_t n)
@@ -159,18 +265,15 @@ msec(void)
 /* ---- to p9wm ---- */
 
 static void
-sendfd(int fd, const char *fmt, ...)
+vsendfds(const int *fd, int nfd, const char *fmt, va_list arg)
 {
 	static char buf[Maxmsg];
 	struct msghdr m;
 	struct iovec v;
-	union { struct cmsghdr h; char b[CMSG_SPACE(sizeof(int))]; } c;
-	va_list arg;
+	union { struct cmsghdr h; char b[CMSG_SPACE(4*sizeof(int))]; } c;
 	int n;
 
-	va_start(arg, fmt);
 	n = vsnprintf(buf, sizeof buf, fmt, arg);
-	va_end(arg);
 	if(n >= (int)sizeof buf)
 		n = sizeof buf - 1;
 	memset(&m, 0, sizeof m);
@@ -178,20 +281,40 @@ sendfd(int fd, const char *fmt, ...)
 	v.iov_len = n;
 	m.msg_iov = &v;
 	m.msg_iovlen = 1;
-	if(fd >= 0){
+	if(nfd > 0){
 		memset(&c, 0, sizeof c);
 		m.msg_control = c.b;
-		m.msg_controllen = sizeof c.b;
+		m.msg_controllen = CMSG_SPACE(nfd*sizeof(int));
 		c.h.cmsg_level = SOL_SOCKET;
 		c.h.cmsg_type = SCM_RIGHTS;
-		c.h.cmsg_len = CMSG_LEN(sizeof(int));
-		memcpy(CMSG_DATA(&c.h), &fd, sizeof fd);
+		c.h.cmsg_len = CMSG_LEN(nfd*sizeof(int));
+		memcpy(CMSG_DATA(&c.h), fd, nfd*sizeof(int));
 	}
 	while(sendmsg(sock, &m, MSG_NOSIGNAL) < 0)	/* blocking: p9wm always reads */
 		if(errno != EINTR){
 			fprintf(stderr, "p9wl: p9wm: %s\n", strerror(errno));
 			exit(1);
 		}
+}
+
+static void
+sendfds(const int *fd, int nfd, const char *fmt, ...)
+{
+	va_list arg;
+
+	va_start(arg, fmt);
+	vsendfds(fd, nfd, fmt, arg);
+	va_end(arg);
+}
+
+static void
+sendfd(int fd, const char *fmt, ...)
+{
+	va_list arg;
+
+	va_start(arg, fmt);
+	vsendfds(&fd, fd >= 0, fmt, arg);
+	va_end(arg);
 }
 
 #define tell(...) sendfd(-1, __VA_ARGS__)
@@ -285,11 +408,285 @@ paint(Surf *s, pixman_image_t *d, int x, int y, int op)
 
 	if(s->pix == NULL)
 		return;
-	i = pixman_image_create_bits(PIXMAN_a8r8g8b8, s->w, s->h, s->pix, 4*s->w);
+	if(!s->scaled)
+		i = pixman_image_create_bits(PIXMAN_a8r8g8b8, s->bw, s->bh, s->pix, 4*s->bw);
+	else{
+		pixman_transform_t t;
+		int sx = s->view.x, sy = s->view.y;
+
+		/* only the pixels of the part: its edges don't mix with others */
+		i = pixman_image_create_bits(PIXMAN_a8r8g8b8, ceil(s->view.x+s->view.w) - sx,
+			ceil(s->view.y+s->view.h) - sy, s->pix + (size_t)sy*s->bw + sx, 4*s->bw);
+
+		pixman_transform_init_scale(&t, pixman_double_to_fixed(s->view.w/s->w), pixman_double_to_fixed(s->view.h/s->h));
+		t.matrix[0][2] = pixman_double_to_fixed(s->view.x - sx);
+		t.matrix[1][2] = pixman_double_to_fixed(s->view.y - sy);
+		pixman_image_set_transform(i, &t);
+		pixman_image_set_filter(i, PIXMAN_FILTER_BILINEAR, NULL, 0);
+		pixman_image_set_repeat(i, PIXMAN_REPEAT_PAD);
+	}
 	pixman_image_composite32(op, i, NULL, d, 0, 0, 0, 0, x, y, s->w, s->h);
 	pixman_image_unref(i);
 	wl_list_for_each(k, &s->kids, klink)
 		paint(k, d, clampadd(x, k->sx), clampadd(y, k->sy), PIXMAN_OP_OVER);
+}
+
+static int
+hascontent(Surf *s)
+{
+	return s->pix != NULL || s->db != NULL;
+}
+
+/* ---- Trees ----
+ * p9wm gets a "tree" message with the buffers a surface shows. It says rel
+ * when a buffer is in no tree any more; until then the client mustn't draw
+ * in it. Both sides count the uses alike, since both see the same messages
+ * in the same order: held goes up as the uses here leave 0, down with rel. */
+
+static void
+freepoint(Point *p)
+{
+	if(p->t && --p->t->refs == 0){
+		drmSyncobjDestroy(drmfd, p->t->handle);
+		free(p->t);
+	}
+	p->t = NULL;
+}
+
+/* Signal p, when fence is done (-1: now). */
+static void
+signalpoint(Point *p, int fence)
+{
+	uint32_t h;
+	int ok;
+
+	if(p->t == NULL)
+		return;
+	ok = 0;
+	if(fence >= 0 && drmSyncobjCreate(drmfd, 0, &h) == 0){
+		ok = drmSyncobjImportSyncFile(drmfd, h, fence) == 0 &&
+			drmSyncobjTransfer(drmfd, p->t->handle, p->n, h, 0, 0) == 0;
+		drmSyncobjDestroy(drmfd, h);
+	}
+	if(!ok)
+		drmSyncobjTimelineSignal(drmfd, &p->t->handle, &p->n, 1);
+	freepoint(p);
+}
+
+/* Release d if nothing shows it; free it if its client has, too. */
+static void
+dbcheck(Dbuf *d)
+{
+	int i;
+
+	if(d == NULL || d->attached > 0 || d->uses > 0 || d->held > 0)
+		return;
+	for(i = 0; i < d->nrel; i++)
+		signalpoint(&d->rel[i], d->fence);
+	free(d->rel);
+	d->rel = NULL;
+	d->nrel = 0;
+	if(d->fence >= 0)
+		close(d->fence);
+	d->fence = -1;
+	if(d->res){
+		if(d->owed)
+			wl_buffer_send_release(d->res);
+		d->owed = 0;
+		return;
+	}
+	if(d->sent)
+		tell("free %d", d->id);
+	for(i = 0; i < d->n; i++)
+		if(d->fd[i] >= 0)
+			close(d->fd[i]);
+	wl_list_remove(&d->link);
+	free(d);
+}
+
+static void
+setdb(Surf *s, Dbuf *d)
+{
+	Dbuf *old;
+
+	old = s->db;
+	if(d)
+		d->attached++;
+	s->db = d;
+	if(old){
+		old->attached--;
+		dbcheck(old);
+	}
+}
+
+/* r's tree becomes p, which is its own; NULL for none. */
+static void
+settree(Surf *r, Part *p, int n)
+{
+	Part *old;
+	int i, nold;
+
+	old = r->tree;
+	nold = r->ntree;
+	for(i = 0; i < n; i++)
+		if(p[i].d && p[i].d->uses++ == 0)
+			p[i].d->held++;
+	r->tree = p;
+	r->ntree = n;
+	for(i = 0; i < nold; i++)
+		if(old[i].d){
+			old[i].d->uses--;
+			dbcheck(old[i].d);
+		}
+	free(old);
+}
+
+static void
+freepart(Surf *s)
+{
+	if(s->pmap == NULL)
+		return;
+	tell("free %d", s->pid);
+	munmap(s->pmap, (size_t)4*s->pw*s->ph);
+	s->pmap = NULL;
+}
+
+/* Have p9wm know s's pixels as they are now; the buffer's number. */
+static int
+sharepart(Surf *s)
+{
+	Dbuf *d;
+	Box b;
+	void *p;
+	int fd, y;
+	char m[256];
+
+	if((d = s->db) != NULL){
+		if(!d->sent){
+			y = snprintf(m, sizeof m, "dbuf %d %d %d %u %llx %d", d->id, d->w, d->h, d->format,
+				(unsigned long long)d->mod, d->n);
+			for(int i = 0; i < d->n; i++)
+				y += snprintf(m+y, sizeof m - y, " %u %u", d->off[i], d->stride[i]);
+			sendfds(d->fd, d->n, "%s", m);
+			d->sent = 1;
+			for(int i = 0; i < d->n; i++){
+				close(d->fd[i]);
+				d->fd[i] = -1;
+			}
+		}
+		return d->id;
+	}
+	fd = -1;
+	if(s->pmap == NULL || s->pw != s->bw || s->ph != s->bh){
+		freepart(s);
+		fd = mkmem((size_t)4*s->bw*s->bh, &p);
+		if(fd < 0)
+			return 0;
+		s->pmap = p;
+		s->pw = s->bw;
+		s->ph = s->bh;
+		s->pid = nextid++;
+		s->pstale = (Box){0, 0, s->bw, s->bh};
+	}
+	b = s->pstale;
+	s->pstale = (Box){0, 0, 0, 0};
+	if(b.x0 < 0) b.x0 = 0;
+	if(b.y0 < 0) b.y0 = 0;
+	if(b.x1 > s->bw) b.x1 = s->bw;
+	if(b.y1 > s->bh) b.y1 = s->bh;
+	if(b.x1 > b.x0)
+		for(y = b.y0; y < b.y1; y++)
+			memcpy(s->pmap + (size_t)y*s->bw + b.x0, s->pix + (size_t)y*s->bw + b.x0, 4*(b.x1 - b.x0));
+	if(fd >= 0){
+		sendfd(fd, "sbuf %d %d %d %d", s->pid, s->bw, s->bh, 4*s->bw);
+		close(fd);
+	}else if(b.x1 > b.x0 && b.y1 > b.y0)
+		tell("sdmg %d %d %d %d %d", s->pid, b.x0, b.y0, b.x1, b.y1);
+	return s->pid;
+}
+
+/* The parts of s's tree, bottom to top, s at x y. */
+static int
+parts(Surf *s, int x, int y, Part *p, int n)
+{
+	Surf *k;
+	int id;
+
+	if(!hascontent(s))
+		return n;
+	if(n < Maxpart && (id = sharepart(s)) != 0)
+		p[n++] = (Part){ id, { x, y, s->w, s->h,
+			s->view.x*256, s->view.y*256, s->view.w*256, s->view.h*256 }, s->db };
+	wl_list_for_each(k, &s->kids, klink)
+		n = parts(k, clampadd(x, k->sx), clampadd(y, k->sy), p, n);
+	return n;
+}
+
+static int
+hasdmabuf(Surf *s)
+{
+	Surf *k;
+
+	if(!hascontent(s))
+		return 0;
+	if(s->db)
+		return 1;
+	wl_list_for_each(k, &s->kids, klink)
+		if(hasdmabuf(k))
+			return 1;
+	return 0;
+}
+
+static void
+freeparts(Surf *s)
+{
+	Surf *k;
+
+	freepart(s);
+	wl_list_for_each(k, &s->kids, klink)
+		freeparts(k);
+}
+
+static void
+sendtree(Surf *r, Box g, Box b)
+{
+	static char m[Maxmsg];
+	Part p[Maxpart], *q;
+	int i, j, n, w, h, len, same;
+
+	w = g.x1 - g.x0;
+	h = g.y1 - g.y0;
+	n = parts(r, -g.x0, -g.y0, p, 0);
+	if(n <= 0)
+		return;
+	if(r->map)
+		munmap(r->map, (size_t)4*r->mw*r->mh);
+	r->map = NULL;
+	if(w != r->tw || h != r->th)
+		b = g;
+	same = n == r->ntree && w == r->tw && h == r->th;
+	for(i = 0; same && i < n; i++)
+		same = p[i].id == r->tree[i].id && memcmp(p[i].v, r->tree[i].v, sizeof p[i].v) == 0;
+	if(!same){
+		len = snprintf(m, sizeof m, "tree %d %d %d %d", r->id, w, h, n);
+		for(i = 0; i < n; i++){
+			len += snprintf(m+len, sizeof m - len, " %d", p[i].id);
+			for(j = 0; j < 8; j++)
+				len += snprintf(m+len, sizeof m - len, " %d", p[i].v[j]);
+		}
+		tell("%s", m);
+		q = xcalloc(n*sizeof p[0]);
+		memcpy(q, p, n*sizeof p[0]);
+		settree(r, q, n);
+		r->tw = w;
+		r->th = h;
+	}
+	if(b.x0 < g.x0) b.x0 = g.x0;
+	if(b.y0 < g.y0) b.y0 = g.y0;
+	if(b.x1 > g.x1) b.x1 = g.x1;
+	if(b.y1 > g.y1) b.y1 = g.y1;
+	if(b.x1 > b.x0 && b.y1 > b.y0)
+		tell("dmg %d %d %d %d %d", r->id, b.x0-g.x0, b.y0-g.y0, b.x1-g.x0, b.y1-g.y0);
 }
 
 /* Compose r's tree into the shared image where b (root coordinates)
@@ -303,9 +700,13 @@ compose(Surf *r, Box b)
 	int w, h, fd;
 	void *p;
 
-	if(r->pix == NULL || !r->mapped)
+	if(!hascontent(r) || !r->mapped)
 		return;
 	g = geomof(r);
+	if(hasdmabuf(r)){
+		sendtree(r, g, b);
+		return;
+	}
 	w = g.x1 - g.x0;
 	h = g.y1 - g.y0;
 	fd = -1;
@@ -337,6 +738,9 @@ compose(Surf *r, Box b)
 	if(fd >= 0){
 		sendfd(fd, "buf %d %d %d %d", r->id, w, h, 4*w);
 		close(fd);
+		settree(r, NULL, 0);	/* buf ends it */
+		r->tw = r->th = 0;
+		freeparts(r);
 	}else
 		tell("dmg %d %d %d %d %d", r->id, b.x0, b.y0, b.x1, b.y1);
 }
@@ -510,14 +914,16 @@ onrune(int r, int mods)
 	const xkb_keysym_t *syms;
 	xkb_keysym_t want;
 	xkb_keycode_t c;
-	int i, l;
+	int i, l, n;
 
 	if(keymap == NULL)
 		return;
 	want = runesym(r);
-	for(l = 0; l < 2; l++)
-		for(c = xkb_keymap_min_keycode(keymap); c <= xkb_keymap_max_keycode(keymap); c++){
-			if(c < 8 || xkb_keymap_key_get_syms_by_level(keymap, c, 0, l, &syms) < 1 || syms[0] != want)
+	/* first the keys X programs can have, up to 255: newer keymaps give
+	 * $ a second one, 442 */
+	for(n = 0; n < 4; n++)
+		for(l = n%2, c = xkb_keymap_min_keycode(keymap); c <= xkb_keymap_max_keycode(keymap); c++){
+			if(c < 8 || (c > 255) != n/2 || xkb_keymap_key_get_syms_by_level(keymap, c, 0, l, &syms) < 1 || syms[0] != want)
 				continue;
 			if(l == 1)
 				mods |= 1;
@@ -581,7 +987,7 @@ pick(Surf *s, int x, int y, int *px, int *py)
 	wl_list_for_each_reverse(k, &s->kids, klink)
 		if((f = pick(k, x - k->sx, y - k->sy, px, py)) != NULL)
 			return f;
-	if(s->pix == NULL || x < 0 || y < 0 || x >= s->w || y >= s->h)
+	if(!hascontent(s) || x < 0 || y < 0 || x >= s->w || y >= s->h)
 		return NULL;
 	*px = x;
 	*py = y;
@@ -675,12 +1081,18 @@ onmouse(Surf *s, int x, int y, int b, uint32_t ms)
 
 /* ---- roles ---- */
 
+static void arrange(int);
+
 static void
 unmap(Surf *s)
 {
 	if(s->mapped || s->sentnew)
 		tell("del %d", s->id);
+	settree(s, NULL, 0);
+	s->tw = s->th = 0;
 	s->mapped = s->sentnew = s->configured = 0;
+	if(s->role == Layer)
+		arrange(s->lout);
 	if(s->map)
 		munmap(s->map, (size_t)4*s->mw*s->mh);
 	s->map = NULL;
@@ -707,6 +1119,8 @@ conftop(Surf *s)
 #define ADD(x) if((p = wl_array_add(&a, sizeof *p)) != NULL) *p = (x)
 	if(kfocus == s)
 		ADD(XDG_TOPLEVEL_STATE_ACTIVATED);
+	if(s->full)
+		ADD(XDG_TOPLEVEL_STATE_FULLSCREEN);
 	if(v >= XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION){	/* fill it exactly */
 		ADD(XDG_TOPLEVEL_STATE_TILED_LEFT);
 		ADD(XDG_TOPLEVEL_STATE_TILED_RIGHT);
@@ -720,49 +1134,128 @@ conftop(Surf *s)
 	s->configured = 1;
 }
 
-static void
-conflayer(Surf *s)
-{
-	Out *o;
-	int w, h;
-	uint32_t a;
-
-	o = outs[s->lout < nout ? s->lout : 0];
-	if(o == NULL)
-		return;
-	a = s->anchor;
-	w = s->lw;
-	h = s->lh;
-	if(w == 0)
-		w = o->w - s->ml - s->mr;
-	if(h == 0)
-		h = o->h - s->mt - s->mb;
-	if(w < 1) w = 1;
-	if(h < 1) h = 1;
-	s->ow = w;
-	s->oh = h;
 #define L ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
 #define R ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT
 #define T ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
 #define B ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+
+/* The edge a layer surface keeps clear, 0 for none. */
+static uint32_t
+zoneedge(Surf *s)
+{
+	uint32_t a;
+
+	if(s->zone <= 0)
+		return 0;
+	a = s->anchor;
+	if(s->edge && (a & s->edge))
+		return s->edge;
+	switch(a){
+	case L: case R: case T: case B:
+		return a;
+	case L|T|B:	return L;
+	case R|T|B:	return R;
+	case T|L|R:	return T;
+	case B|L|R:	return B;
+	}
+	return 0;
+}
+
+static void
+tellover(Surf *s)
+{
+	tell("over %d %d %d %d %d %d %d %d", s->id, s->ox, s->oy, s->ow, s->oh,
+		s->role == Layer ? s->kbd != 0 : s->grab, s->pparent ? s->pparent->id : 0,
+		s->role == Layer && s->under);
+}
+
+/* Place a layer surface in b, part of a monitor. */
+static void
+placelayer(Surf *s, Box b)
+{
+	int x, y, w, h;
+	uint32_t a;
+
+	a = s->anchor;
+	w = s->lw ? s->lw : b.x1-b.x0 - s->ml - s->mr;
+	h = s->lh ? s->lh : b.y1-b.y0 - s->mt - s->mb;
+	if(w < 1) w = 1;
+	if(h < 1) h = 1;
 	if((a & (L|R)) == L)
-		s->ox = o->x + s->ml;
+		x = b.x0 + s->ml;
 	else if((a & (L|R)) == R)
-		s->ox = o->x + o->w - w - s->mr;
+		x = b.x1 - w - s->mr;
 	else
-		s->ox = o->x + (o->w - w)/2;
+		x = b.x0 + (b.x1-b.x0 - w)/2;
 	if((a & (T|B)) == T)
-		s->oy = o->y + s->mt;
+		y = b.y0 + s->mt;
 	else if((a & (T|B)) == B)
-		s->oy = o->y + o->h - h - s->mb;
+		y = b.y1 - h - s->mb;
 	else
-		s->oy = o->y + (o->h - h)/2;
+		y = b.y0 + (b.y1-b.y0 - h)/2;
+	if(s->reconf || w != s->ow || h != s->oh){
+		zwlr_layer_surface_v1_send_configure(s->layer, wl_display_next_serial(dpy), w, h);
+		s->reconf = 0;
+	}
+	if(s->mapped && (x != s->ox || y != s->oy || w != s->ow || h != s->oh)){
+		s->ox = x; s->oy = y; s->ow = w; s->oh = h;
+		tellover(s);
+	}
+	s->ox = x; s->oy = y; s->ow = w; s->oh = h;
+}
+
+/* Place all layer surfaces of monitor n: first those that keep an edge
+ * clear (bars), the oldest outermost; then the others in what is left. */
+static void
+arrange(int n)
+{
+	Surf *s;
+	Out *o;
+	Box b, full;
+	int d;
+
+	if(n < 0 || n >= nout)
+		return;
+	o = outs[n];
+	full.x0 = o->x; full.y0 = o->y;
+	full.x1 = o->x + o->w; full.y1 = o->y + o->h;
+	b = full;
+	wl_list_for_each_reverse(s, &surfs, link){
+		if(s->role != Layer || s->layer == NULL || !s->configured || s->lout != n || zoneedge(s) == 0)
+			continue;
+		placelayer(s, b);
+		d = s->zone;
+		switch(zoneedge(s)){
+		case L:	b.x0 += d + s->ml; break;
+		case R:	b.x1 -= d + s->mr; break;
+		case T:	b.y0 += d + s->mt; break;
+		case B:	b.y1 -= d + s->mb; break;
+		}
+		if(b.x1 - b.x0 < 100 || b.y1 - b.y0 < 100)
+			b = full;	/* nonsense: leave room for windows */
+	}
+	wl_list_for_each_reverse(s, &surfs, link)
+		if(s->role == Layer && s->layer && s->configured && s->lout == n && zoneedge(s) == 0)
+			placelayer(s, s->zone < 0 ? full : b);
+	if(memcmp(&b, &o->use, sizeof b) != 0){
+		o->use = b;
+		tell("use %d %d %d %d %d", n, b.x0, b.y0, b.x1, b.y1);
+	}
+}
 #undef L
 #undef R
 #undef T
 #undef B
-	zwlr_layer_surface_v1_send_configure(s->layer, wl_display_next_serial(dpy), w, h);
-	s->configured = 1;
+
+static void
+conflayer(Surf *s)
+{
+	if(s->lout >= nout)
+		s->lout = 0;
+	if(nout == 0)
+		return;
+	s->configured = s->reconf = 1;
+	arrange(s->lout);
 }
 
 static void
@@ -772,13 +1265,15 @@ rolecommit(Surf *s)
 
 	switch(s->role){
 	case Toplevel:
-		if(s->pix == NULL){
+		if(!hascontent(s)){
 			if(s->mapped)
 				unmap(s);
 			else if(!s->sentnew){	/* the first commit: get a window; its size comes back */
 				s->sentnew = 1;
 				tell("new %d", s->id);
 				tell("title %d %s", s->id, s->title ? s->title : "");
+				if(s->wantfull)
+					tell("full %d 1", s->id);
 			}
 			return;
 		}
@@ -786,7 +1281,7 @@ rolecommit(Surf *s)
 		break;
 	case Popup:
 	case Layer:
-		if(s->pix == NULL){
+		if(!hascontent(s)){
 			if(s->mapped)
 				unmap(s);
 			if(!s->configured && s->role == Layer)
@@ -803,8 +1298,7 @@ rolecommit(Surf *s)
 			s->mapped = 1;
 			s->ow = g.x1 - g.x0;
 			s->oh = g.y1 - g.y0;
-			tell("over %d %d %d %d %d %d %d", s->id, s->ox, s->oy, s->ow, s->oh,
-				s->role == Layer ? s->kbd != 0 : s->grab, s->pparent ? s->pparent->id : 0);
+			tellover(s);
 		}
 		break;
 	}
@@ -816,17 +1310,21 @@ sendcursor(Surf *s)
 	void *p;
 	int fd, w, h;
 
+	if(s && s->db){		/* we can't read it: the arrow */
+		tell("cursor");
+		return;
+	}
 	if(s == NULL || s->pix == NULL){
 		tell("cursor 0 0 0 0");
 		return;
 	}
-	w = s->w > 64 ? 64 : s->w;
-	h = s->h > 64 ? 64 : s->h;
+	w = s->bw > 64 ? 64 : s->bw;
+	h = s->bh > 64 ? 64 : s->bh;
 	fd = mkmem(4*w*h, &p);
 	if(fd < 0)
 		return;
 	for(int y = 0; y < h; y++)
-		memcpy((uint32_t*)p + y*w, s->pix + y*s->w, 4*w);
+		memcpy((uint32_t*)p + y*w, s->pix + y*s->bw, 4*w);
 	munmap(p, 4*w*h);
 	sendfd(fd, "cursor %d %d %d %d", w, h, curhx, curhy);
 	close(fd);
@@ -914,16 +1412,33 @@ s_region(struct wl_client *c, struct wl_resource *r, struct wl_resource *g)
 	(void)c; (void)r; (void)g;
 }
 
+static const struct wl_buffer_interface dbuf_impl = { destroyreq };
+
+/* Show the client's dmabuf; it is released when p9wm is done with it. */
+static void
+takedbuf(Surf *s, Dbuf *d, Box *b)
+{
+	if(!hascontent(s) || b->x1 <= b->x0)
+		*b = (Box){0, 0, 1<<20, 1<<20};
+	free(s->pix);
+	s->pix = NULL;
+	freepart(s);
+	s->bw = d->w;
+	s->bh = d->h;
+	d->owed = 1;
+	setdb(s, d);
+}
+
 /* Copy the damage from the client's buffer; it gets it back at once. */
 static void
-takebuf(Surf *s, Box *b)
+takebuf(Surf *s, struct wl_resource *buf, Box *b)
 {
 	struct wl_shm_buffer *m;
 	uint32_t *src, *dst, f;
 	int w, h, st, x, y;
 	char *data;
 
-	m = wl_shm_buffer_get(s->buf);
+	m = wl_shm_buffer_get(buf);
 	if(m == NULL)
 		return;
 	w = wl_shm_buffer_get_width(m);
@@ -932,13 +1447,12 @@ takebuf(Surf *s, Box *b)
 	f = wl_shm_buffer_get_format(m);
 	if(w <= 0 || h <= 0 || w > 16384 || h > 16384)
 		return;
-	if(s->pix == NULL || w != s->w || h != s->h){
+	if(s->pix == NULL || w != s->bw || h != s->bh){
 		free(s->pix);
 		s->pix = xcalloc((size_t)4*w*h);
-		/* what a shrinking subsurface uncovers changes too */
-		*b = (Box){0, 0, w > s->w ? w : s->w, h > s->h ? h : s->h};
-		s->w = w;
-		s->h = h;
+		*b = (Box){0, 0, w, h};
+		s->bw = w;
+		s->bh = h;
 	}
 	wl_shm_buffer_begin_access(m);
 	data = wl_shm_buffer_get_data(m);
@@ -953,39 +1467,91 @@ takebuf(Surf *s, Box *b)
 			memcpy(dst+x, src+x, 4*((b->x1 < w ? b->x1 : w) - x));
 	}
 	wl_shm_buffer_end_access(m);
+	addbox(&s->pstale, b->x0, b->y0, b->x1, b->y1);
+	setdb(s, NULL);
+}
+
+/* The size s has now: its buffer's, or what the viewport says. */
+static int
+viewsize(Surf *s)
+{
+	View *v;
+
+	v = &s->view;
+	s->scaled = 0;
+	if(v->w < 0){
+		v->x = v->y = 0;
+		v->w = s->bw;
+		v->h = s->bh;
+	}else
+		s->scaled = 1;
+	if(v->dw >= 0){
+		s->w = v->dw;
+		s->h = v->dh;
+	}else{
+		s->w = v->w;
+		s->h = v->h;
+	}
+	if(s->w != s->bw || s->h != s->bh)
+		s->scaled = 1;
+	if(v->x + v->w > s->bw || v->y + v->h > s->bh){
+		if(s->viewres)
+			wl_resource_post_error(s->viewres, WP_VIEWPORT_ERROR_OUT_OF_BUFFER, "source outside the buffer");
+		return -1;
+	}
+	if(v->dw < 0 && (s->w != v->w || s->h != v->h)){
+		if(s->viewres)
+			wl_resource_post_error(s->viewres, WP_VIEWPORT_ERROR_BAD_SIZE, "size not whole");
+		return -1;
+	}
+	return 0;
 }
 
 static void
-s_commit(struct wl_client *c, struct wl_resource *r)
+apply(Surf *s, Commit *m)
 {
-	Surf *s = wl_resource_get_user_data(r), *root;
+	Surf *root;
 	Box b;
-	int x, y;
+	View old;
+	int x, y, ow, oh;
 
-	(void)c;
-	b = s->dmg;
-	s->dmg = (Box){0, 0, 0, 0};
-	if(s->attached){
-		s->attached = 0;
-		if(s->buf){
-			if((s->role == Toplevel || s->role == Popup || s->role == Layer) && !s->configured){
-				wl_resource_post_error(s->xdg ? s->xdg : s->layer,
-					s->xdg ? XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER : 0,
-					"buffer committed before the first configure");
-				return;
+	b = m->dmg;
+	ow = s->w;
+	oh = s->h;
+	old = s->view;
+	if(m->attached){
+		if(m->db){
+			takedbuf(s, m->db, &b);
+			if(m->rel.t){
+				m->db->rel = realloc(m->db->rel, (m->db->nrel+1)*sizeof m->rel);
+				if(m->db->rel == NULL)
+					exit(1);
+				m->db->rel[m->db->nrel++] = m->rel;
+				m->rel.t = NULL;
+				m->db->owed = 0;
 			}
-			takebuf(s, &b);
-			wl_buffer_send_release(s->buf);
-			setbuf_(s, NULL);
+		}else if(m->shm){
+			takebuf(s, m->shm, &b);
+			wl_buffer_send_release(m->shm);
 		}else{
-			b = (Box){0, 0, s->w, s->h};
 			free(s->pix);
 			s->pix = NULL;
-			s->w = s->h = 0;
+			setdb(s, NULL);
+			s->bw = s->bh = 0;
 		}
 	}
-	wl_list_insert_list(s->frames.prev, &s->pframes);
-	wl_list_init(&s->pframes);
+	s->view = m->view;
+	if(hascontent(s)){
+		if(viewsize(s) < 0)
+			s->view = (View){0, 0, s->w = s->bw, s->h = s->bh, -1, -1};
+	}else
+		s->w = s->h = 0;
+	/* damage may be in the buffer's coordinates; and what a shrinking
+	 * subsurface uncovers changes too */
+	if(s->w != ow || s->h != oh || s->scaled && (b.x1 > b.x0 || memcmp(&old, &s->view, sizeof old) != 0))
+		b = (Box){0, 0, s->w > ow ? s->w : ow, s->h > oh ? s->h : oh};
+	wl_list_insert_list(s->frames.prev, &m->frames);
+	wl_list_init(&m->frames);
 	if(!wl_list_empty(&s->frames))
 		armframe();
 	if(s->role == Cursorrole){
@@ -997,7 +1563,154 @@ s_commit(struct wl_client *c, struct wl_resource *r)
 	root = rootof(s);
 	origin(s, &x, &y);
 	if(b.x1 > b.x0)
-		compose(root, (Box){b.x0+x, b.y0+y, b.x1+x, b.y1+y});
+		compose(root, (Box){b.x0+x, b.y0+y, clampadd(b.x1, x), clampadd(b.y1, y)});
+}
+
+/* Forget m, made or not. */
+static void
+freecommit(Commit *m)
+{
+	struct wl_resource *c, *n;
+
+	wl_list_remove(&m->link);
+	if(m->ev)
+		wl_event_source_remove(m->ev);
+	if(m->evfd >= 0)
+		close(m->evfd);
+	signalpoint(&m->rel, -1);	/* if apply didn't take it */
+	wl_resource_for_each_safe(c, n, &m->frames)
+		wl_resource_destroy(c);
+	if(m->db){
+		m->db->attached--;
+		dbcheck(m->db);
+	}
+	free(m);
+}
+
+/* Make s's waiting commits, up to the first whose picture isn't drawn. */
+static void
+runcommits(Surf *s, int all)
+{
+	Commit *m;
+
+	while(!wl_list_empty(&s->waiting)){
+		m = wl_container_of(s->waiting.next, m, link);
+		if(m->evfd >= 0 && !all)
+			break;
+		apply(s, m);
+		freecommit(m);
+	}
+}
+
+static int
+ondrawn(int fd, uint32_t mask, void *data)
+{
+	Commit *m = data;
+
+	(void)fd; (void)mask;
+	wl_event_source_remove(m->ev);
+	m->ev = NULL;
+	close(m->evfd);
+	m->evfd = -1;
+	runcommits(m->s, 0);
+	return 0;
+}
+
+/* Have m wait for p. */
+static void
+waitfor(Commit *m, Point *p)
+{
+	uint64_t now;
+
+	if(p->t && !(drmSyncobjQuery(drmfd, &p->t->handle, &now, 1) == 0 && now >= p->n)){
+		m->evfd = eventfd(0, EFD_CLOEXEC|EFD_NONBLOCK);
+		if(m->evfd >= 0 && drmSyncobjEventfd(drmfd, p->t->handle, p->n, m->evfd, 0) == 0)
+			m->ev = wl_event_loop_add_fd(loop, m->evfd, WL_EVENT_READABLE, ondrawn, m);
+		if(m->ev == NULL && m->evfd >= 0){
+			close(m->evfd);
+			m->evfd = -1;
+		}
+	}
+	freepoint(p);
+}
+
+/* The explicit sync of a commit is as the protocol wants it. */
+static int
+goodsync(Surf *s, int isdb)
+{
+#ifdef SYNCOBJ
+	int err;
+	const char *why;
+
+	if(s->syncres == NULL)
+		return 1;
+	err = 0;
+	if((s->acq.t || s->rel.t) && !(s->attached && s->buf)){
+		err = WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_NO_BUFFER;
+		why = "points without a buffer";
+	}else if(!(s->attached && s->buf))
+		return 1;
+	else if(!isdb){
+		err = WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_UNSUPPORTED_BUFFER;
+		why = "only dmabufs have explicit sync";
+	}else if(s->acq.t == NULL){
+		err = WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_NO_ACQUIRE_POINT;
+		why = "no acquire point";
+	}else if(s->rel.t == NULL){
+		err = WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_NO_RELEASE_POINT;
+		why = "no release point";
+	}else if(s->acq.t == s->rel.t && s->acq.n >= s->rel.n){
+		err = WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_CONFLICTING_POINTS;
+		why = "released before it is drawn";
+	}
+	if(err)
+		wl_resource_post_error(s->syncres, err, "%s", why);
+	return err == 0;
+#else
+	return 1;
+#endif
+}
+
+static void
+s_commit(struct wl_client *c, struct wl_resource *r)
+{
+	Surf *s = wl_resource_get_user_data(r);
+	Commit *m;
+	int isdb;
+
+	(void)c;
+	isdb = s->buf && wl_resource_instance_of(s->buf, &wl_buffer_interface, &dbuf_impl);
+	if(!goodsync(s, isdb))
+		return;
+	if(s->attached && s->buf && !s->configured
+	&& (s->role == Toplevel || s->role == Popup || s->role == Layer)){
+		wl_resource_post_error(s->xdg ? s->xdg : s->layer,
+			s->xdg ? XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER : 0,
+			"buffer committed before the first configure");
+		return;
+	}
+	NEW(m);
+	m->s = s;
+	m->evfd = -1;
+	m->dmg = s->dmg;
+	s->dmg = (Box){0, 0, 0, 0};
+	m->view = s->pview;
+	m->attached = s->attached;
+	s->attached = 0;
+	wl_list_init(&m->frames);
+	wl_list_insert_list(&m->frames, &s->pframes);
+	wl_list_init(&s->pframes);
+	m->rel = s->rel;
+	s->rel.t = NULL;
+	if(m->attached && isdb){
+		m->db = wl_resource_get_user_data(s->buf);
+		m->db->attached++;
+		waitfor(m, &s->acq);
+	}else if(m->attached)
+		m->shm = s->buf;
+	wl_list_insert(s->waiting.prev, &m->link);
+	runcommits(s, m->shm != NULL);	/* its memory is the client's again after this */
+	setbuf_(s, NULL);
 }
 
 static void
@@ -1038,6 +1751,11 @@ surfgone(struct wl_resource *r)
 	Surf *s = wl_resource_get_user_data(r), *k, *t;
 	struct wl_resource *c, *n;
 
+	while(!wl_list_empty(&s->waiting))
+		{
+		Commit *m = wl_container_of(s->waiting.next, m, link);
+		freecommit(m);
+	}
 	unmap(s);
 	if(msub == s)
 		setmsub(NULL, 0, 0);
@@ -1057,11 +1775,22 @@ surfgone(struct wl_resource *r)
 	if(s->top) wl_resource_set_user_data(s->top, NULL);
 	if(s->pop) wl_resource_set_user_data(s->pop, NULL);
 	if(s->layer) wl_resource_set_user_data(s->layer, NULL);
+	if(s->viewres) wl_resource_set_user_data(s->viewres, NULL);
+	while(!wl_list_empty(&s->feedbacks)){
+		struct wl_list *l = s->feedbacks.next;
+		wl_list_remove(l);
+		wl_list_init(l);
+	}
+	if(s->syncres) wl_resource_set_user_data(s->syncres, NULL);
+	freepoint(&s->acq);
+	freepoint(&s->rel);
 	wl_resource_for_each_safe(c, n, &s->pframes)
 		wl_resource_destroy(c);
 	wl_resource_for_each_safe(c, n, &s->frames)
 		wl_resource_destroy(c);
 	setbuf_(s, NULL);
+	setdb(s, NULL);
+	freepart(s);
 	wl_list_remove(&s->link);
 	free(s->pix);
 	free(s->title);
@@ -1106,6 +1835,9 @@ c_surface(struct wl_client *c, struct wl_resource *r, uint32_t id)
 	wl_list_init(&s->pframes);
 	wl_list_init(&s->frames);
 	wl_list_init(&s->kids);
+	wl_list_init(&s->waiting);
+	wl_list_init(&s->feedbacks);
+	s->pview = s->view = (View){0, 0, -1, -1, -1, -1};
 	wl_list_insert(&surfs, &s->link);
 }
 
@@ -1246,11 +1978,29 @@ t_state(struct wl_client *c, struct wl_resource *r)
 		conftop(s);
 }
 
+/* The window's size and state come back with "full" and "size". */
+static void
+wantfull(Surf *s, int on)
+{
+	if(s == NULL)
+		return;
+	s->wantfull = on;
+	if(s->sentnew)
+		tell("full %d %d", s->id, on);
+}
+
 static void
 t_full(struct wl_client *c, struct wl_resource *r, struct wl_resource *o)
 {
-	(void)o;
-	t_state(c, r);
+	(void)c; (void)o;	/* the monitor is p9wm's to choose */
+	wantfull(wl_resource_get_user_data(r), 1);
+}
+
+static void
+t_unfull(struct wl_client *c, struct wl_resource *r)
+{
+	(void)c;
+	wantfull(wl_resource_get_user_data(r), 0);
 }
 
 static const struct xdg_toplevel_interface top_impl = {
@@ -1258,7 +2008,7 @@ static const struct xdg_toplevel_interface top_impl = {
 	.show_window_menu = t_menu, .move = t_move, .resize = t_resize,
 	.set_max_size = t_size, .set_min_size = t_size,
 	.set_maximized = t_state, .unset_maximized = t_state,
-	.set_fullscreen = t_full, .unset_fullscreen = t_state, .set_minimized = nop,
+	.set_fullscreen = t_full, .unset_fullscreen = t_unfull, .set_minimized = nop,
 };
 
 static void
@@ -1478,18 +2228,20 @@ relayer(Surf *s)
 		return;
 	conflayer(s);
 	if(s->mapped)
-		tell("over %d %d %d %d %d %d 0", s->id, s->ox, s->oy, s->ow, s->oh, s->kbd != 0);
+		tellover(s);
 }
 
 static void ls_size(struct wl_client *c, struct wl_resource *r, uint32_t w, uint32_t h)
 { LSURF; s->lw = w > 16384 ? 16384 : w; s->lh = h > 16384 ? 16384 : h; relayer(s); }
 static void ls_anchor(struct wl_client *c, struct wl_resource *r, uint32_t a) { LSURF; s->anchor = a; relayer(s); }
-static void ls_zone(struct wl_client *c, struct wl_resource *r, int32_t z) { (void)c; (void)r; (void)z; }
+static void ls_zone(struct wl_client *c, struct wl_resource *r, int32_t z)
+{ LSURF; z = z < -1 ? -1 : z > 16384 ? 16384 : z; if(z != s->zone){ s->zone = z; relayer(s); } }
 static void ls_margin(struct wl_client *c, struct wl_resource *r, int32_t t, int32_t rt, int32_t b, int32_t l)
 { LSURF; s->mt = clampadd(t, 0); s->mr = clampadd(rt, 0); s->mb = clampadd(b, 0); s->ml = clampadd(l, 0); relayer(s); }
 static void ls_kbd(struct wl_client *c, struct wl_resource *r, uint32_t k) { LSURF; s->kbd = k; relayer(s); }
-static void ls_layer(struct wl_client *c, struct wl_resource *r, uint32_t l) { (void)c; (void)r; (void)l; }
-static void ls_edge(struct wl_client *c, struct wl_resource *r, uint32_t e) { (void)c; (void)r; (void)e; }
+static void ls_layer(struct wl_client *c, struct wl_resource *r, uint32_t l)
+{ LSURF; s->under = l <= ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM; relayer(s); }
+static void ls_edge(struct wl_client *c, struct wl_resource *r, uint32_t e) { LSURF; s->edge = e; relayer(s); }
 
 static void
 ls_popup(struct wl_client *c, struct wl_resource *r, struct wl_resource *pop)
@@ -1516,10 +2268,11 @@ lsh_get(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resou
 	Out *w;
 	int i;
 
-	(void)layer; (void)ns;
+	(void)ns;
 	if(s->xdg || takerole(s, Layer, r, ZWLR_LAYER_SHELL_V1_ERROR_ROLE) < 0)
 		return;
 	s->lout = curout;
+	s->under = layer <= ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM;
 	w = o ? wl_resource_get_user_data(o) : NULL;
 	for(i = 0; w && i < nout; i++)
 		if(outs[i] == w)
@@ -1664,12 +2417,17 @@ sendselection(struct wl_client *c, struct wl_resource *dev)
 	}
 }
 
+static int selfd = -1;		/* selev's */
+
 static void
 endsel(void)
 {
 	if(selev)
 		wl_event_source_remove(selev);
 	selev = NULL;
+	if(selfd >= 0)
+		close(selfd);
+	selfd = -1;
 	free(selbuf);
 	selbuf = NULL;
 }
@@ -1692,7 +2450,6 @@ onsel(int fd, uint32_t mask, void *data)
 	snarf = strdup(selbuf);
 	tell("snarf %s", snarf);
 	endsel();
-	close(fd);
 	if(kfocus)
 		sendselection(clientof(kfocus), NULL);
 	return 0;
@@ -1707,11 +2464,12 @@ readsel(Source *s)
 	if(s->mime == NULL || pipe2(p, O_CLOEXEC|O_NONBLOCK) < 0)
 		return;
 	if(selev)
-		endsel();	/* its fd leaks only until the writer closes; rare */
+		endsel();
 	wl_data_source_send_send(s->res, s->mime, p[1]);
 	close(p[1]);
 	selbuf = xcalloc(Maxsel+1);
 	nsel = 0;
+	selfd = p[0];
 	selev = wl_event_loop_add_fd(loop, p[0], WL_EVENT_READABLE, onsel, NULL);
 }
 
@@ -1794,6 +2552,477 @@ ddm_dev(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resou
 
 static const struct wl_data_device_manager_interface ddm_impl = { ddm_source, ddm_dev };
 
+/* ---- viewports ---- */
+
+#define VIEWSURF Surf *s = wl_resource_get_user_data(r); (void)c; \
+	if(s == NULL){ wl_resource_post_error(r, WP_VIEWPORT_ERROR_NO_SURFACE, "no surface"); return; }
+
+static void
+vp_source(struct wl_client *c, struct wl_resource *r, wl_fixed_t x, wl_fixed_t y, wl_fixed_t w, wl_fixed_t h)
+{
+	const wl_fixed_t none = wl_fixed_from_int(-1);
+	VIEWSURF;
+
+	if(x == none && y == none && w == none && h == none){
+		s->pview.x = s->pview.y = 0;
+		s->pview.w = s->pview.h = -1;
+		return;
+	}
+	if(x < 0 || y < 0 || w <= 0 || h <= 0){
+		wl_resource_post_error(r, WP_VIEWPORT_ERROR_BAD_VALUE, "bad source");
+		return;
+	}
+	s->pview.x = wl_fixed_to_double(x);
+	s->pview.y = wl_fixed_to_double(y);
+	s->pview.w = wl_fixed_to_double(w);
+	s->pview.h = wl_fixed_to_double(h);
+}
+
+static void
+vp_dest(struct wl_client *c, struct wl_resource *r, int32_t w, int32_t h)
+{
+	VIEWSURF;
+
+	if(!(w == -1 && h == -1) && (w <= 0 || h <= 0 || w > 16384 || h > 16384)){
+		wl_resource_post_error(r, WP_VIEWPORT_ERROR_BAD_VALUE, "bad destination");
+		return;
+	}
+	s->pview.dw = w;
+	s->pview.dh = h;
+}
+
+static const struct wp_viewport_interface viewport_impl = { destroyreq, vp_source, vp_dest };
+
+static void
+viewgone(struct wl_resource *r)
+{
+	Surf *s = wl_resource_get_user_data(r);
+
+	if(s == NULL)
+		return;
+	s->viewres = NULL;
+	s->pview = (View){0, 0, -1, -1, -1, -1};
+}
+
+static void
+vr_get(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *sr)
+{
+	Surf *s = wl_resource_get_user_data(sr);
+
+	if(s->viewres){
+		wl_resource_post_error(r, WP_VIEWPORTER_ERROR_VIEWPORT_EXISTS, "it has a viewport already");
+		return;
+	}
+	s->viewres = mkres(c, &wp_viewport_interface, 1, id, &viewport_impl, s, viewgone);
+}
+
+static const struct wp_viewporter_interface viewporter_impl = { destroyreq, vr_get };
+
+/* ---- dmabufs ---- */
+
+static int
+goodformat(uint32_t format, uint64_t mod)
+{
+	int i;
+
+	for(i = 0; i < nformats; i++)
+		if(formats[i].format == format && formats[i].mod == mod)
+			return 1;
+	return 0;
+}
+
+static void
+dbufgone(struct wl_resource *r)
+{
+	Dbuf *d = wl_resource_get_user_data(r);
+
+	d->res = NULL;
+	dbcheck(d);
+}
+
+static void
+par_add(struct wl_client *c, struct wl_resource *r, int32_t fd, uint32_t i, uint32_t off, uint32_t stride,
+	uint32_t hi, uint32_t lo)
+{
+	Dbuf *d = wl_resource_get_user_data(r);
+
+	(void)c;
+	if(d == NULL || i >= 4 || d->fd[i] >= 0){
+		close(fd);
+		if(d == NULL)
+			wl_resource_post_error(r, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_ALREADY_USED, "params used already");
+		else if(i >= 4)
+			wl_resource_post_error(r, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_PLANE_IDX, "plane %u", i);
+		else
+			wl_resource_post_error(r, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_PLANE_SET, "plane %u again", i);
+		return;
+	}
+	d->fd[i] = fd;
+	d->off[i] = off;
+	d->stride[i] = stride;
+	d->mod = (uint64_t)hi<<32 | lo;
+	d->n++;
+}
+
+/* The buffer the params describe; id 0: create, which may fail politely. */
+static void
+mkdbuf(struct wl_client *c, struct wl_resource *r, uint32_t id, int w, int h, uint32_t format, uint32_t flags)
+{
+	Dbuf *d = wl_resource_get_user_data(r);
+	off_t size;
+	int i, err;
+	const char *why;
+
+	if(d == NULL){
+		wl_resource_post_error(r, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_ALREADY_USED, "params used already");
+		return;
+	}
+	err = -1;
+	why = NULL;
+	for(i = 0; i < 4; i++)
+		if((d->fd[i] >= 0) != (i < d->n)){
+			err = ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INCOMPLETE;
+			why = "planes missing";
+		}
+	if(why == NULL && d->n == 0){
+		err = ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INCOMPLETE;
+		why = "no planes";
+	}else if(why == NULL && (w <= 0 || h <= 0 || w > 16384 || h > 16384)){
+		err = ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_DIMENSIONS;
+		why = "bad size";
+	}
+	for(i = 0; why == NULL && i < d->n; i++){
+		size = lseek(d->fd[i], 0, SEEK_END);
+		if(size >= 0 && ((off_t)d->off[i] >= size || i == 0 && (off_t)d->off[i] + d->stride[i] > size)){
+			err = ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_OUT_OF_BOUNDS;
+			why = "plane outside its buffer";
+		}
+	}
+	if(why){
+		wl_resource_post_error(r, err, "%s", why);
+		return;
+	}
+	if(dmaglobal == NULL || flags != 0 || !goodformat(format, d->mod)){
+		if(id)
+			wl_resource_post_error(r, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_WL_BUFFER,
+				"format, modifier or flags not supported");
+		else
+			zwp_linux_buffer_params_v1_send_failed(r);
+		return;
+	}
+	d->res = mkres(c, &wl_buffer_interface, 1, id, &dbuf_impl, d, dbufgone);
+	if(d->res == NULL)
+		return;
+	wl_resource_set_user_data(r, NULL);	/* it is the buffer's now */
+	d->id = nextid++;
+	d->w = w;
+	d->h = h;
+	d->format = format;
+	wl_list_insert(&dbufs, &d->link);
+	if(id == 0)
+		zwp_linux_buffer_params_v1_send_created(r, d->res);
+}
+
+static void
+par_create(struct wl_client *c, struct wl_resource *r, int32_t w, int32_t h, uint32_t format, uint32_t flags)
+{
+	mkdbuf(c, r, 0, w, h, format, flags);
+}
+
+static void
+par_immed(struct wl_client *c, struct wl_resource *r, uint32_t id, int32_t w, int32_t h, uint32_t format, uint32_t flags)
+{
+	mkdbuf(c, r, id, w, h, format, flags);
+}
+
+static const struct zwp_linux_buffer_params_v1_interface params_impl = {
+	destroyreq, par_add, par_create, par_immed,
+};
+
+static void
+paramsgone(struct wl_resource *r)
+{
+	Dbuf *d = wl_resource_get_user_data(r);
+	int i;
+
+	if(d == NULL)
+		return;
+	for(i = 0; i < 4; i++)
+		if(d->fd[i] >= 0)
+			close(d->fd[i]);
+	free(d);
+}
+
+static void
+dma_params(struct wl_client *c, struct wl_resource *r, uint32_t id)
+{
+	Dbuf *d;
+	int i;
+
+	NEW(d);
+	for(i = 0; i < 4; i++)
+		d->fd[i] = -1;
+	d->fence = -1;
+	if(mkres(c, &zwp_linux_buffer_params_v1_interface, wl_resource_get_version(r), id, &params_impl, d, paramsgone) == NULL)
+		free(d);
+}
+
+static const struct zwp_linux_dmabuf_feedback_v1_interface feedback_impl = { destroyreq };
+
+/* What we take, and on which device: the same for every surface. */
+static void
+tranche(struct wl_resource *f, struct wl_array *idx, uint32_t flags)
+{
+	struct wl_array dev;
+	dev_t d = gpudev;
+
+	dev = (struct wl_array){ sizeof d, sizeof d, &d };
+	zwp_linux_dmabuf_feedback_v1_send_tranche_target_device(f, &dev);
+	zwp_linux_dmabuf_feedback_v1_send_tranche_flags(f, flags);
+	zwp_linux_dmabuf_feedback_v1_send_tranche_formats(f, idx);
+	zwp_linux_dmabuf_feedback_v1_send_tranche_done(f);
+}
+
+/* What buffers to make. For a fullscreen window best those that the display
+ * can show itself: others may be faster to draw in, but need composing. */
+static void
+sendfeedback(struct wl_resource *f, int full)
+{
+	struct wl_array idx, dev;
+	dev_t d = gpudev;
+	uint16_t *p;
+	int i;
+
+	if(nformats == 0)
+		return;
+	dev = (struct wl_array){ sizeof d, sizeof d, &d };
+	zwp_linux_dmabuf_feedback_v1_send_format_table(f, formatfd, nformats*sizeof formats[0]);
+	zwp_linux_dmabuf_feedback_v1_send_main_device(f, &dev);
+	if(full && nscans > 0){
+		idx = (struct wl_array){ nscans*sizeof *p, nscans*sizeof *p, scans };
+		tranche(f, &idx, ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SCANOUT);
+	}
+	wl_array_init(&idx);
+	if((p = wl_array_add(&idx, nformats*sizeof *p)) != NULL)
+		for(i = 0; i < nformats; i++)
+			p[i] = i;
+	tranche(f, &idx, 0);
+	zwp_linux_dmabuf_feedback_v1_send_done(f);
+	wl_array_release(&idx);
+}
+
+static void
+fbgone(struct wl_resource *f)
+{
+	wl_list_remove(wl_resource_get_link(f));
+}
+
+static struct wl_resource*
+mkfeedback(struct wl_client *c, struct wl_resource *r, uint32_t id)
+{
+	struct wl_resource *f;
+
+	f = mkres(c, &zwp_linux_dmabuf_feedback_v1_interface, wl_resource_get_version(r), id, &feedback_impl, NULL, fbgone);
+	if(f)
+		wl_list_init(wl_resource_get_link(f));
+	return f;
+}
+
+static void
+dma_feedback(struct wl_client *c, struct wl_resource *r, uint32_t id)
+{
+	struct wl_resource *f;
+
+	if((f = mkfeedback(c, r, id)) != NULL)
+		sendfeedback(f, 0);
+}
+
+static void
+dma_surffeedback(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *sr)
+{
+	Surf *s = wl_resource_get_user_data(sr);
+	struct wl_resource *f;
+
+	if((f = mkfeedback(c, r, id)) == NULL)
+		return;
+	wl_list_insert(&s->feedbacks, wl_resource_get_link(f));
+	sendfeedback(f, s->full);
+}
+
+static const struct zwp_linux_dmabuf_v1_interface dmabuf_impl = {
+	destroyreq, dma_params, dma_feedback, dma_surffeedback,
+};
+
+static void
+binddmabuf(struct wl_client *c, void *data, uint32_t v, uint32_t id)
+{
+	struct wl_resource *r;
+	int i;
+
+	(void)data;
+	r = mkres(c, &zwp_linux_dmabuf_v1_interface, v, id, &dmabuf_impl, NULL, NULL);
+	if(r == NULL || v >= ZWP_LINUX_DMABUF_V1_GET_DEFAULT_FEEDBACK_SINCE_VERSION)
+		return;
+	for(i = 0; i < nformats; i++){
+		if(formats[i].mod == ~0ULL>>8)
+			zwp_linux_dmabuf_v1_send_format(r, formats[i].format);
+		if(v >= ZWP_LINUX_DMABUF_V1_MODIFIER_SINCE_VERSION)
+			zwp_linux_dmabuf_v1_send_modifier(r, formats[i].format, formats[i].mod>>32, formats[i].mod);
+	}
+}
+
+/* ---- explicit sync ---- */
+
+#ifdef SYNCOBJ
+#define SYNCSURF Surf *s = wl_resource_get_user_data(r); (void)c; \
+	if(s == NULL){ wl_resource_post_error(r, WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_NO_SURFACE, "no surface"); return; }
+
+static void
+setpoint(Point *p, struct wl_resource *tr, uint32_t hi, uint32_t lo)
+{
+	freepoint(p);
+	p->t = wl_resource_get_user_data(tr);
+	p->t->refs++;
+	p->n = (uint64_t)hi<<32 | lo;
+}
+
+static void ss_acquire(struct wl_client *c, struct wl_resource *r, struct wl_resource *t, uint32_t hi, uint32_t lo)
+{ SYNCSURF; setpoint(&s->acq, t, hi, lo); }
+static void ss_release(struct wl_client *c, struct wl_resource *r, struct wl_resource *t, uint32_t hi, uint32_t lo)
+{ SYNCSURF; setpoint(&s->rel, t, hi, lo); }
+
+static const struct wp_linux_drm_syncobj_surface_v1_interface syncsurf_impl = { destroyreq, ss_acquire, ss_release };
+static const struct wp_linux_drm_syncobj_timeline_v1_interface timeline_impl = { destroyreq };
+
+static void
+syncsurfgone(struct wl_resource *r)
+{
+	Surf *s = wl_resource_get_user_data(r);
+
+	if(s == NULL)
+		return;
+	s->syncres = NULL;
+	freepoint(&s->acq);
+	freepoint(&s->rel);
+}
+
+static void
+timelinegone(struct wl_resource *r)
+{
+	Point p = { wl_resource_get_user_data(r), 0 };
+
+	freepoint(&p);
+}
+
+static void
+sm_surface(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *sr)
+{
+	Surf *s = wl_resource_get_user_data(sr);
+
+	if(s->syncres){
+		wl_resource_post_error(r, WP_LINUX_DRM_SYNCOBJ_MANAGER_V1_ERROR_SURFACE_EXISTS, "it has explicit sync already");
+		return;
+	}
+	s->syncres = mkres(c, &wp_linux_drm_syncobj_surface_v1_interface, 1, id, &syncsurf_impl, s, syncsurfgone);
+}
+
+static void
+sm_timeline(struct wl_client *c, struct wl_resource *r, uint32_t id, int32_t fd)
+{
+	Timeline *t;
+	uint32_t h;
+	int bad;
+
+	bad = drmSyncobjFDToHandle(drmfd, fd, &h);
+	close(fd);
+	if(bad){
+		wl_resource_post_error(r, WP_LINUX_DRM_SYNCOBJ_MANAGER_V1_ERROR_INVALID_TIMELINE, "not a drm_syncobj");
+		return;
+	}
+	NEW(t);
+	t->handle = h;
+	t->refs = 1;
+	if(mkres(c, &wp_linux_drm_syncobj_timeline_v1_interface, 1, id, &timeline_impl, t, timelinegone) == NULL){
+		drmSyncobjDestroy(drmfd, h);
+		free(t);
+	}
+}
+
+static const struct wp_linux_drm_syncobj_manager_v1_interface syncmgr_impl = { destroyreq, sm_surface, sm_timeline };
+
+static void
+bindsync(struct wl_client *c, void *data, uint32_t v, uint32_t id)
+{
+	(void)data;
+	mkres(c, &wp_linux_drm_syncobj_manager_v1_interface, v, id, &syncmgr_impl, NULL, NULL);
+}
+
+/* Offer it, if the kernel can tell us of points through eventfds. */
+static void
+startsync(void)
+{
+	drmDevice *d;
+	uint64_t cap;
+	uint32_t h;
+	int e, ok;
+
+	if(drmGetDeviceFromDevId(gpudev, 0, &d) != 0)
+		return;
+	if(drmfd < 0 && (d->available_nodes & 1<<DRM_NODE_RENDER))
+		drmfd = open(d->nodes[DRM_NODE_RENDER], O_RDWR|O_CLOEXEC);
+	drmFreeDevice(&d);
+	if(drmfd < 0 || drmGetCap(drmfd, DRM_CAP_SYNCOBJ_TIMELINE, &cap) != 0 || !cap
+	|| drmSyncobjCreate(drmfd, 0, &h) != 0)
+		return;
+	e = eventfd(0, EFD_CLOEXEC);
+	ok = drmSyncobjEventfd(drmfd, h, 1, e, 0) == 0;
+	close(e);
+	drmSyncobjDestroy(drmfd, h);
+	if(ok)
+		syncglobal = wl_global_create(dpy, &wp_linux_drm_syncobj_manager_v1_interface, 1, NULL, bindsync);
+}
+#else
+static void startsync(void) { }
+#endif
+
+/* p9wm has a GPU: its table of n formats is in fd. */
+static void
+setformats(int n, unsigned maj, unsigned min, int fd)
+{
+	struct stat st;
+	void *p;
+
+	if(dmaglobal || n <= 0 || n > 65535 || fstat(fd, &st) < 0 || st.st_size < (off_t)(n*sizeof formats[0]))
+		return;
+	p = mmap(NULL, n*sizeof formats[0], PROT_READ, MAP_PRIVATE, fd, 0);
+	if(p == MAP_FAILED)
+		return;
+	formats = p;
+	nformats = n;
+	formatfd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+	gpudev = makedev(maj, min);
+	dmaglobal = wl_global_create(dpy, &zwp_linux_dmabuf_v1_interface, 4, NULL, binddmabuf);
+	startsync();
+}
+
+/* p9wm said rel: no tree of its has buffer id, once fence is done. */
+static void
+released(int id, int fence)
+{
+	Dbuf *d;
+
+	wl_list_for_each(d, &dbufs, link)
+		if(d->id == id){
+			if(d->held > 0)
+				d->held--;
+			if(d->fence >= 0)
+				close(d->fence);
+			d->fence = fence >= 0 ? fcntl(fence, F_DUPFD_CLOEXEC, 0) : -1;
+			dbcheck(d);
+			return;
+		}
+}
+
 /* ---- outputs and globals ---- */
 
 static const struct wl_output_interface output_impl = { destroyreq };
@@ -1838,6 +3067,7 @@ addout(char *name, int x, int y, int w, int h)
 	snprintf(o->name, sizeof o->name, "%s", name);
 	o->x = x; o->y = y; o->w = w; o->h = h;
 	o->g = wl_global_create(dpy, &wl_output_interface, 4, o, bindout);
+	o->use.x0 = x; o->use.y0 = y; o->use.x1 = x + w; o->use.y1 = y + h;
 	outs[nout++] = o;
 	wl_list_for_each(s, &surfs, link)
 		if(s->role == Layer && s->layer && s->lout == nout-1)
@@ -1860,6 +3090,7 @@ static const Global globals[] = {
 	{ &zxdg_decoration_manager_v1_interface, 1, &decomgr_impl },
 	{ &zwlr_layer_shell_v1_interface, 4, &layershell_impl },
 	{ &xdg_activation_v1_interface, 1, &activation_impl },
+	{ &wp_viewporter_interface, 1, &viewporter_impl },
 };
 
 static void
@@ -1896,7 +3127,7 @@ run(char *m, int fd)
 	Surf *s, *t;
 	struct stat st;
 	int id, a, b, c, d;
-	unsigned ms;
+	unsigned ms, min;
 	char *p;
 
 	if(sscanf(m, "mouse %d %d %d %d %u", &id, &a, &b, &c, &ms) == 5)
@@ -1919,6 +3150,19 @@ run(char *m, int fd)
 			s->ch = b;
 			conftop(s);
 		}
+	}else if(sscanf(m, "full %d %d", &id, &a) == 2){
+		s = surfid(id);
+		if(s && s->top){
+			if(s->full != a){
+				struct wl_resource *f;
+
+				s->full = a;
+				wl_resource_for_each(f, &s->feedbacks)
+					sendfeedback(f, a);
+			}
+			s->wantfull = a;
+			conftop(s);	/* a size may follow, or not */
+		}
 	}else if(sscanf(m, "close %d", &id) == 1){
 		s = surfid(id);
 		if(s && s->top)
@@ -1927,8 +3171,26 @@ run(char *m, int fd)
 		wl_list_for_each_safe(s, t, &surfs, link)
 			if(s->pop && s->grab && s->mapped)
 				xdg_popup_send_popup_done(s->pop);
-	}else if(sscanf(m, "outs %d", &a) == 1)
+	}else if(sscanf(m, "rel %d", &id) == 1)
+		released(id, fd);
+	else if(sscanf(m, "dmabuf %d %u %u", &a, &ms, &min) == 3 && fd >= 0)
+		setformats(a, ms, min, fd);
+	else if(sscanf(m, "scan %d", &a) == 1 && fd >= 0){
+		free(scans);
+		nscans = 0;
+		scans = xcalloc(a*sizeof scans[0]);
+		if(pread(fd, scans, a*sizeof scans[0], 0) == (ssize_t)(a*sizeof scans[0]))
+			nscans = a;
+	}else if(strcmp(m, "nodmabuf") == 0){	/* kept, as old outputs are */
+		if(dmaglobal)
+			wl_global_remove(dmaglobal);
+		if(syncglobal)
+			wl_global_remove(syncglobal);
+		dmaglobal = syncglobal = NULL;
+	}else if(sscanf(m, "outs %d", &a) == 1){
 		clearouts();
+		gotouts = 1;
+	}
 	else if(sscanf(m, "out %31s %d %d %d %d", name, &a, &b, &c, &d) == 5)
 		addout(name, a, b, c, d);
 	else if(strncmp(m, "snarf ", 6) == 0){
@@ -1988,6 +3250,82 @@ onp9wm(int s, uint32_t mask, void *data)
 	}
 }
 
+/* ---- our socket ----
+ * wl_display_add_socket_auto's would do, but out of fds its accept fails
+ * for ever, with the socket still ready: 100% CPU. Ours waits. */
+
+static int lsock = -1;
+static struct wl_event_source *lsockev, *lsocktimer;
+
+static int
+oncall(int s, uint32_t mask, void *data)
+{
+	int fd;
+
+	(void)mask; (void)data;
+	fd = accept4(s, NULL, NULL, SOCK_CLOEXEC);
+	if(fd >= 0){
+		if(wl_client_create(dpy, fd) == NULL)
+			close(fd);
+	}else if(errno != EAGAIN && errno != EINTR && errno != ECONNABORTED){
+		fprintf(stderr, "p9wl: accept: %s\n", strerror(errno));
+		wl_event_source_fd_update(lsockev, 0);
+		wl_event_source_timer_update(lsocktimer, 1000);
+	}
+	return 0;
+}
+
+static int
+callagain(void *data)
+{
+	(void)data;
+	wl_event_source_fd_update(lsockev, WL_EVENT_READABLE);
+	return 0;
+}
+
+/* Listen on the first free wayland-N, locked as libwayland does. */
+static const char*
+listenauto(void)
+{
+	static char name[16];
+	struct sockaddr_un sa;
+	char lock[sizeof sa.sun_path + 8];
+	const char *dir;
+	int i, fd;
+
+	dir = getenv("XDG_RUNTIME_DIR");
+	if(dir == NULL || dir[0] != '/'){
+		errno = ENOENT;
+		return NULL;
+	}
+	for(i = 0; i <= 32; i++){
+		snprintf(name, sizeof name, "wayland-%d", i);
+		memset(&sa, 0, sizeof sa);
+		sa.sun_family = AF_UNIX;
+		if(snprintf(sa.sun_path, sizeof sa.sun_path, "%s/%s", dir, name) >= (int)sizeof sa.sun_path){
+			errno = ENAMETOOLONG;
+			return NULL;
+		}
+		snprintf(lock, sizeof lock, "%s.lock", sa.sun_path);
+		fd = open(lock, O_CREAT|O_CLOEXEC|O_RDWR, 0660);
+		if(fd < 0)
+			return NULL;
+		if(flock(fd, LOCK_EX|LOCK_NB) < 0){	/* another compositor's */
+			close(fd);
+			continue;
+		}
+		unlink(sa.sun_path);		/* left by a dead one */
+		lsock = socket(AF_UNIX, SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK, 0);
+		if(lsock < 0 || bind(lsock, (struct sockaddr*)&sa, sizeof sa) < 0 || listen(lsock, 128) < 0)
+			return NULL;
+		lsocktimer = wl_event_loop_add_timer(loop, callagain, NULL);
+		lsockev = wl_event_loop_add_fd(loop, lsock, WL_EVENT_READABLE, oncall, NULL);
+		return lsockev && lsocktimer ? name : NULL;	/* fd stays open: the lock */
+	}
+	errno = EADDRINUSE;
+	return NULL;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2009,6 +3347,7 @@ main(int argc, char **argv)
 		return 1;
 	}
 	wl_list_init(&surfs);
+	wl_list_init(&dbufs);
 	wl_list_init(&pointers);
 	wl_list_init(&keyboards);
 	wl_list_init(&datadevs);
@@ -2020,9 +3359,14 @@ main(int argc, char **argv)
 	wl_display_init_shm(dpy);
 	for(i = 0; i < nelem(globals); i++)
 		wl_global_create(dpy, globals[i].i, globals[i].v, (void*)&globals[i], bindglobal);
-	onp9wm(sock, 0, NULL);		/* the outputs, before any client */
+	/* the outputs, and before them the GPU: any client should find both */
+	for(i = 0; i < 30 && !gotouts; i++){
+		struct pollfd p = { sock, POLLIN, 0 };
+		if(poll(&p, 1, 100) > 0)
+			onp9wm(sock, 0, NULL);
+	}
 	wl_event_loop_add_fd(loop, sock, WL_EVENT_READABLE, onp9wm, NULL);
-	name = wl_display_add_socket_auto(dpy);
+	name = listenauto();
 	if(name == NULL){
 		fprintf(stderr, "p9wl: no Wayland socket: %s\n", strerror(errno));
 		return 1;

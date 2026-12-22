@@ -49,9 +49,7 @@ impl_setlabel(Client *c, char *label)
 static void
 impl_setmouse(Client *c, Point p)
 {
-	/* No pointer warping (nested Wayland can't); remember the spot. */
-	USED(c);
-	USED(p);
+	core_warp(((Conn*)c)->win, p);
 }
 
 static void
@@ -181,7 +179,7 @@ draw_pollfds(struct pollfd *p, int max)
 	n = 0;
 	if(lfd >= 0 && n < max){
 		p[n].fd = lfd;
-		p[n++].events = POLLIN;
+		p[n++].events = wm_acceptwait() > 0 ? 0 : POLLIN;
 	}
 	for(c = conns; c && n < max; c = c->next){
 		p[n].fd = c->fd;
@@ -206,6 +204,8 @@ newconn(void)
 		c->next = conns;
 		conns = c;
 	}
+	if(errno != EAGAIN && errno != EINTR && errno != ECONNABORTED)
+		wm_acceptfail();
 }
 
 static void

@@ -33,7 +33,16 @@ const (
 )
 
 func mountdSock() string { return envOr("P9MOUNTD", "/run/p9mountd.sock") }
-func ctlSock() string    { return envOr("P9CTL", "/srv/p9d") }
+
+func ctlSock() string {
+	if s := os.Getenv("P9CTL"); s != "" {
+		return s
+	}
+	if _, err := os.Stat("/srv/p9d"); err != nil && srvDir() != "" { // not in a namespace
+		return filepath.Join(srvDir(), "p9d")
+	}
+	return "/srv/p9d"
+}
 
 func envOr(k, def string) string {
 	if v := os.Getenv(k); v != "" {
@@ -316,7 +325,7 @@ func mountCmd(args []string) error {
 
 func unmountCmd(args []string) error {
 	if len(args) < 1 || len(args) > 2 {
-		return errors.New("usage: unmount [new] old")
+		return errors.New("usage: unmount [new | host!tree] old")
 	}
 	old, err := absClean(args[len(args)-1])
 	if err != nil {
@@ -342,6 +351,9 @@ func unmountCmd(args []string) error {
 			unlogBind(newp, old)
 			return nil
 		}
+		if m := topMount(old); m != nil && m.FSType == "9p" && m.Source == labelImport+args[0] {
+			return syscall.Unmount(old, syscall.MNT_DETACH)
+		}
 		return fmt.Errorf("unmount: %s is not bound on %s", newp, old)
 	}
 	cur, err := describe(id)
@@ -351,7 +363,7 @@ func unmountCmd(args []string) error {
 	var keep []member
 	found := false
 	for i, m := range cur {
-		if m.Path == newp || m.Path == srvMember+newp {
+		if m.Path == newp || m.Path == srvMember+newp || m.Path == importMember+args[0] {
 			found = true
 			continue
 		}
@@ -440,6 +452,9 @@ func nsCmd(args []string) error {
 		switch {
 		case m.FSType == "9p" && strings.HasPrefix(m.Source, labelMount):
 			fmt.Printf("mount %s %s\n", q(strings.TrimPrefix(m.Source, labelMount)), q(m.Point))
+		case m.FSType == "9p" && strings.HasPrefix(m.Source, labelImport):
+			h, t := hostTree(strings.TrimPrefix(m.Source, labelImport))
+			fmt.Printf("import %s %s %s\n", q(h), q(t), q(m.Point))
 		case m.FSType == "9p" && strings.HasPrefix(m.Source, labelUnion):
 			id, _ := strconv.Atoi(strings.TrimPrefix(m.Source, labelUnion))
 			mem, err := describe(id)
@@ -461,6 +476,11 @@ func nsCmd(args []string) error {
 				cmd, src := "bind", mb.Path
 				if s, ok := strings.CutPrefix(mb.Path, srvMember); ok {
 					cmd, src = "mount", s
+				}
+				if s, ok := strings.CutPrefix(mb.Path, importMember); ok {
+					h, t := hostTree(s)
+					fmt.Println(strings.Join(strings.Fields("import "+opt+" "+q(h)+" "+q(t)+" "+q(m.Point)), " "))
+					continue
 				}
 				if i == 0 && cmd == "bind" && src == m.Point {
 					continue // the directory's own contents

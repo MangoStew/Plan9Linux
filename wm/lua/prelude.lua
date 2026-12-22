@@ -27,7 +27,8 @@ function wm.screen()
 	return tonumber(f[1]), tonumber(f[2]), tonumber(f[3]), tonumber(f[4]), tonumber(f[5])
 end
 
--- The monitors: {name, x0, y0, x1, y1, current}; current has the pointer.
+-- The monitors: {name, x0, y0, x1, y1, current, use}; current has the
+-- pointer; use = {x0, y0, x1, y1} is what bars leave for windows.
 function wm.outputs()
 	local t = {}
 	for line in assert(wm.req("outputs")):gmatch("[^\n]+") do
@@ -35,7 +36,21 @@ function wm.outputs()
 		t[#t+1] = { name = f[1], x0 = tonumber(f[2]), y0 = tonumber(f[3]),
 			x1 = tonumber(f[4]), y1 = tonumber(f[5]), current = f[6] == "1" }
 	end
+	local i = 0
+	for line in assert(wm.req("usable")):gmatch("[^\n]+") do
+		local f = words(line)
+		i = i + 1
+		t[i].use = { x0 = tonumber(f[1]), y0 = tonumber(f[2]), x1 = tonumber(f[3]), y1 = tonumber(f[4]) }
+	end
 	return t
+end
+
+-- Where monitors go: wm.arrange{ ["DP-1"] = {0, 0}, ["eDP-1"] = {1920, 300} }.
+-- It holds for those plugged in later too; others go to the right.
+function wm.arrange(t)
+	local s = "arrange"
+	for name, p in pairs(t) do s = s .. string.format(" %s %d %d", name, p[1], p[2]) end
+	return wm.req(s)
 end
 
 function wm.unfocus() return wm.ctl("unfocus") end
@@ -94,8 +109,32 @@ function wm.moveto(id, x, y) return wm.wctl(id, string.format("move %d %d", x, y
 function wm.resize(id, x0, y0, x1, y1)
 	return wm.wctl(id, string.format("resize %d %d %d %d", x0, y0, x1, y1))
 end
+-- Fullscreen, or not; on nil: the other. The event "full" id on follows.
+function wm.full(id, on)
+	return wm.wctl(id, "full" .. (on == nil and "" or on and " 1" or " 0"))
+end
 function wm.reload() return wm.ctl("reload") end
 function wm.quit() return wm.ctl("quit") end
+
+-- The look: wm.style{ border = 2, active = {"ffcb00", "ff7a00"}, radius = 10,
+-- blur = 3, ... }; see POLICY.md. What isn't named stays as it is.
+function wm.style(t)
+	for k, v in pairs(t) do
+		if type(v) == "table" then v = table.concat(v, " ") end
+		if type(v) == "boolean" then v = v and 1 or 0 end
+		local ok, err = wm.req("style " .. k .. " " .. v)
+		if not ok then wm.log("style " .. k .. ": " .. tostring(err)) end
+	end
+end
+
+-- Windows hidden and shown after this slide by dx, dy; 0, 0: they fade.
+function wm.slide(dx, dy) return wm.req(string.format("slide %d %d", dx, dy)) end
+
+-- Tell bars something, on one line: /wm/status, and the event "status TEXT".
+function wm.status(s) return wm.req("setstatus " .. (s:gsub("\n", " "))) end
+
+-- An event "tell TEXT" for programs that read /wm/event, such as a shell.
+function wm.tell(s) return wm.req("tell " .. (s:gsub("\n", " "))) end
 
 -- gestures: results as numbers, nil when cancelled
 
@@ -137,6 +176,8 @@ function wm._event(line)
 	if name == "label" then
 		local id, label = rest:match("^(%d+) ?(.*)$")
 		args = { tonumber(id), label }
+	elseif name == "do" then	-- echo do TEXT >/wm/ctl: wm.on("do", fn(text))
+		args = { rest }
 	elseif name == "output" then
 		args = words(rest)
 	else
@@ -178,7 +219,7 @@ end
 local modbits = { shift = wm.SHIFT, ctl = wm.CTL, ctrl = wm.CTL, alt = wm.ALT, super = wm.SUPER }
 local keynames = {
 	["return"] = 10, enter = 10, tab = 9, space = 32, esc = 27, escape = 27,
-	backspace = 8, delete = 127,
+	backspace = 8, delete = 127, minus = 45, equal = 61,
 	up = 0xF00E, down = 0x80, left = 0xF011, right = 0xF012,
 	home = 0xF00D, ["end"] = 0xF018, pgup = 0xF00F, pgdown = 0xF013,
 }

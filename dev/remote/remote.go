@@ -4,41 +4,166 @@
 // again, so a kernel mount only ever parses our own output.
 //
 // Nodes hold a path, not a fid: srv9p has no "node released" call, so each
-// operation walks from the attach root and clunks what it walked.
+// operation walks from the attach root and clunks what it walked. So they
+// outlive the connection: a Link makes another when it is lost.
 package remote
 
 import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"sync"
+	"syscall"
+	"time"
 
 	"plan9linux/client9p"
 	"plan9linux/proto"
 	"plan9linux/srv9p"
 )
 
+// Link is a connection that is made again when it is lost (Dial nil: it
+// isn't).
+type Link struct {
+	Dial func() (*client9p.Conn, error)
+
+	mu     sync.Mutex
+	conn   *client9p.Conn
+	closed bool
+	tried  time.Time // the last Dial that failed
+	err    error
+}
+
+const redialEvery = 2 * time.Second
+
+func NewLink(c *client9p.Conn, dial func() (*client9p.Conn, error)) *Link {
+	return &Link{conn: c, Dial: dial}
+}
+
+func (l *Link) get() (*client9p.Conn, error) {
+	l.mu.Lock() // the others wait for the new connection, too
+	defer l.mu.Unlock()
+	lost := l.conn.Err()
+	if lost == nil || l.Dial == nil || l.closed {
+		return l.conn, nil
+	}
+	if time.Since(l.tried) < redialEvery {
+		return nil, l.err
+	}
+	l.conn.Close()
+	c, err := l.Dial()
+	if err != nil {
+		l.tried, l.err = time.Now(), &srv9p.Error{Plan9: "connection lost: " + err.Error(), Errno: syscall.EHOSTUNREACH}
+		return nil, l.err
+	}
+	l.conn = c
+	return c, nil
+}
+
+func (l *Link) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closed = true
+	return l.conn.Close()
+}
+
+// Attach attaches, and again on each new connection.
+func (l *Link) Attach(uname, aname string) (*Node, error) {
+	t := &tree{link: l, uname: uname, aname: aname}
+	if _, err := t.fid(); err != nil {
+		return nil, err
+	}
+	return &Node{tree: t}, nil
+}
+
+type tree struct {
+	link         *Link // nil: root is all there is
+	uname, aname string
+	mu           sync.Mutex
+	root         *client9p.Fid
+	conn         *client9p.Conn // root's
+}
+
+func (t *tree) fid() (*client9p.Fid, error) {
+	if t.link == nil {
+		return t.root, nil
+	}
+	c, err := t.link.get()
+	if err != nil {
+		return nil, err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.conn != c {
+		root, err := c.Attach(t.uname, t.aname)
+		if err != nil {
+			return nil, err
+		}
+		t.root, t.conn = root, c
+	}
+	return t.root, nil
+}
+
+// again: what was tried with f failed because its connection was lost, and
+// there can be another (or is, by now).
+func (t *tree) again(f *client9p.Fid) bool {
+	if t.link == nil || t.link.Dial == nil || !f.Lost() {
+		return false
+	}
+	t.link.mu.Lock()
+	defer t.link.mu.Unlock()
+	return !t.link.closed
+}
+
 type Node struct {
-	root *client9p.Fid
+	tree *tree
 	path string // "" for the root, else "/a/b"
 }
 
 // New returns the tree under an attached fid.
-func New(root *client9p.Fid) *Node { return &Node{root: root} }
+func New(root *client9p.Fid) *Node { return &Node{tree: &tree{root: root}} }
 
-func (n *Node) child(name string) *Node { return &Node{root: n.root, path: n.path + "/" + name} }
+func (n *Node) child(name string) *Node { return &Node{tree: n.tree, path: n.path + "/" + name} }
+
+// walk is a new fid for n.
+func (n *Node) walk() (*client9p.Fid, error) {
+	for try := 0; ; try++ {
+		root, err := n.tree.fid()
+		if err != nil {
+			return nil, err
+		}
+		f, err := root.Walk(n.path)
+		if err == nil || try > 0 || !n.tree.again(root) {
+			return f, err
+		}
+	}
+}
 
 // with walks to n, calls fn on the new fid and clunks it.
 func (n *Node) with(fn func(*client9p.Fid) error) error {
-	f, err := n.root.Walk(n.path)
+	_, err := n.try(fn)
+	return err
+}
+
+func (n *Node) try(fn func(*client9p.Fid) error) (*client9p.Fid, error) {
+	f, err := n.walk()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer f.Clunk()
-	return fn(f)
+	return f, fn(f)
+}
+
+// look is with for an fn that changes nothing: it may be called twice.
+func (n *Node) look(fn func(*client9p.Fid) error) error {
+	f, err := n.try(fn)
+	if err != nil && f != nil && n.tree.again(f) {
+		return n.with(fn)
+	}
+	return err
 }
 
 func (n *Node) Stat() (d proto.Dir, err error) {
-	err = n.with(func(f *client9p.Fid) error {
+	err = n.look(func(f *client9p.Fid) error {
 		d, err = f.Stat()
 		return err
 	})
@@ -63,7 +188,8 @@ func (e entry) Stat() (proto.Dir, error) { return e.d, nil }
 
 func (n *Node) List() ([]srv9p.Node, error) {
 	var out []srv9p.Node
-	err := n.with(func(f *client9p.Fid) error {
+	err := n.look(func(f *client9p.Fid) error {
+		out = nil
 		if err := f.Open(context.Background(), proto.OREAD); err != nil {
 			return err
 		}
@@ -89,15 +215,19 @@ func (n *Node) List() ([]srv9p.Node, error) {
 }
 
 func (n *Node) Open(ctx context.Context, mode uint8) (srv9p.Handle, error) {
-	f, err := n.root.OpenPath(ctx, n.path, mode)
+	f, err := n.walk()
 	if err != nil {
 		return nil, err
 	}
-	return handle{f}, nil
+	if err := f.Open(ctx, mode); err != nil {
+		f.Clunk()
+		return nil, err
+	}
+	return &handle{n: n, f: f, mode: mode}, nil
 }
 
 func (n *Node) Create(name string, perm uint32, mode uint8) (srv9p.Node, srv9p.Handle, error) {
-	f, err := n.root.Walk(n.path)
+	f, err := n.walk()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -105,11 +235,12 @@ func (n *Node) Create(name string, perm uint32, mode uint8) (srv9p.Node, srv9p.H
 		f.Clunk()
 		return nil, nil, err
 	}
-	return n.child(name), handle{f}, nil
+	c := n.child(name)
+	return c, &handle{n: c, f: f, mode: mode}, nil
 }
 
 func (n *Node) Remove() error {
-	f, err := n.root.Walk(n.path)
+	f, err := n.walk()
 	if err != nil {
 		return err
 	}
@@ -123,16 +254,59 @@ func (n *Node) WStat(d proto.Dir) error {
 // handle is an open remote file. We can't know whether its reads are a
 // stream's (short when no more is ready), so all are marked: for other files
 // that only spares the kernel the last read, which would return 0 anyway.
-type handle struct{ f *client9p.Fid }
-
-func (h handle) IsStream() {}
-
-func (h handle) Read(ctx context.Context, p []byte, off int64) (int, error) {
-	return h.f.ReadAt(ctx, p, off)
+type handle struct {
+	n    *Node
+	mode uint8
+	mu   sync.Mutex
+	f    *client9p.Fid
 }
 
-func (h handle) Write(ctx context.Context, p []byte, off int64) (int, error) {
-	return h.f.WriteAt(ctx, p, off)
+func (h *handle) IsStream() {}
+
+func (h *handle) fid() *client9p.Fid { h.mu.Lock(); defer h.mu.Unlock(); return h.f }
+
+// reopen opens the file again on a new connection, if it is a file. Device
+// files aren't: /net/tcp/3/data may be another's connection by now. A file
+// system gives its files versions, as open(5) has it; devices have version
+// 0. Append-only files aren't either: a write may have been done already.
+func (h *handle) reopen(ctx context.Context, old *client9p.Fid) bool {
+	if old.Qid.Vers == 0 || old.Qid.Type&^proto.QTDIR != 0 || !h.n.tree.again(old) {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.f != old { // another request did it
+		return true
+	}
+	f, err := h.n.walk()
+	if err != nil {
+		return false
+	}
+	if f.Qid.Path != old.Qid.Path || f.Qid.Type != old.Qid.Type || f.Qid.Vers == 0 ||
+		f.Open(ctx, h.mode&^(proto.OTRUNC|proto.ORCLOSE)) != nil {
+		f.Clunk()
+		return false
+	}
+	h.f = f
+	return true
 }
 
-func (h handle) Close() error { return h.f.Clunk() }
+func (h *handle) Read(ctx context.Context, p []byte, off int64) (int, error) {
+	f := h.fid()
+	n, err := f.ReadAt(ctx, p, off)
+	if err != nil && ctx.Err() == nil && h.reopen(ctx, f) {
+		return h.fid().ReadAt(ctx, p, off)
+	}
+	return n, err
+}
+
+func (h *handle) Write(ctx context.Context, p []byte, off int64) (int, error) {
+	f := h.fid()
+	n, err := f.WriteAt(ctx, p, off)
+	if err != nil && ctx.Err() == nil && h.reopen(ctx, f) {
+		return h.fid().WriteAt(ctx, p, off) // the same bytes at the same place
+	}
+	return n, err
+}
+
+func (h *handle) Close() error { return h.fid().Clunk() }

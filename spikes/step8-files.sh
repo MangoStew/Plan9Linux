@@ -1,6 +1,6 @@
 #!/bin/sh
 # Step-8 test, headless: each window's devices as files (cmd/p9wm/files.go):
-# mouse, cons, consctl, kbd, cursor, draw/, window, /wm/screen; attach "new".
+# mouse, cons, consctl, kbd, cursor, draw/, window, shm, /wm/screen; attach "new".
 #   ./dev.sh ./build.sh && ./dev.sh spikes/step8-files.sh
 # With p9mountd (see step5-wsys.sh), also examples/paint.sh on a real /wm:
 #   P9D=/var/guix/profiles/per-user/$USER/p9/bin/p9d sg p9 -c "./dev.sh spikes/step8-files.sh"
@@ -9,8 +9,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 mkdir -p "$T/ns" "$T/srv"
 export NAMESPACE=$T/ns P9SRV=$T/srv T PATH="$PWD/bin:$PATH"
 export P9MOUNTD=${P9MOUNTD:-/run/p9mountd.sock}
-P= D= K=
-trap 'kill $P $D $K 2>/dev/null; rm -rf "$T"' EXIT
+P= D= K= H=
+trap 'kill $P $D $K $H 2>/dev/null; rm -rf "$T"' EXIT
 W="9p -a unix!$T/srv/wsys"
 c() { echo "$*" | $W write ctl; }
 waitfor() { for i in $(seq 50); do eval "$1" >/dev/null 2>&1 && return 0; sleep 0.1; done; return 1; }
@@ -106,6 +106,39 @@ check "attach new: gone with the connection" waitfor "[ \"\$(wins)\" = \"$before
 check "attach new: bad arguments" t "! 9p -a unix!$T/srv/wsys -A 'new -r 1 2' read winid && ! 9p -a unix!$T/srv/wsys -A 'new x' read winid && [ \"\$(wins)\" = \"$before\" ]"
 check "attach new: idle, it goes too" t "9p -a unix!$T/srv/wsys -A new read winid" && waitfor "[ \"\$(wins)\" = \"$before\" ]"
 
+# shm: pictures in shared memory
+cat >$T/shm.py <<'X'
+import fcntl,os,sys,time	# hold memfds of 100x50 (a colour each), sealed or not
+for name,seal,color in ('good',2,b'\x21\x22\x23\0'),('unsealed',0,b'\0\0\0\0'):
+	fd=os.memfd_create('t',os.MFD_ALLOW_SEALING)
+	os.write(fd,color*5000)
+	if seal: fcntl.fcntl(fd,1033,seal)	# F_ADD_SEALS
+	print(name,os.getpid(),fd)
+print('file',os.getpid(),os.open(sys.argv[0],os.O_RDONLY))
+sys.stdout.flush()
+time.sleep(600)
+X
+if command -v python3 >/dev/null; then
+	python3 $T/shm.py >$T/shm & H=$!
+	waitfor "grep -q file $T/shm"
+	b() { echo "buf $(sed -n "s/^$1 //p" $T/shm) $2"; }
+	sh1() { printf '%s\n' "$@" | $W write win/1/shm; }
+	sh1 "$(b good '100 50 400')" 'show 10 10 20 20'
+	check "shm: shows the part asked for" waitfor "[ \$(px 114 114) = 212223 ] && [ \$(px 123 123) = 212223 ] && [ \$(px 124 124) != 212223 ]"
+	sh1 "$(b good '100 50 400')" show
+	check "shm: all of it; stays after close" waitfor "[ \$(px 104 104) = 212223 ] && [ \$(px 203 153) = 212223 ] && [ \$(px 204 153) != 212223 ]"
+	sh1 "$(b good '100 50 400')" 'show -5 -5 9999 9999' 'show 50 50 40 40' 'show 200 0 300 10'
+	check "shm: odd rectangles do no harm" t "$W read win/1/label"
+	check "shm: refuses too small, not sealed" t "! sh1 \"\$(b good '100 51 400')\" && ! sh1 \"\$(b good '101 50 400')\" && ! sh1 \"\$(b unsealed '100 50 400')\""
+	check "shm: refuses other files"  t "! sh1 \"\$(b file '1 1 4')\" && ! sh1 'buf 1 0 1 1 4' && ! sh1 'buf ../1 0 1 1 4'"
+	check "shm: show needs a buffer"  t "! sh1 show && ! sh1 nonsense"
+	kill $H; wait $H 2>/dev/null; H=
+fi
+sz=$($W read win/1/window | head -c 60 | awk '{print $4, $5}')
+$W read win/1/shm >$T/sz & K=$!
+check "shm: reads as the window's size" waitfor "[ \"\$(awk '{print \$1, \$2}' $T/sz)\" = '$sz' ]"
+kill $K; wait $K 2>/dev/null
+
 # draw(3), by hand: new, then a rectangle on image 0
 cat >$T/draw.py <<'X'
 import os,struct,sys,time
@@ -149,6 +182,23 @@ if [ -w "$P9MOUNTD" ]; then
 	p9 rfork sh -c "p9 mount /srv/wsys /wm new:-r:500:400:708:508 && cat /wm/winid >$T/id && sleep 2" >$T/new.log 2>&1 &
 	check "mount new: a window"      waitfor "[ -s $T/id ] && $W read win/\$((\$(cat $T/id)))/ctl | grep -Eq '^ +500 +400 +708 +508 '"
 	check "mount new: gone with the mount" waitfor "[ \"\$(wins)\" = \"$before\" ]"
+	if gcc -O2 -o $T/plasma examples/plasma.c; then
+		c new -r 400 320 608 528 "$T/plasma >$T/pl"
+		N=$($W ls win | sort -n | tail -1)
+		check "mount: plasma runs"       waitfor "[ \"\$($W read win/$N/label)\" = plasma ]"
+		p1=$(px 500 420)
+		check "mount: plasma moves"      waitfor "[ \$(px 500 420) != $p1 ]"
+		echo 'resize 400 320 708 578' | $W write win/$N/ctl
+		check "mount: plasma follows a resize" waitfor "[ \$(px 700 570) != ffffff ] && [ \$(px 700 570) != 777777 ]"
+		echo hide | $W write win/$N/ctl; sleep 0.5; echo unhide | $W write win/$N/ctl
+		p1=$(px 500 420)
+		check "mount: plasma, hidden and back" waitfor "[ \$(px 500 420) != $p1 ]"
+		echo delete | $W write win/$N/ctl
+		check "mount: plasma ends with its window" waitfor "! pgrep -x plasma"
+		c new -r 0 0 800 600 "$T/plasma 300 >$T/pl"
+		check "mount: plasma, 300 frames" waitfor "grep '^300 frames' $T/pl"
+		cat $T/pl
+	fi
 	c new -r 400 320 608 528 $PWD/examples/paint.sh
 	N=$($W ls win | sort -n | tail -1)
 	check "paint.sh runs"             waitfor "[ \"\$($W read win/$N/label)\" = paint ]"

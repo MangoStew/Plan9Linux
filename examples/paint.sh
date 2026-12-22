@@ -2,7 +2,7 @@
 # Paint with files: a window program in shell. Hold button 1 to paint, 2 to
 # erase; button 3 quits. It uses nothing but the window's files in /wm:
 # mouse to read, window to write pictures to, label.
-#   in a terminal of p9wm -ns:  echo new $PWD/examples/paint.sh >/wm/ctl
+#   in a terminal of p9wm -ns:  examples/paint.sh
 wm=${WM:-/wm}
 
 # box x y w h pixels: pixels are printf escapes, blue green red x each

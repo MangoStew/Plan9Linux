@@ -6,11 +6,19 @@
 //	newns [-n nsfile] [cmd ...]          new namespace built from a file
 //	bind [-abcC] new old                 bind (or union) new onto old
 //	mount [-abcC] srvfile old [spec]     mount a 9P service (e.g. /srv/net)
+//	import [-abcC] [-u user] host tree [old [spec]]
+//	                                     mount another machine's tree
+//	rexport [-u user] [-s name] [-m mtpt] tree host [cmd ...]
+//	                                     give another machine a tree of ours
+//	rcpu [-n] [-u user] [-h host] [-c cmd ...]
+//	                                     run there, our namespace on /mnt/term
+//	env [cmd ...]                        run cmd with the environment in /env
 //	unmount [new] old                    undo a bind or mount
 //	ns                                   print the namespace
 //
-// bind, mount and unmount only work inside an rfork namespace. In bash,
-// `bind` is a builtin: use `p9 bind` there.
+// p9d makes the connections; outside a namespace p9 finds it through $P9SRV.
+// bind, mount, import and unmount only work inside an rfork namespace. In
+// bash, `bind` is a builtin: use `p9 bind` there.
 package main
 
 import (
@@ -25,6 +33,10 @@ var cmds = map[string]func([]string) error{
 	"nsrun":   nsrunCmd,
 	"bind":    bindCmd,
 	"mount":   mountCmd,
+	"import":  importCmd,
+	"rexport": rexportCmd,
+	"rcpu":    rcpuCmd,
+	"env":     envCmd,
 	"unmount": unmountCmd,
 	"ns":      nsCmd,
 }
@@ -41,7 +53,7 @@ func main() {
 	name, args := filepath.Base(os.Args[0]), os.Args[1:]
 	if _, ok := cmds[name]; !ok {
 		if len(args) == 0 {
-			fmt.Fprintln(os.Stderr, "usage: p9 rfork|newns|bind|mount|unmount|ns args...")
+			fmt.Fprintln(os.Stderr, "usage: p9 rfork|newns|bind|mount|import|rexport|rcpu|env|unmount|ns args...")
 			os.Exit(2)
 		}
 		name, args = args[0], args[1:]

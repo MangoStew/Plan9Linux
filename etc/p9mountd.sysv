@@ -1,0 +1,36 @@
+#!/bin/sh
+# SysV init script for p9mountd. Installed by install.sh.
+# chkconfig: 2345 80 20
+# description: 9p mounts for users inside their own namespaces (Plan9Linux)
+### BEGIN INIT INFO
+# Provides:          p9mountd
+# Required-Start:    $local_fs
+# Required-Stop:     $local_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: 9p mounts for users in their own namespaces
+### END INIT INFO
+daemon=/usr/local/bin/p9mountd
+pidfile=/run/p9mountd.pid
+
+running() {
+	pid=$(cat "$pidfile" 2>/dev/null) && [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = p9mountd ]
+}
+start() {
+	running && return 0
+	"$daemon" -group p9 >>/var/log/p9mountd.log 2>&1 </dev/null &
+	echo $! >"$pidfile"
+	sleep 1
+	running
+}
+stop() {
+	running && kill "$pid"
+	rm -f "$pidfile"
+}
+case $1 in
+start) start;;
+stop) stop;;
+restart|force-reload) stop; sleep 1; start;;
+status) if running; then echo "p9mountd is running ($pid)"; else echo "p9mountd is stopped"; exit 3; fi;;
+*) echo "usage: $0 start|stop|restart|status" >&2; exit 2;;
+esac

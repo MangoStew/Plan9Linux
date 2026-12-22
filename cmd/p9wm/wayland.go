@@ -4,7 +4,6 @@ package main
 
 import (
 	"bufio"
-	"fmt"
 	"io"
 	"log"
 	"os"
@@ -101,9 +100,12 @@ func runWayland(sock string) {
 func spawn(cmd string) error {
 	c := exec.Command("sh", "-c", "exec "+cmd)
 	if *ns {
-		c = exec.Command("p9", "rfork", "sh", "-c", fmt.Sprintf("p9 mount /srv/wsys /wm; exec %s", cmd))
+		c = exec.Command("p9", "rfork", "sh", "-c", mountView+cmd)
 	}
 	c.Env = childEnv()
+	if *ns {
+		c.Env = append(c.Env, "wmpass="+newPass(0))
+	}
 	c.Stdout, c.Stderr = os.Stderr, os.Stderr
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := c.Start(); err != nil {
@@ -125,12 +127,18 @@ func childEnv() []string {
 		switch k {
 		case "wsysid", "DEVDRAW", "winid", "P9WM_WL":
 			continue
-		case "WAYLAND_DISPLAY", "WAYLAND_SOCKET":
+		case "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY":
 			if *wl { // never the desktop's, when nested
 				continue
 			}
 		}
 		env = append(env, e)
+	}
+	if *wl {
+		env = keepNamespace(env)
+	}
+	if d := xwaylandDisplay(); d != "" {
+		env = append(env, "DISPLAY="+d)
 	}
 	if d := waylandDisplay(); d != "" {
 		env = append(env, "WAYLAND_DISPLAY="+d, "XDG_SESSION_TYPE=wayland")

@@ -1,5 +1,5 @@
 ;; Guix package for all of Plan9Linux, built from this checkout: p9wm, p9wl,
-;; p9mcp and p9run, with links to the tools of guix-tools.scm.
+;; p9way, p9mcp, p9msg and p9run, with links to the tools of guix-tools.scm.
 ;;   guix build -f guix.scm          build
 ;;   guix package -f guix.scm        install into your profile
 ;; For /net, mounts and namespaces alone, use guix-tools.scm instead.
@@ -10,13 +10,15 @@
              (gnu packages golang)
              (gnu packages admin)
              (gnu packages freedesktop)
+             (gnu packages gl)
              (gnu packages linux)
              (gnu packages lua)
              (gnu packages pkg-config)
              (gnu packages plan9)
              (gnu packages terminals)
              (gnu packages wm)
-             (gnu packages xdisorg))
+             (gnu packages xdisorg)
+             (gnu packages xorg))
 
 (define %source-dir (dirname (current-filename)))
 
@@ -52,7 +54,7 @@
           (lambda* (#:key import-path #:allow-other-keys)
             (with-directory-excursion (string-append "src/" import-path)
               (setenv "CGO_ENABLED" "0")
-              (invoke "go" "install" "-trimpath" "./cmd/p9mcp")
+              (invoke "go" "install" "-trimpath" "./cmd/p9mcp" "./cmd/p9msg")
               ;; p9wm: cgo, linking plan9port's libraries; KMS and
               ;; headless backends (nested is for development only).
               (let ((plan9 #$(file-append plan9port "/plan9")))
@@ -61,6 +63,7 @@
                 (setenv "CGO_LDFLAGS" (string-append "-L" plan9 "/lib"))
                 (invoke "go" "install" "-trimpath" "./cmd/p9wm")
                 (invoke "sh" "p9wl/build.sh" "p9wl/p9wl")
+                (invoke "sh" "ports/build.sh" "ports/p9way")
                 (setenv "CGO_ENABLED" "0")))))
         (replace 'check
           (lambda* (#:key tests? import-path #:allow-other-keys)
@@ -76,6 +79,7 @@
                                  (string-append #$output "/bin/" f)))
                       '("p9" "p9d" "p9mountd" "9"))
             (install-file "src/plan9linux/p9wl/p9wl" (string-append #$output "/bin"))
+            (install-file "src/plan9linux/ports/p9way" (string-append #$output "/bin"))
             ;; p9run: starts p9d and p9wm on a VT (see run.sh)
             (let ((run (string-append #$output "/bin/p9run")))
               (copy-file "src/plan9linux/etc/p9run" run)
@@ -83,11 +87,13 @@
                 (("@PLAN9@") #$(file-append plan9port "/plan9"))
                 (("@FOOT@") #$foot)
                 (("@WLBIN@") (string-append #$(file-append foot "/bin") ":"
-                                            #$(file-append wmenu "/bin"))))
+                                            #$(file-append wmenu "/bin") ":"
+                                            #$(file-append xwayland-satellite "/bin") ":"
+                                            #$(file-append xorg-server-xwayland "/bin"))))
               (chmod run #o555)))))))
   (native-inputs (list pkg-config wayland wayland-protocols wlr-protocols))
-  (inputs (list plan9linux-tools plan9port pixman lua-5.4 libdrm libseat libinput eudev libxkbcommon
-                wayland foot wmenu))
+  (inputs (list plan9linux-tools plan9port pixman lua-5.4 libdrm mesa libseat libinput eudev libxkbcommon
+                wayland foot wmenu xwayland-satellite xorg-server-xwayland))
   (home-page "https://example.invalid/plan9linux")
   (synopsis "Plan 9 namespaces and file servers on top of Linux")
   (description

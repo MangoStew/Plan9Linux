@@ -92,6 +92,16 @@ c mouse 100 100 1 $SUPER; c mouse 100 100 0; key 0x20 $((SUPER|SHIFT))
 c mouse 100 100 1; c mouse 150 160 1; c mouse 150 160 0
 check "dwl: plain drag does not move" t "[ \"\$(rect $A)\" = '0 0 480 600' ]"
 check "dwl: plain keys pass"         t "key 0x6A 0 && [ \$($W ls win | wc -l) = 2 ]"
+echo current | $W write win/$A/ctl
+key 0x65 $SUPER				# super-e: fullscreen, borders outside
+check "dwl: super-e is fullscreen"   waitfor "[ \"\$(rect $A)\" = '-4 -4 804 604' ] && [ \$($W ls win | tail -1) = $A ]"
+check "dwl: the other has the tiling" waitfor "[ \"\$(rect $B)\" = '0 0 800 600' ] && grep -qx 'full $A 1' $T/ev"
+key 0x32 $((SUPER|SHIFT)); key 0x31 $SUPER	# to tag 2; view 1
+check "dwl: fullscreen on its tag only" waitfor "[ \$(field $A 6) = hidden ] && [ \$(field $B 6) = visible ]"
+key 0x32 $SUPER
+check "dwl: still fullscreen there"  waitfor "[ \"\$(rect $A)\" = '-4 -4 804 604' ] && [ \$(field $A 6) = visible ]"
+key 0x65 $SUPER
+check "dwl: super-e again tiles"     waitfor "[ \"\$(rect $A)\" = '0 0 800 600' ] && grep -qx 'full $A 0' $T/ev"
 stop
 
 # ---- a user config: hooks, bindings, reload ----

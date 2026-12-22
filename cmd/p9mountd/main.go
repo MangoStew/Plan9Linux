@@ -35,6 +35,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"plan9linux/internal/fdmsg"
@@ -104,7 +105,10 @@ func main() {
 	for {
 		c, err := l.AcceptUnix()
 		if err != nil {
-			log.Fatal(err)
+			if !srv9p.AcceptAgain(err) {
+				log.Fatal(err)
+			}
+			continue
 		}
 		go serve(c)
 	}
@@ -113,6 +117,7 @@ func main() {
 func serve(c *net.UnixConn) {
 	defer c.Close()
 	var req request
+	c.SetReadDeadline(time.Now().Add(5 * time.Second)) // nobody may hold fds of ours for nothing
 	fds, err := fdmsg.Recv(c, &req)
 	if err != nil {
 		log.Printf("bad request: %v", err)

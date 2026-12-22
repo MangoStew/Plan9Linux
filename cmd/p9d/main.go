@@ -4,17 +4,26 @@
 //
 //	mount /srv/net /net
 //
-// Devices so far: net (#I: tcp, udp, cs, dns). <srv>/p9d is the control
+// Devices: net (#I: tcp, udp, cs, dns), dev (sound, camera, screen), proc
+// (#p, this user's processes), sd (disks). <srv>/p9d is the control
 // socket the namespace tools use to build union directories (ctl.go).
+//
+// p9d is also the network's end of things (net.go): it imports trees from
+// other machines (p9 import) and, with -listen, exports some of ours.
 package main
 
 import (
 	"flag"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 
 	"plan9linux/dev/ipnet"
+	"plan9linux/dev/media"
+	"plan9linux/dev/proc"
+	"plan9linux/dev/sd"
 	"plan9linux/srv9p"
 )
 
@@ -25,8 +34,17 @@ func defaultSrv() string {
 	return filepath.Join(os.TempDir(), "p9-"+os.Getenv("USER"), "srv")
 }
 
+func defaultConf() string {
+	if d, err := os.UserConfigDir(); err == nil {
+		return filepath.Join(d, "p9")
+	}
+	return "/nonexistent"
+}
+
 func main() {
 	srvDir := flag.String("srv", defaultSrv(), "directory to post services in")
+	listen := flag.String("listen", "", "serve other machines what <conf>/exports allows, e.g. on tcp!*!17019")
+	conf := flag.String("conf", defaultConf(), "directory with keys and exports")
 	verbose := flag.Bool("v", false, "log every 9P message")
 	flag.Parse()
 
@@ -38,8 +56,19 @@ func main() {
 		lg = log.New(os.Stderr, "p9d ", log.Lmicroseconds)
 	}
 
+	// Started with & or nohup, p9d ignores these, and so would all that rcpu
+	// runs. Caught and dropped is the same for p9d, but isn't passed on.
+	for _, s := range []os.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGHUP} {
+		if signal.Ignored(s) {
+			signal.Notify(make(chan os.Signal, 1), s)
+		}
+	}
+
 	devices := map[string]srv9p.Node{
-		"net": ipnet.New("/net").Root(),
+		"net":  ipnet.New("/net").Root(),
+		"dev":  media.New(*srvDir),
+		"proc": proc.New(),
+		"sd":   sd.New(),
 	}
 	errc := make(chan error)
 	for name, root := range devices {
@@ -53,7 +82,16 @@ func main() {
 		log.Printf("posted %s", path)
 		go func() { errc <- s.Serve(l) }()
 	}
-	go func() { errc <- serveCtl(filepath.Join(*srvDir, "p9d"), lg) }()
+	n := &network{conf: *conf, srv: *srvDir, devices: devices, log: lg}
+	if *listen != "" {
+		l, err := n.listen(*listen)
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("listening on %s", l.Addr())
+		go func() { errc <- n.serve(l) }()
+	}
+	go func() { errc <- serveCtl(filepath.Join(*srvDir, "p9d"), n, lg) }()
 	log.Printf("control socket %s", filepath.Join(*srvDir, "p9d"))
 	log.Fatal(<-errc)
 }

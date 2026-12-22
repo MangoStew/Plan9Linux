@@ -80,6 +80,8 @@ type conv struct {
 	lastRem *net.UDPAddr  // udp announced without headers: reply address
 	laddr   net.Addr
 	raddr   net.Addr
+
+	rturn, wturn turn // who reads and who writes the socket
 }
 
 func (c *conv) incref() { c.mu.Lock(); c.ref++; c.mu.Unlock() }
@@ -290,7 +292,10 @@ func acceptLoop(ln net.Listener, calls chan<- net.Conn, done <-chan struct{}) {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
-			return
+			if !srv9p.AcceptAgain(err) {
+				return
+			}
+			continue
 		}
 		select {
 		case calls <- conn:
@@ -325,31 +330,49 @@ func (c *conv) listen(ctx context.Context) (*conv, error) {
 	}
 }
 
-// interruptible arranges for a blocking socket call to return when ctx is
-// cancelled (Tflush), by moving the deadline into the past.
-func interruptible(ctx context.Context, set func(time.Time) error) (stop func()) {
-	cancel := context.AfterFunc(ctx, func() { set(time.Unix(1, 0)) })
-	return func() {
-		if !cancel() { // AfterFunc already ran: restore the deadline
-			set(time.Time{})
-		}
+// A turn lets one call at a time use a socket's deadline. A cancelled call
+// is answered before it has ended (Rflush doesn't wait): without this, the
+// next one would get its deadline, or lose its own to its cleaning up.
+type turn struct {
+	once sync.Once
+	busy chan struct{}
+}
+
+func (t *turn) take(ctx context.Context) error {
+	t.once.Do(func() { t.busy = make(chan struct{}, 1) })
+	select {
+	case t.busy <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
+func (t *turn) done() { <-t.busy }
+
 func (c *conv) read(ctx context.Context, p []byte) (int, error) {
+	if err := c.rturn.take(ctx); err != nil {
+		return 0, err
+	}
+	defer c.rturn.done()
 	c.mu.Lock()
 	tc, uc, udpConn, headers := c.tc, c.uc, c.udpConn, c.headers
 	c.mu.Unlock()
 	switch {
 	case tc != nil:
-		stop := interruptible(ctx, tc.SetReadDeadline)
-		n, err := tc.Read(p)
-		stop()
+		var n int
+		err := srv9p.Interruptible(ctx, tc.SetReadDeadline, func() (err error) {
+			n, err = tc.Read(p)
+			return err
+		})
 		return c.ioResult(ctx, n, err)
 	case uc != nil && (udpConn || !headers):
-		stop := interruptible(ctx, uc.SetReadDeadline)
-		n, from, err := uc.ReadFromUDP(p)
-		stop()
+		var n int
+		var from *net.UDPAddr
+		err := srv9p.Interruptible(ctx, uc.SetReadDeadline, func() (err error) {
+			n, from, err = uc.ReadFromUDP(p)
+			return err
+		})
 		if err == nil && !udpConn {
 			c.mu.Lock()
 			c.lastRem = from
@@ -360,9 +383,12 @@ func (c *conv) read(ctx context.Context, p []byte) (int, error) {
 		if len(p) < udpHdrSize {
 			return 0, errTooSmall
 		}
-		stop := interruptible(ctx, uc.SetReadDeadline)
-		n, from, err := uc.ReadFromUDP(p[udpHdrSize:])
-		stop()
+		var n int
+		var from *net.UDPAddr
+		err := srv9p.Interruptible(ctx, uc.SetReadDeadline, func() (err error) {
+			n, from, err = uc.ReadFromUDP(p[udpHdrSize:])
+			return err
+		})
 		if err != nil {
 			return c.ioResult(ctx, 0, err)
 		}
@@ -378,14 +404,20 @@ func (c *conv) read(ctx context.Context, p []byte) (int, error) {
 }
 
 func (c *conv) write(ctx context.Context, p []byte) (int, error) {
+	if err := c.wturn.take(ctx); err != nil {
+		return 0, err
+	}
+	defer c.wturn.done()
 	c.mu.Lock()
 	tc, uc, udpConn, headers, last := c.tc, c.uc, c.udpConn, c.headers, c.lastRem
 	c.mu.Unlock()
 	switch {
 	case tc != nil:
-		stop := interruptible(ctx, tc.SetWriteDeadline)
-		n, err := tc.Write(p)
-		stop()
+		var n int
+		err := srv9p.Interruptible(ctx, tc.SetWriteDeadline, func() (err error) {
+			n, err = tc.Write(p)
+			return err
+		})
 		return c.ioResult(ctx, n, err)
 	case uc != nil && udpConn:
 		n, err := uc.Write(p)

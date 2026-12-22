@@ -26,8 +26,72 @@ normal Linux device, so unmodified apps can use it.
   ctl command may start an RTP/PipeWire stream; 9P stays for control.
 - Screen capture: =/wm/screen= under p9wm; otherwise the xdg-desktop-portal.
 
-MVP: =/screen/frame=, =/cam/frame= (ffmpeg) → mount on a second machine →
-=/cam/stream= into v4l2loopback (Zoom/OBS) → mic via module-pipe-source.
+Built so far: see "Devices as files" below.
+
+* Other machines
+=import= mounts a tree of another machine in this namespace, by 9front's
+protocol (dp9ik, then TLS; port 17019):
+#+begin_example
+ import box /net                      # connections now leave from box
+ import -a box /home/glenda/lib $home/lib
+ import box /srv/wsyswin /wm new      # a window on box's screen
+#+end_example
+=-u user= picks a key; =box!port= another port. =p9d -listen ADDR= is the
+other end. It offers only what =~/.config/p9/exports= lists:
+#+begin_example
+ # tree      access  users (* is anyone with a key)
+ /net        rw      glenda
+ /srv/wsyswin rw     glenda
+ ~/pub       ro      *
+#+end_example
+- Keys: =~/.config/p9/keys= (see =INSTALL.md=). The first is who p9d is.
+- Without an authentication server both ends need the same user and
+  password. With one, name it: =auth=host= in the key.
+- Whoever is let in acts as the Linux user that runs p9d.
+- =/srv/wsyswin= lets them make windows on your screen, and no more.
+  =/srv/wsys= lets them see and drive all of it, and run commands as you.
+  =/net= lets them use your
+  network, localhost included. =ro= stops writing, not reading.
+- Links leading out of an exported directory don't work, on purpose.
+- If the connection is lost it is made again; open files go on, open
+  devices (a =/net= connection, a window) give errors. A mount with an
+  attach name (=/wm new=) isn't made again.
+
+=rcpu= runs a command, or a shell, on the other machine with this one's
+files on =/mnt/term=; =rexport= gives the other machine a tree of ours:
+#+begin_example
+ rcpu -h box                          # a shell there
+ rcpu -h box -c make                  # our terminal, its processor
+ rcpu -n -h box -c uptime             # without giving it our files
+ rexport -s mine ~/src box            # there: mount /srv/mine /n/mine
+#+end_example
+From a window with =/wm= mounted, what runs there draws in that window. These
+need lines of their own in the other end's =exports=:
+#+begin_example
+ cpu         rw      glenda           # may run any command as you
+ post        rw      glenda           # may post services in your /srv
+#+end_example
+- =rcpu= lets the other machine read and write all your files while it
+  runs, as 9front's does. Not one you trust? =-n=.
+- 9front's scripts are recognised and done in Go; none is ever run.
+
+** Devices as files
+p9d posts =/srv/{net,dev,proc,sd}=; mount them where you like, or import them:
+#+begin_example
+ mount /srv/dev /n/dev; cat song.pcm >/n/dev/audio
+ import box /dev /n/box; mpv /n/box/cam/mjpeg
+#+end_example
+| =dev/audio=, =volume=, =audiostat= | Plan 9's audio(3): write to play, read to record |
+| =dev/cam/=, =dev/screen/= | =ctl= (=fps 30=, =quality 80=, =res 1280x720=, =device /dev/video0=), =frame= (a JPEG), =stream= (each with its length), =mjpeg= |
+| =proc/N/=        | proc(3): =args ctl fd note noteid notepg status text= |
+| =sd/=            | sd(3): each disk's =ctl=, =data=, partitions; needs the rights to =/dev/sda= |
+| =/env=           | in a namespace: a file for each variable; =p9 env cmd= runs cmd with them |
+- They use pw-cat or pacat, pactl, ffmpeg, and grim if the screen isn't p9wm's.
+  The camera is on only while someone reads.
+- =/dev=, =/proc= and =/sd= too need lines of their own in =exports=: =/= does not
+  include them. =/dev= means microphone, camera and screen.
+- As a webcam for other programs: =ffmpeg -f mjpeg -i /n/box/cam/mjpeg -f v4l2 /dev/video9=
+  (v4l2loopback; untried).
 
 * Graphics: p9wm
 A rio-style window system: GPU-accelerated Plan 9 graphics at the core,
@@ -52,7 +116,7 @@ Wayland as an optional bridge (as Xwayland is for X11).
     =/wm/win/N/{ctl,label,screen}=.
   - Per-window wsys: mouse, cons, kbd (raw keys), cursor, winname, wctl,
     label, snarf, text. "New" (=p9wm -ns=) = =p9 rfork= +
-    =mount /srv/wsys /wm <id>=; so far wctl, label, winid. Not bound over
+    =mount /srv/wsyswin /wm <pass>=; so far wctl, label, winid. Not bound over
     =/dev= as under rio: a 9P union there would break =/dev/null= and ttys.
 
 ** A window as files
@@ -63,8 +127,19 @@ In =/wm/win/N/=, and in =/wm= itself for a window's own program:
 | =window=           | read the picture; write pictures (image(6)) to show  |
 | =kbd=              | read keys down (=k=), up (=K=), typed (=c=), as 9front |
 | =cursor=, =winname=, =label=, =ctl= | as named                            |
+| =text=             | read the text in it, if a 9term is                   |
+Writing =cons= puts text in the terminal in the window, as on Plan 9.
 Attaching to wsys as =new= makes a window: =p9 mount /srv/wsys /wm new=. It
 lasts as long as the mount.
+
+** Two trees
+| =/srv/wsys=    | the whole session, =/wm= as above: window managers, panels |
+| =/srv/wsyswin= | one program's windows (=cmd/p9wm/view.go=)                 |
+=p9wm -ns= and other machines get the second: no =ctl=, no =screen=, only
+their own windows in =win/= and =event=, =snarf= only while they have the
+focus. For the full tree in a =-ns= terminal: =p9 mount /srv/wsys /wm $winid=.
+This is no sandbox yet: a program that can open =/srv/wsys=, or devdraw's
+socket, still has it all.
 
 =/wm/screen= is the whole screen. =examples/paint.sh= uses only these.
 
@@ -91,13 +166,15 @@ without touching the core. "Being rio" or "being dwl" is a policy choice.
 - *External programs*, any language, via =/wm/event= + =/wm/ctl=: slower
   but restartable; for taskbars, pagers, rule daemons.
 - Shipped: =rio.lua= (floating, button-3 menu), =dwl.lua= (tags, tile,
-  monocle). With no policy: windows open centred, click to focus.
+  monocle), =ember.lua= (workspaces, dwindle, scratchpad; dressed up in
+  =rice/=). With no policy: windows open centred, click to focus.
 
 ** Wayland bridge (p9wl)
 Built so far: =p9wm -wl= starts p9wl; wl_shm clients (foot), layer-shell
 surfaces (wmenu), popups, keyboard, pointer, text clipboard shared with
-snarf. dwl: super-return is foot, super-p wmenu-run. No dmabuf, bars'
-reserved space, drag and drop or Xwayland yet. The rest is the plan:
+snarf. dwl: super-return is foot, super-p wmenu-run. With a GPU, OpenGL clients' dmabufs are used where they are, with explicit
+sync if they ask for it, and a fullscreen one goes straight to the display.
+No drag and drop yet. The rest is the plan:
 
 - Separate C process, started when needed. Per toplevel it creates a
   window (=wctl new=) and uses that window's wsys files.
@@ -140,6 +217,8 @@ Through p9wl or Xwayland; native Plan 9 apps have no GPU API.
 - p9wm: Go + cgo. C core (DRM, EGL/GLES, libinput, Lua) on one OS-locked
   thread; Go serves the files (srv9p) and passes ctl strings. Own package.
 - p9wl: C, separate binary (=p9wl/build.sh=). =p9wm -wl= runs it.
+- p9way: runs a Wayland program through =/wm= alone; =ports/= also has mpv and
+  kitty as native programs, and the C library they use. See =PORTING.md=.
 
 * Ideas
 - GPU as files (/dev/gpu: ctl, buf, SPIR-V, fence), a remote GPU over 9P;

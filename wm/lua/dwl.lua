@@ -14,7 +14,7 @@
 --	mod-comma, mod-period	focus the monitor left/right
 --	mod-shift-comma, mod-shift-period	send the window there
 --	mod-0	view all	mod-shift-0	window on all tags
---	mod-shift-space	float or tile the window
+--	mod-shift-space	float or tile the window	mod-e	fullscreen
 --	mod-shift-r	reload the config	mod-shift-q	quit p9wm
 -- mod-button1 moves a window and mod-button3 resizes it (either floats a
 -- tiled one); mod-button2 floats or tiles it.
@@ -40,6 +40,8 @@ local dwl = {
 local order = {}	-- window ids, master first
 local tags = {}		-- id -> bitmask
 local floating = {}	-- id -> true: kept out of the tiling, above it
+local full = {}		-- id -> true: fullscreen, above the others
+local placed = {}	-- id -> { width, height } the layout last gave it
 local home = {}		-- id -> the name of its monitor, plugged in or not
 local mons = {}		-- monitor name -> { view = tags on screen, layout = }
 local outs = wm.outputs()	-- plugged in, left to right
@@ -85,7 +87,7 @@ end
 local function tiled(name)
 	local t = {}
 	for _, id in ipairs(shown(name)) do
-		if not floating[id] then t[#t+1] = id end
+		if not floating[id] and not full[id] then t[#t+1] = id end
 	end
 	return t
 end
@@ -99,7 +101,10 @@ local function raisefloating()
 			end
 		end
 	end
-	if sel and floating[sel] and visible(sel) then wm.raise(sel) end
+	for id in pairs(full) do
+		if visible(id) then wm.raise(id) end
+	end
+	if sel and visible(sel) and (floating[sel] or next(full)) then wm.raise(sel) end
 end
 
 local function index(id)
@@ -110,7 +115,9 @@ end
 
 local function place(id, x0, y0, x1, y1)
 	local g = dwl.gap
-	wm.resize(id, math.floor(x0 + g), math.floor(y0 + g), math.floor(x1 - g), math.floor(y1 - g))
+	x0, y0, x1, y1 = math.floor(x0 + g), math.floor(y0 + g), math.floor(x1 - g), math.floor(y1 - g)
+	placed[id] = { x1 - x0, y1 - y0 }
+	wm.resize(id, x0, y0, x1, y1)
 end
 
 local layouts = {}
@@ -148,13 +155,13 @@ function dwl.arrange()
 		elseif w and not w.hidden and not visible(id) then wm.hide(id) end
 		-- a window the layout doesn't place still belongs on its monitor
 		local o = out(monof(id))
-		if w and visible(id) and (floating[id] or mon(o.name).layout == "float") and outof(w) ~= o.name then
+		if w and visible(id) and not full[id] and (floating[id] or mon(o.name).layout == "float") and outof(w) ~= o.name then
 			wm.moveto(id, math.max(o.x0, (o.x0 + o.x1 - (w.x1 - w.x0)) // 2),
 				math.max(o.y0, (o.y0 + o.y1 - (w.y1 - w.y0)) // 2))
 		end
 	end
 	for _, o in ipairs(outs) do
-		layouts[mon(o.name).layout](tiled(o.name), o.x0, o.y0, o.x1, o.y1)
+		layouts[mon(o.name).layout](tiled(o.name), o.use.x0, o.use.y0, o.use.x1, o.use.y1)
 	end
 	if not (sel and visible(sel) and monof(sel) == selmon) then sel = shown()[1] end
 	if sel then wm.focus(sel) else wm.unfocus() end
@@ -293,8 +300,10 @@ wm.on("close", function(id)
 	if not i then return end
 	table.remove(order, i)
 	tags[id] = nil
+	full[id] = nil
 	floating[id] = nil
 	home[id] = nil
+	placed[id] = nil
 	if sel == id then sel = nil end
 	dwl.arrange()
 end)
@@ -307,15 +316,36 @@ wm.on("focus", function(id)
 	end
 end)
 
+wm.on("full", function(id, on)
+	if not tags[id] then return end
+	full[id] = on == 1 or nil
+	dwl.arrange()
+end)
+
 wm.on("output", function()
 	outs = wm.outputs()
 	if not out(selmon) then selmon = sel and monof(sel) or outs[1].name end
 	dwl.arrange()
 end)
 
+-- A tiled window that was resized, by its program (one with a fixed size,
+-- say) or through its files, floats.
+local function resized(id)
+	if floating[id] or full[id] or not placed[id] or mon(monof(id)).layout == "float" then return end
+	for _, w in ipairs(wm.windows()) do
+		if w.id == id and (w.x1 - w.x0 ~= placed[id][1] or w.y1 - w.y0 ~= placed[id][2]) then
+			floating[id] = true
+			dwl.arrange()
+			return
+		end
+	end
+end
+
 -- a floating window dragged to another monitor belongs there
 wm.on("geom", function(id, x0, y0, x1, y1)
 	if not tags[id] or not out(home[id]) then return end
+	resized(id)
+	if full[id] then return end
 	if not floating[id] and mon(home[id]).layout ~= "float" then return end
 	local name = outof{ x0 = x0, y0 = y0, x1 = x1, y1 = y1 }
 	if not name or name == home[id] then return end
@@ -327,7 +357,7 @@ end)
 
 -- new windows start full size; arrange then places them
 wm.onplace(function()
-	local o = out(selmon) or outs[1]
+	local o = (out(selmon) or outs[1]).use
 	return o.x0, o.y0, o.x1, o.y1
 end)
 
@@ -374,6 +404,7 @@ function dwl.keys()
 	wm.bind(m .. "button1", function(b) dwl.drag(b.id, wm.move) end)
 	wm.bind(m .. "button2", function(b) if tags[b.id] then dwl.togglefloating(b.id) end end)
 	wm.bind(m .. "button3", function(b) dwl.drag(b.id, wm.edge) end)
+	wm.bind(m .. "e", function() if sel then wm.full(sel) end end)
 	wm.bind(m .. "t", function() dwl.setlayout("tile") end)
 	wm.bind(m .. "m", function() dwl.setlayout("monocle") end)
 	wm.bind(m .. "f", function() dwl.setlayout("float") end)

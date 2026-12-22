@@ -14,11 +14,13 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"math"
 	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"plan9linux/proto"
 )
@@ -86,6 +88,7 @@ var (
 	ErrBadUse   = errors.New("bad use of fid")
 	ErrNoAuth   = errors.New("authentication not required")
 	ErrBadOff   = errors.New("bad offset in directory read")
+	ErrOffset   = &Error{Plan9: "negative i/o offset", Errno: syscall.EINVAL}
 	ErrNotImpl  = errors.New("operation not supported")
 )
 
@@ -170,11 +173,25 @@ type Server struct {
 	Log    *log.Logger // if non-nil, every message is logged
 }
 
+// AcceptAgain says whether to go on accepting after err: always, unless the
+// listener is closed. Running out of fds passes; it waits a second for that.
+func AcceptAgain(err error) bool {
+	if errors.Is(err, net.ErrClosed) {
+		return false
+	}
+	log.Printf("accept: %v", err)
+	time.Sleep(time.Second)
+	return true
+}
+
 func (s *Server) Serve(l net.Listener) error {
 	for {
 		c, err := l.Accept()
 		if err != nil {
-			return err
+			if !AcceptAgain(err) {
+				return err
+			}
+			continue
 		}
 		go s.ServeConn(c)
 	}
@@ -330,6 +347,11 @@ func (c *conn) flush(f *proto.Fcall) {
 
 func (c *conn) version(f *proto.Fcall) {
 	c.abortAll()
+	if f.Msize < proto.MinMsize { // iounit would wrap around
+		c.sawV = false
+		c.send(&proto.Fcall{Type: proto.Rerror, Tag: f.Tag, Ename: "msize too small"})
+		return
+	}
 	msize := min(f.Msize, c.msize)
 	v := "unknown"
 	if len(f.Version) >= 6 && f.Version[:6] == "9P2000" {
@@ -606,6 +628,10 @@ func (c *conn) read(ctx context.Context, f *proto.Fcall) (*proto.Fcall, error) {
 		return c.readDir(fd, f.Offset, count)
 	}
 	h := fd.h
+	if f.Offset > math.MaxInt64 {
+		fd.mu.Unlock()
+		return nil, ErrOffset
+	}
 	_, stream := h.(Stream)
 	stream = stream && fd.kernel
 	if stream {
@@ -678,6 +704,9 @@ func (c *conn) writeReq(ctx context.Context, f *proto.Fcall) (*proto.Fcall, erro
 	fd.mu.Unlock()
 	if !open || h == nil || (mode != proto.OWRITE && mode != proto.ORDWR) {
 		return nil, ErrNotOpen
+	}
+	if f.Offset > math.MaxInt64 {
+		return nil, ErrOffset
 	}
 	n, err := h.Write(ctx, f.Data, int64(f.Offset))
 	if err != nil && n == 0 {

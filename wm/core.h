@@ -28,7 +28,17 @@ struct Conn {
 	Cursor	cursor;
 	int	hascursor;	/* else the arrow */
 	int	hungup;
-	int	keys;		/* wants keys going down and up (see Keydown) */
+	int	keys;		/* files.go's session number: it wants keys going
+				 * down and up too (see Keydown); 0: a program's */
+	u32int	*shm;		/* pixels it shares (/wm/shm); nil: none */
+	ulong	shmlen;
+	int	shmw, shmh, shmstride;
+	uint	shmseq;		/* shows so far */
+	int	shmwait;	/* the last isn't on the screen yet */
+	struct Tex *tex;	/* with the GPU: screenimage's copy there, */
+	Rectangle stale;	/* and what of it is out of date */
+	struct Buf *dma[4];	/* its GPU buffers (/wm/shm's dmabuf) */
+	struct Buf *dcur;	/* the one it shows, instead of screenimage */
 	Conn	*next;
 };
 
@@ -39,6 +49,7 @@ void	core_flush(Conn*, Rectangle);
 void	core_setlabel(Conn*, char*);
 void	core_setcursor(Conn*, Cursor*);
 void	core_topwin(Conn*);
+char	*core_warp(Win*, Point);	/* nil: done */
 void	core_resizewin(Conn*, Rectangle);
 void	core_resizeimg(Conn*);
 char	*core_getsnarf(void);

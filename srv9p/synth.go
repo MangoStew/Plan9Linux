@@ -2,6 +2,7 @@ package srv9p
 
 import (
 	"context"
+	"errors"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -136,3 +137,66 @@ func (h *textHandle) Write(_ context.Context, p []byte, _ int64) (int, error) {
 }
 
 func (h *textHandle) Close() error { return nil }
+
+// OpenFile is a synthetic file with a handle of its own for each open.
+type OpenFile struct {
+	Name string
+	Perm uint32
+	New  func(ctx context.Context, mode uint8) (Handle, error)
+	Len  func() uint64 // may be nil
+	path uint64
+	once sync.Once
+}
+
+func (f *OpenFile) Stat() (proto.Dir, error) {
+	f.once.Do(func() { f.path = NewPath() })
+	d := synthDir(f.Name, f.path, f.Perm)
+	if f.Len != nil {
+		d.Length = f.Len()
+	}
+	return d, nil
+}
+
+func (f *OpenFile) Open(ctx context.Context, mode uint8) (Handle, error) {
+	m := mode & 3
+	if m != proto.OWRITE && f.Perm&0444 == 0 || (m == proto.OWRITE || m == proto.ORDWR) && f.Perm&0222 == 0 {
+		return nil, ErrPerm
+	}
+	return f.New(ctx, mode)
+}
+
+// WStat: truncation and times mean nothing here, and are let pass.
+func (f *OpenFile) WStat(d proto.Dir) error {
+	nd := proto.NullDir()
+	d.Atime, d.Mtime = nd.Atime, nd.Mtime
+	if d.Length == 0 && f.Perm&0222 != 0 {
+		d.Length = nd.Length
+	}
+	if d != nd {
+		return ErrPerm
+	}
+	return nil
+}
+
+// Interruptible does call, a blocking one on a socket or pipe, so that it
+// returns when ctx is cancelled (Tflush): its deadline (set) is moved into
+// the past, then taken away again for the next call. A next call may have
+// begun by then, and is ended too: that one is done again.
+func Interruptible(ctx context.Context, set func(time.Time) error, call func() error) error {
+	for {
+		ran := make(chan bool)
+		cancel := context.AfterFunc(ctx, func() {
+			set(time.Unix(1, 0))
+			close(ran)
+		})
+		err := call()
+		if !cancel() { // it has begun: let it end first
+			<-ran
+			set(time.Time{})
+		}
+		if !errors.Is(err, os.ErrDeadlineExceeded) || ctx.Err() != nil {
+			return err
+		}
+		time.Sleep(time.Millisecond)
+	}
+}

@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 go vet ./...
 go build -o bin/ ./cmd/...
 mkdir -p bin/9
-for c in rfork newns bind mount unmount ns; do
+for c in rfork newns bind mount import rexport rcpu unmount ns; do
 	ln -sf ../p9 "bin/9/$c"
 done
 ln -sf p9 bin/rfork # used by the spike scripts
@@ -28,4 +28,5 @@ export CGO_ENABLED=1 CGO_CFLAGS="-I$PLAN9/include -O2 -g" CGO_LDFLAGS="-L$PLAN9/
 go vet -tags nested ./wm ./cmd/p9wm
 go build -tags nested -o bin/ ./cmd/p9wm
 p9wl/build.sh bin/p9wl
+ports/build.sh bin/p9way
 echo "built: $(ls bin | tr '\n' ' ')"

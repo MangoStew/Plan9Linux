@@ -1,0 +1,854 @@
+/* p9win.h says what this is. MIT licence. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include "p9win.h"
+
+/*
+ * The kernel's 9P client (v9fs) shapes this file:
+ * - poll says a 9P file is always ready, so each blocking file (mouse, kbd,
+ *   event) has a thread that reads it and writes P9events into a pipe,
+ *   whole ones: they are smaller than PIPE_BUF.
+ * - Such a read can't be interrupted. The threads of the window we were
+ *   started in last until the program ends, and p9win_open(0) gives the
+ *   same window again.
+ * - A write waits for a blocked read of the same open file. Files that are
+ *   read and written are opened twice.
+ * - After writes, a read of more than there is may block for the rest: read
+ *   a record's exact size.
+ */
+enum { Shmrec = 36, Mouserec = 49, Nkeys = 32 };
+
+struct P9win {
+	char dir[256];
+	const char *ctl;	/* its control file's name */
+	int id;
+	int clone;		/* open while the window should exist; -1: ours */
+	int ev;			/* the pipe's end we read */
+	int shm;
+	int memfd;
+	uint32_t *pix;
+	int w, h, stride;
+	int remote;		/* p9wm can't see our memory: write images */
+	int full, before[4];
+	int focused, tellfocus;
+};
+
+typedef struct Reader Reader;
+struct Reader {
+	int fd, out, id;
+};
+
+static P9win *own;
+
+static const char*
+wmdir(void)
+{
+	const char *d;
+
+	d = getenv("WM");
+	return d && *d ? d : "/wm";
+}
+
+static int
+openin(const char *dir, const char *name, int mode)
+{
+	char path[512];
+
+	snprintf(path, sizeof path, "%s/%s", dir, name);
+	return open(path, mode|O_CLOEXEC);
+}
+
+static int
+writeall(int fd, const void *p, size_t n)
+{
+	const char *s;
+	ssize_t k;
+
+	for(s = p; n > 0; s += k, n -= k){
+		k = write(fd, s, n);
+		if(k < 0 && errno == EINTR)
+			k = 0;
+		else if(k <= 0)
+			return -1;
+	}
+	return 0;
+}
+
+static int
+put(const char *dir, const char *name, const void *p, size_t n)
+{
+	int fd, r;
+
+	if((fd = openin(dir, name, O_WRONLY)) < 0)
+		return -1;
+	r = writeall(fd, p, n);
+	if(close(fd) < 0)	/* some files act when they are closed */
+		r = -1;
+	return r;
+}
+
+/* All of a file, with a 0 after it. */
+static char*
+get(const char *dir, const char *name)
+{
+	char *b, *nb;
+	size_t n, max;
+	ssize_t k;
+	int fd;
+
+	if((fd = openin(dir, name, O_RDONLY)) < 0)
+		return NULL;
+	n = 0;
+	max = 4096;
+	b = malloc(max);
+	while(b){
+		k = read(fd, b+n, max-n-1);
+		if(k < 0 && errno == EINTR)
+			continue;
+		if(k <= 0)
+			break;
+		n += k;
+		if(max-n < 2048){
+			if((nb = realloc(b, max *= 2)) == NULL)
+				free(b);
+			b = nb;
+		}
+	}
+	close(fd);
+	if(b)
+		b[n] = 0;
+	return b;
+}
+
+static int
+ctl(P9win *w, const char *msg)
+{
+	return put(w->dir, w->ctl, msg, strlen(msg));
+}
+
+int
+p9win_utf8(uint32_t r, char *b)
+{
+	int n;
+
+	n = 0;
+	if(r < 0x80)
+		b[n++] = r;
+	else if(r < 0x800){
+		b[n++] = 0xC0 | r>>6;
+		b[n++] = 0x80 | (r&0x3F);
+	}else if(r < 0x10000){
+		b[n++] = 0xE0 | r>>12;
+		b[n++] = 0x80 | (r>>6&0x3F);
+		b[n++] = 0x80 | (r&0x3F);
+	}else{
+		b[n++] = 0xF0 | (r>>18&7);
+		b[n++] = 0x80 | (r>>12&0x3F);
+		b[n++] = 0x80 | (r>>6&0x3F);
+		b[n++] = 0x80 | (r&0x3F);
+	}
+	b[n] = 0;
+	return n;
+}
+
+/* The rune at *s, which moves on; 0 at the end. p9wm sends good UTF-8. */
+static uint32_t
+rune(const char **s)
+{
+	const unsigned char *p;
+	uint32_t r;
+	int n;
+
+	p = (const unsigned char*)*s;
+	r = *p;
+	if(r == 0)
+		return 0;
+	n = r < 0x80 ? 0 : r < 0xE0 ? 1 : r < 0xF0 ? 2 : 3;
+	if(n)
+		r &= 0x3F >> n;
+	for(p++; n > 0 && (*p & 0xC0) == 0x80; n--)
+		r = r<<6 | (*p++ & 0x3F);
+	*s = (const char*)p;
+	return r;
+}
+
+/* ---- the threads ---- */
+
+static ssize_t
+readsome(int fd, char *b, size_t n)
+{
+	ssize_t k;
+
+	do
+		k = read(fd, b, n);
+	while(k < 0 && errno == EINTR);
+	if(k >= 0)
+		b[k] = 0;
+	return k;
+}
+
+static int
+give(Reader *r, P9event *e)
+{
+	ssize_t k;
+
+	do
+		k = write(r->out, e, sizeof *e);
+	while(k < 0 && errno == EINTR);
+	return k == sizeof *e ? 0 : -1;
+}
+
+static void*
+done(Reader *r)
+{
+	close(r->fd);
+	close(r->out);
+	free(r);
+	return NULL;
+}
+
+static void*
+mousethread(void *a)
+{
+	Reader *r;
+	P9event e;
+	char b[Mouserec+1];
+	int x, y, bt;
+	unsigned ms;
+
+	r = a;
+	while(readsome(r->fd, b, Mouserec) == Mouserec){
+		if(sscanf(b+1, "%d %d %d %u", &x, &y, &bt, &ms) != 4)
+			continue;
+		if(b[0] == 'r'){
+			memset(&e, 0, sizeof e);
+			e.type = P9resize;
+			if(give(r, &e) < 0)
+				return done(r);
+		}
+		memset(&e, 0, sizeof e);
+		e.type = P9mouse;
+		e.x = x;
+		e.y = y;
+		e.buttons = bt;
+		e.msec = ms;
+		if(give(r, &e) < 0)
+			return done(r);
+	}
+	memset(&e, 0, sizeof e);
+	e.type = P9gone;
+	give(r, &e);
+	return done(r);
+}
+
+static int
+modof(uint32_t r)
+{
+	switch(r){
+	case P9Kshift:	return P9shift;
+	case P9Kctl:	return P9ctrl;
+	case P9Kalt:	return P9alt;
+	case P9Kaltgr:	return P9altgr;
+	case P9Ksuper:	return P9super;
+	}
+	return 0;
+}
+
+static int
+has(const uint32_t *k, int n, uint32_t r)
+{
+	while(n > 0)
+		if(k[--n] == r)
+			return 1;
+	return 0;
+}
+
+static void*
+kbdthread(void *a)
+{
+	Reader *r;
+	P9event e;
+	char b[1024], *m;
+	const char *s;
+	uint32_t old[Nkeys], now[Nkeys], c;
+	int i, n, nold, mods, fresh;
+	ssize_t k;
+
+	r = a;
+	nold = mods = fresh = 0;
+	while((k = readsome(r->fd, b, sizeof b - 1)) > 0)
+		for(m = b; m < b+k; m += strlen(m)+1){
+			s = m+1;
+			memset(&e, 0, sizeof e);
+			if(*m == 'c'){
+				e.type = P9text;
+				e.rune = rune(&s);
+				e.mods = mods;
+				e.repeat = nold > 0 && !fresh;
+				fresh = 0;
+				if(e.rune && give(r, &e) < 0)
+					return done(r);
+				continue;
+			}
+			if(*m != 'k' && *m != 'K')
+				continue;
+			mods = n = 0;
+			while(n < Nkeys && (c = rune(&s)) != 0){
+				now[n++] = c;
+				mods |= modof(c);
+			}
+			e.type = P9key;
+			e.mods = mods;
+			for(i = 0; i < nold; i++)
+				if(!has(now, n, old[i])){
+					e.rune = old[i];
+					if(give(r, &e) < 0)
+						return done(r);
+				}
+			e.down = 1;
+			for(i = 0; i < n; i++)
+				if(!has(old, nold, now[i])){
+					e.rune = now[i];
+					fresh = 1;
+					if(give(r, &e) < 0)
+						return done(r);
+				}
+			memcpy(old, now, sizeof old);
+			nold = n;
+		}
+	return done(r);
+}
+
+/* /wm/event says whose the keyboard is. */
+static void*
+eventthread(void *a)
+{
+	Reader *r;
+	P9event e;
+	char b[8192], *l, *nl;
+	int n, id, was;
+	ssize_t k;
+
+	r = a;
+	n = 0;
+	was = -1;
+	while((k = readsome(r->fd, b+n, sizeof b - n - 1)) > 0){
+		n += k;
+		for(l = b; (nl = strchr(l, '\n')) != NULL; l = nl+1){
+			*nl = 0;
+			if(sscanf(l, "focus %d", &id) != 1 || (id == r->id) == was)
+				continue;
+			was = id == r->id;
+			memset(&e, 0, sizeof e);
+			e.type = P9focus;
+			e.down = was;
+			if(give(r, &e) < 0)
+				return done(r);
+		}
+		n = strlen(l);
+		memmove(b, l, n+1);
+		if(n == sizeof b - 1)
+			n = 0;		/* a line too long for us */
+	}
+	return done(r);
+}
+
+static int
+reader(void *(*f)(void*), int fd, int out, int id)
+{
+	Reader *r;
+	pthread_t t;
+	sigset_t all, was;
+	int bad;
+
+	if(fd < 0)
+		return -1;
+	r = malloc(sizeof *r);
+	if(r == NULL || (r->out = fcntl(out, F_DUPFD_CLOEXEC, 0)) < 0){
+		free(r);
+		close(fd);
+		return -1;
+	}
+	r->fd = fd;
+	r->id = id;
+	sigfillset(&all);	/* signals are the program's */
+	pthread_sigmask(SIG_SETMASK, &all, &was);
+	bad = pthread_create(&t, NULL, f, r);
+	pthread_sigmask(SIG_SETMASK, &was, NULL);
+	if(bad){
+		done(r);
+		errno = bad;
+		return -1;
+	}
+	pthread_detach(t);
+	return 0;
+}
+
+/* ---- windows ---- */
+
+int
+p9win_here(void)
+{
+	static const char *const files[] = { "shm", "mouse", "kbd", "wctl", "winid" };
+	char path[512];
+	unsigned i;
+
+	for(i = 0; i < sizeof files/sizeof files[0]; i++){
+		snprintf(path, sizeof path, "%s/%s", wmdir(), files[i]);
+		if(access(path, F_OK) < 0)
+			return 0;
+	}
+	return 1;
+}
+
+static int
+openshm(P9win *w)
+{
+	char b[Shmrec+1];
+
+	if((w->shm = openin(w->dir, "shm", O_RDWR)) < 0)
+		return -1;
+	/* the first read returns at once; those after p9win_show wait */
+	return readsome(w->shm, b, Shmrec) > 0 ? 0 : -1;
+}
+
+P9win*
+p9win_open(int another)
+{
+	P9win *w;
+	P9event e;
+	char *s, b[32];
+	int p[2], kbd, err;
+
+	if(!another && own){
+		own->tellfocus = 0;
+		while(p9win_event(own, &e))
+			;
+		if(own->shm < 0 && openshm(own) < 0)
+			return NULL;
+		own->tellfocus = 1;
+		return own;
+	}
+	if((w = calloc(1, sizeof *w)) == NULL)
+		return NULL;
+	w->clone = w->shm = w->memfd = w->ev = -1;
+	p[1] = -1;
+	if(another){
+		if((w->clone = openin(wmdir(), "clone", O_RDONLY)) < 0
+		|| readsome(w->clone, b, 12) <= 0)
+			goto bad;
+		w->id = atoi(b);
+		snprintf(w->dir, sizeof w->dir, "%s/win/%d", wmdir(), w->id);
+		w->ctl = "ctl";
+	}else{
+		snprintf(w->dir, sizeof w->dir, "%s", wmdir());
+		w->ctl = "wctl";
+		if((s = get(w->dir, "winid")) == NULL)
+			goto bad;
+		w->id = atoi(s);
+		free(s);
+	}
+	if(pipe2(p, O_CLOEXEC) < 0)
+		goto bad;
+	w->ev = p[0];
+	fcntl(p[0], F_SETFL, O_NONBLOCK);
+	if((kbd = openin(w->dir, "kbd", O_RDONLY)) < 0)	/* one program at a time has it */
+		goto bad;
+	/* from here on the window's files are ours, and cover a terminal */
+	if(reader(kbdthread, kbd, p[1], w->id) < 0
+	|| reader(mousethread, openin(w->dir, "mouse", O_RDONLY), p[1], w->id) < 0
+	|| openshm(w) < 0)
+		goto bad;
+	reader(eventthread, openin(wmdir(), "event", O_RDONLY), p[1], w->id);
+	if((s = get(w->dir, w->ctl)) != NULL){
+		memset(&e, 0, sizeof e);
+		e.type = P9focus;
+		e.down = strstr(s, "notcurrent") == NULL;
+		free(s);
+		if(write(p[1], &e, sizeof e) < 0)
+			goto bad;
+	}
+	close(p[1]);
+	if(!another)
+		own = w;
+	return w;
+bad:
+	err = errno;
+	if(p[1] >= 0)
+		close(p[1]);
+	if(w->ev >= 0)
+		close(w->ev);
+	if(w->shm >= 0)
+		close(w->shm);
+	if(w->clone >= 0)
+		close(w->clone);
+	free(w);
+	errno = err;
+	return NULL;
+}
+
+static void
+freepix(P9win *w)
+{
+	if(w->pix == NULL)
+		return;
+	munmap(w->pix, (size_t)w->stride*w->h);
+	close(w->memfd);
+	w->pix = NULL;
+	w->memfd = -1;
+}
+
+void
+p9win_close(P9win *w)
+{
+	if(w == NULL)
+		return;
+	if(w->full)
+		p9win_full(w, 0);
+	freepix(w);
+	if(w->shm >= 0)
+		close(w->shm);
+	w->shm = -1;
+	if(w == own){
+		p9win_arrow(w);
+		return;
+	}
+	close(w->ev);
+	close(w->clone);	/* the window goes, and its readers' files hang up */
+	free(w);
+}
+
+int
+p9win_fd(P9win *w)
+{
+	return w->ev;
+}
+
+int
+p9win_event(P9win *w, P9event *e)
+{
+	ssize_t n;
+
+	if(w->tellfocus){	/* opened once more: the event was read before */
+		w->tellfocus = 0;
+		memset(e, 0, sizeof *e);
+		e->type = P9focus;
+		e->down = w->focused;
+		return 1;
+	}
+	do
+		n = read(w->ev, e, sizeof *e);
+	while(n < 0 && errno == EINTR);
+	if(n != sizeof *e)
+		return 0;
+	if(e->type == P9focus)
+		w->focused = e->down;
+	return 1;
+}
+
+int
+p9win_size(P9win *w, int *wid, int *hgt)
+{
+	char b[Shmrec+1];
+	int fd;
+	ssize_t n;
+
+	if((fd = openin(w->dir, "shm", O_RDWR)) < 0)
+		return -1;
+	n = readsome(fd, b, Shmrec);
+	close(fd);
+	if(n <= 0 || sscanf(b, "%d %d", wid, hgt) != 2 || *wid <= 0 || *hgt <= 0){
+		errno = EIO;
+		return -1;
+	}
+	return 0;
+}
+
+static int
+rect(P9win *w, int r[4])
+{
+	char *s;
+	int n;
+
+	if((s = get(w->dir, w->ctl)) == NULL)
+		return -1;
+	n = sscanf(s, "%d %d %d %d", &r[0], &r[1], &r[2], &r[3]);
+	free(s);
+	return n == 4 ? 0 : -1;
+}
+
+static int
+resize(P9win *w, int x0, int y0, int x1, int y1)
+{
+	char b[128];
+
+	snprintf(b, sizeof b, "resize %d %d %d %d", x0, y0, x1, y1);
+	return ctl(w, b);
+}
+
+void
+p9win_ask(P9win *w, int wid, int hgt)
+{
+	int r[4], cw, ch;
+
+	if(w->full || wid <= 0 || hgt <= 0 || rect(w, r) < 0 || p9win_size(w, &cw, &ch) < 0)
+		return;
+	if(cw != wid || ch != hgt)	/* the border keeps its width */
+		resize(w, r[0], r[1], r[2]+wid-cw, r[3]+hgt-ch);
+}
+
+uint32_t*
+p9win_pixels(P9win *w, int wid, int hgt, int *stride)
+{
+	char b[128];
+	void *p;
+	size_t len;
+	int fd, st;
+
+	if(w->pix && w->w == wid && w->h == hgt){
+		*stride = w->stride;
+		return w->pix;
+	}
+	if(wid <= 0 || hgt <= 0 || wid > 16384-16 || hgt > 16384){
+		errno = EINVAL;
+		return NULL;
+	}
+	st = (4*wid + 63) & ~63;	/* as SIMD code likes it */
+	len = (size_t)st*hgt;
+	if((fd = memfd_create("p9win", MFD_CLOEXEC|MFD_ALLOW_SEALING)) < 0)
+		return NULL;
+	if(ftruncate(fd, len) < 0 || fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK) < 0
+	|| (p = mmap(NULL, len, PROT_READ|PROT_WRITE, MAP_SHARED, fd, 0)) == MAP_FAILED){
+		close(fd);
+		return NULL;
+	}
+	freepix(w);
+	w->memfd = fd;
+	w->pix = p;
+	w->w = wid;
+	w->h = hgt;
+	w->stride = *stride = st;
+	snprintf(b, sizeof b, "buf %d %d %d %d %d", (int)getpid(), fd, wid, hgt, st);
+	w->remote = getenv("P9NOSHM") != NULL || writeall(w->shm, b, strlen(b)) < 0;	/* $P9NOSHM: to test this */
+	return w->pix;
+}
+
+int
+p9win_show(P9win *w, int x0, int y0, int x1, int y1)
+{
+	char b[128], *m, *q;
+	size_t n;
+	int y, r;
+
+	if(w->pix == NULL){
+		errno = EINVAL;
+		return -1;
+	}
+	if(x0 < 0) x0 = 0;
+	if(y0 < 0) y0 = 0;
+	if(x1 > w->w) x1 = w->w;
+	if(y1 > w->h) y1 = w->h;
+	if(x1 <= x0 || y1 <= y0)
+		return 0;
+	if(!w->remote){
+		snprintf(b, sizeof b, "show %d %d %d %d", x0, y0, x1, y1);
+		return writeall(w->shm, b, strlen(b));
+	}
+	/* an image(6): five 12-byte fields, then the rows */
+	n = (size_t)4*(x1-x0);
+	if((m = malloc(61 + n*(y1-y0))) == NULL)
+		return -1;
+	snprintf(m, 61, "%11s %11d %11d %11d %11d ", "x8r8g8b8", x0, y0, x1, y1);
+	q = m+60;
+	for(y = y0; y < y1; y++, q += n)
+		memcpy(q, (char*)w->pix + (size_t)y*w->stride + 4*x0, n);
+	r = put(w->dir, "window", m, q-m);
+	free(m);
+	return r;
+}
+
+int
+p9win_dmabuf(P9win *w, int slot, int wid, int hgt, uint32_t format, uint64_t modifier,
+	int n, const int *fd, const int *off, const int *stride)
+{
+	char b[512];
+	int i, k;
+
+	if(getenv("P9NOSHM") != NULL || n < 1 || n > 4){
+		errno = EINVAL;
+		return -1;
+	}
+	k = snprintf(b, sizeof b, "dmabuf %d %d %d %d %u %llu %d", slot, (int)getpid(), wid, hgt,
+		format, (unsigned long long)modifier, n);
+	for(i = 0; i < n; i++)
+		k += snprintf(b+k, sizeof b - k, " %d %d %d", fd[i], off[i], stride[i]);
+	if(writeall(w->shm, b, k) < 0)
+		return -1;
+	freepix(w);	/* p9win_pixels begins anew */
+	w->remote = 0;
+	return 0;
+}
+
+int
+p9win_showbuf(P9win *w, int slot)
+{
+	char b[32];
+
+	return writeall(w->shm, b, snprintf(b, sizeof b, "show %d", slot));
+}
+
+int
+p9win_vsync(P9win *w)
+{
+	char b[Shmrec+1];
+
+	if(w->remote)
+		return 0;	/* the write took as long as it took */
+	return readsome(w->shm, b, Shmrec) > 0 ? 0 : -1;
+}
+
+void
+p9win_title(P9win *w, const char *s)
+{
+	if(s && *s)
+		put(w->dir, "label", s, strlen(s));
+}
+
+void
+p9win_full(P9win *w, int on)
+{
+	int r[4], o[8][4], cw, ch, bw, i, n, x, y;
+
+	on = on != 0;
+	if(on == w->full)
+		return;
+	if(ctl(w, on ? "full 1" : "full 0") == 0){
+		w->full = on;
+		return;
+	}
+	/* a p9wm without "full": cover the monitor, borders outside it */
+	if(!on){
+		w->full = 0;
+		resize(w, w->before[0], w->before[1], w->before[2], w->before[3]);
+		return;
+	}
+	if(rect(w, r) < 0 || p9win_size(w, &cw, &ch) < 0 || (n = p9win_outputs(o, 8)) <= 0)
+		return;
+	x = (r[0]+r[2])/2;
+	y = (r[1]+r[3])/2;
+	for(i = n-1; i > 0; i--)
+		if(x >= o[i][0] && x < o[i][2] && y >= o[i][1] && y < o[i][3])
+			break;
+	bw = (r[2]-r[0] - cw)/2;
+	memcpy(w->before, r, sizeof r);
+	if(resize(w, o[i][0]-bw, o[i][1]-bw, o[i][2]+bw, o[i][3]+bw) == 0){
+		ctl(w, "top");
+		w->full = 1;
+	}
+}
+
+void
+p9win_hide(P9win *w, int on)
+{
+	ctl(w, on ? "hide" : "unhide");
+}
+
+void
+p9win_raise(P9win *w)
+{
+	ctl(w, "top");
+	ctl(w, "current");
+}
+
+void
+p9win_warp(P9win *w, int x, int y)
+{
+	char b[64];
+
+	snprintf(b, sizeof b, "m %d %d", x, y);
+	put(w->dir, "mouse", b, strlen(b));	/* its own open: see the top */
+}
+
+void
+p9win_arrow(P9win *w)
+{
+	put(w->dir, "cursor", "arrow", 5);
+}
+
+void
+p9win_cursor(P9win *w, const uint32_t *argb, int wid, int hgt, int hx, int hy)
+{
+	uint8_t c[72];
+	uint32_t p;
+	int32_t v;
+	int i, size, x, y, sx, sy, lum;
+
+	memset(c, 0, sizeof c);
+	size = wid > hgt ? wid : hgt;
+	if(size < 16)
+		size = 16;
+	if(argb){
+		for(i = 0; i < 2; i++){		/* offset, little-endian; then clr, set */
+			v = -((i ? hy : hx)*16/size);
+			c[4*i] = v;
+			c[4*i+1] = v>>8;
+			c[4*i+2] = v>>16;
+			c[4*i+3] = v>>24;
+		}
+		for(y = 0; y < 16; y++)
+			for(x = 0; x < 16; x++){
+				sx = x*size/16;
+				sy = y*size/16;
+				if(sx >= wid || sy >= hgt || (p = argb[sy*wid+sx])>>24 < 128)
+					continue;
+				lum = (p>>16&255)*2 + (p>>8&255)*5 + (p&255);
+				c[8 + 2*y + x/8] |= 0x80 >> x%8;
+				if(lum < 8*128)
+					c[40 + 2*y + x/8] |= 0x80 >> x%8;
+			}
+	}
+	put(w->dir, "cursor", c, sizeof c);
+}
+
+/* ---- not of one window ---- */
+
+int
+p9win_outputs(int (*r)[4], int max)
+{
+	char *s, *l;
+	int n;
+
+	if((s = get(wmdir(), "outputs")) == NULL)
+		return -1;
+	n = 0;
+	for(l = s; l && *l && n < max; l = strchr(l, '\n')){
+		while(*l == '\n')
+			l++;
+		if(sscanf(l, "%*s %d %d %d %d", &r[n][0], &r[n][1], &r[n][2], &r[n][3]) == 4)
+			n++;
+	}
+	free(s);
+	return n;
+}
+
+char*
+p9win_getsnarf(void)
+{
+	return get(wmdir(), "snarf");
+}
+
+int
+p9win_putsnarf(const char *s, long n)
+{
+	return put(wmdir(), "snarf", s, n);
+}

@@ -19,12 +19,13 @@
 //	               hide N, unhide N, output add|change|del NAME WxH x y
 //	outputs        one line per monitor: name minx miny maxx maxy, then 1
 //	               if the pointer is on it, else 0
+//	status         a line the policy keeps for bars (ember: JSON)
 //	snarf          the snarf buffer (nested: the desktop's clipboard)
 //	win/N/ctl      read: minx miny maxx maxy current|notcurrent visible|hidden
 //	               write: move x y | resize minx miny maxx maxy | top |
-//	                      bottom | current | hide | unhide | delete
+//	                      bottom | current | hide | unhide | show | delete
 //	win/N/label    the window's label
-//	win/N/{mouse,cons,consctl,kbd,cursor,winname,window,draw}
+//	win/N/{mouse,cons,text,consctl,kbd,cursor,winname,window,shm,draw}
 //	               the window's devices, see files.go
 //	screen         the whole screen as a Plan 9 image(6)
 //
@@ -34,7 +35,7 @@
 //	wctl           as win/N/ctl
 //	label          as win/N/label
 //	winid          its id
-//	mouse, cons, consctl, kbd, cursor, winname, window, draw/
+//	mouse, cons, text, consctl, kbd, cursor, winname, window, shm, draw/
 //	               as in win/N; a program can run with only these
 //
 // The attach name "new", or "new -r minx miny maxx maxy" (or with colons
@@ -43,16 +44,23 @@
 // does. So a program, on this machine or another, needs no p9wm to start it.
 //
 // With -wl, Wayland programs run too: p9wl (p9wl/p9wl.c) is started beside
-// p9wm, and each of their windows is a window here like any other.
+// p9wm, and each of their windows is a window here like any other. X programs too, through xwayland-satellite
+// (xwayland.go).
+//
+// That is all of the session, for window managers, panels and the like. A
+// second tree, "wsyswin", has only what a program needs for its own windows:
+// see view.go. Export that one to other machines, not wsys.
 //
 // With -ns, each window's programs run in their own namespace (p9 rfork)
-// with that view mounted on /wm; this needs p9d and p9mountd.
+// with their window's view from wsyswin mounted on /wm; this needs p9d and
+// p9mountd. For the full tree there: p9 mount /srv/wsys /wm $winid
 //
 // Clients reach the draw server with wsysid=NAME/N (plan9port libdraw);
 // p9wm sets it for the programs it starts.
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -60,6 +68,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -77,6 +86,7 @@ var (
 	term     = flag.String("term", "9term", "command New runs in a window")
 	ns       = flag.Bool("ns", false, "run each window's program in its own namespace, the window's files on /wm (no setuid programs there: sudo won't work)")
 	wl       = flag.Bool("wl", false, "run Wayland programs too, through p9wl; dwl then uses foot and wmenu-run")
+	xwl      = flag.Bool("x", true, "with -wl, X programs too, if "+xsat+" and Xwayland are installed")
 	verbose  = flag.Bool("v", false, "log every 9P message")
 )
 
@@ -104,10 +114,11 @@ func main() {
 	size := flag.String("size", "1024x768", "screen size (headless; first nested size)")
 	out := flag.String("o", "", "headless: write each frame to this PPM file")
 	srvDir := flag.String("srv", defaultSrv(), "directory to post wsys in")
-	probe := flag.Bool("probe", false, "kms: list the outputs and exit, touching nothing")
+	gpu := flag.String("gpu", cmp.Or(os.Getenv("P9WM_GPU"), "auto"), "draw on the GPU: auto (kms only, if it has one), on, off; default: $P9WM_GPU")
+	probe := flag.Bool("probe", false, "kms: list the outputs, try the GPU, and exit, showing nothing")
 	timeout := flag.Duration("timeout", 0, "quit after this long (a safety net when trying -b kms)")
 	init := flag.String("init", "", "policy file instead of ~/.config/p9wm/init.lua (none: no policy)")
-	module := flag.String("module", "", "print a built-in policy module (prelude, rio, dwl) and exit")
+	module := flag.String("module", "", "print a built-in policy module (prelude, rio, dwl, ember) and exit")
 	flag.Parse()
 
 	if *module != "" {
@@ -120,6 +131,13 @@ func main() {
 	}
 	if *init != "" {
 		os.Setenv("P9WM_INIT", *init)
+	}
+
+	switch *gpu {
+	case "auto", "on", "off":
+		os.Setenv("P9WM_GPU", *gpu)
+	default:
+		log.Fatalf("bad -gpu %q: auto, on or off", *gpu)
 	}
 
 	if *probe {
@@ -169,13 +187,27 @@ func main() {
 		os.Setenv("P9SRV", d) // rfork binds it on /srv
 	}
 	if *wl {
+		if *xwl {
+			go runXwayland()
+		} else {
+			close(xReady)
+		}
 		go runWayland(filepath.Join(namespace(), *drawname+".wl"))
 	}
 	go events()
 	go serve(filepath.Join(*srvDir, "wsys"))
+	go serveViews(filepath.Join(*srvDir, "wsyswin"))
+
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
+	go func() {
+		<-term
+		wm.Request("ctl quit")
+	}()
 
 	err := <-done
 	killAll()
+	stopX()
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -207,6 +239,10 @@ func events() {
 			}()
 			continue
 		}
+		if f[0] == "shown" {
+			shmShown(f[1:])
+			continue
+		}
 		if f[0] != "exec" {
 			broadcast(ev)
 		}
@@ -231,6 +267,10 @@ func events() {
 	}
 }
 
+// mountView has a program see its own windows on /wm (view.go), then runs
+// it. A failed mount is reported, and the program runs without /wm.
+const mountView = `p9 mount /srv/wsyswin /wm "$wmpass"; unset wmpass; exec `
+
 // start runs cmd (a shell command; default: -term) in window id.
 func start(id int, cmd string) error {
 	if cmd == "" {
@@ -238,10 +278,19 @@ func start(id int, cmd string) error {
 	}
 	c := exec.Command("sh", "-c", "exec "+cmd)
 	if *ns {
-		// a failed mount is reported, and the program runs without /wm
-		c = exec.Command("p9", "rfork", "sh", "-c", fmt.Sprintf("p9 mount /srv/wsys /wm %d; exec %s", id, cmd))
+		c = exec.Command("p9", "rfork", "sh", "-c", mountView+cmd)
 	}
 	c.Env = append(childEnv(), fmt.Sprintf("wsysid=%s/%d", *drawname, id), fmt.Sprintf("winid=%d", id))
+	if *ns {
+		c.Env = append(c.Env, "wmpass="+newPass(id))
+	}
+	if *ns { // SDL programs use /wm if their SDL can (sdl/), whatever the desktop chose
+		for _, k := range []string{"SDL_VIDEO_DRIVER", "SDL_VIDEODRIVER"} {
+			if v := os.Getenv(k); v != "" && !strings.HasPrefix(v, "plan9") {
+				c.Env = append(c.Env, k+"=plan9,"+v)
+			}
+		}
+	}
 	c.Stdout, c.Stderr = os.Stderr, os.Stderr
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := c.Start(); err != nil {
@@ -279,9 +328,18 @@ func serve(path string) {
 			Put: func(m string) error { _, err := wm.Request("setsnarf " + m); return err }},
 		&srv9p.TextFile{Name: "outputs", Perm: 0444,
 			Get: func() (string, error) { return wm.Request("outputs") }},
+		&srv9p.TextFile{Name: "status", Perm: 0444,
+			Get: func() (string, error) { return wm.Request("status") }},
 		&srv9p.TextFile{Name: "screen", Perm: 0400,
 			Get: func() (string, error) { return readImage(0) }},
 		&winsDir{path: srv9p.NewPath()},
+		cloneFile(func() (int, error) {
+			s, err := wm.Request("new")
+			if err != nil {
+				return 0, err
+			}
+			return strconv.Atoi(s)
+		}),
 		&eventFile{path: srv9p.NewPath()},
 	}
 	root := srv9p.NewDir("/", 0555, shared...)
@@ -320,7 +378,7 @@ func writeCtl(msg string) error {
 	if msg == "new" || strings.HasPrefix(msg, "new ") {
 		return newWindow(strings.TrimSpace(strings.TrimPrefix(msg, "new")))
 	}
-	if strings.HasPrefix(msg, "key ") {
+	if strings.HasPrefix(msg, "key ") || strings.HasPrefix(msg, "do ") {
 		_, err := wm.Request("ctl " + msg) // keep the text as is
 		return err
 	}
@@ -425,20 +483,30 @@ func winDir(id int) *srv9p.StaticDir {
 	if d := winDirs[id]; d != nil {
 		return d
 	}
-	d := srv9p.NewDir(strconv.Itoa(id), 0555, winFiles(id, "ctl")...)
+	d := srv9p.NewDir(strconv.Itoa(id), 0555, winFiles(id, "ctl", wctl(id))...)
 	winDirs[id] = d
 	return d
 }
 
-// winFiles are window id's own files; ctl names the control file.
-func winFiles(id int, ctl string) []srv9p.Node {
+func wctl(id int) func(string) error {
+	return func(m string) error {
+		_, err := wm.Request(fmt.Sprintf("wctl %d %s", id, strings.TrimRight(m, "\n")))
+		return err
+	}
+}
+
+func winidFile(id int) srv9p.Node {
+	return &srv9p.TextFile{Name: "winid", Perm: 0444,
+		Get: func() (string, error) { return fmt.Sprintf("%11d ", id), nil }}
+}
+
+// winFiles are window id's own files; ctl names the control file, whose
+// messages go to put.
+func winFiles(id int, ctl string, put func(string) error) []srv9p.Node {
 	return append([]srv9p.Node{
 		&srv9p.TextFile{Name: ctl, Perm: 0666,
 			Get: func() (string, error) { return wm.Request(fmt.Sprintf("wread %d", id)) },
-			Put: func(m string) error {
-				_, err := wm.Request(fmt.Sprintf("wctl %d %s", id, strings.TrimRight(m, "\n")))
-				return err
-			}},
+			Put: put},
 		&srv9p.TextFile{Name: "label", Perm: 0666,
 			Get: func() (string, error) { return wm.Request(fmt.Sprintf("label %d", id)) },
 			Put: func(m string) error {
@@ -460,9 +528,8 @@ func winView(spec string, shared []srv9p.Node) (srv9p.Node, error) {
 	if d := winViews[id]; d != nil {
 		return d, nil
 	}
-	kids := append(append([]srv9p.Node(nil), shared...), winFiles(id, "wctl")...)
-	kids = append(kids, &srv9p.TextFile{Name: "winid", Perm: 0444,
-		Get: func() (string, error) { return fmt.Sprintf("%11d ", id), nil }})
+	kids := append(append([]srv9p.Node(nil), shared...), winFiles(id, "wctl", wctl(id))...)
+	kids = append(kids, winidFile(id))
 	d := srv9p.NewDir("/", 0555, kids...)
 	winViews[id] = d
 	return d, nil
@@ -479,13 +546,20 @@ func (w *ownWindow) Detach() {
 	programEnded(w.id)
 }
 
-// newView: [-r minx miny maxx maxy]
-func newView(args []string, shared []srv9p.Node) (srv9p.Node, error) {
-	req := "new"
+// newRequest is the core's request for: [-r minx miny maxx maxy]
+func newRequest(args []string) (string, error) {
 	if len(args) == 5 && args[0] == "-r" {
-		req += " " + strings.Join(args[1:], " ")
+		return "new " + strings.Join(args[1:], " "), nil
 	} else if len(args) != 0 {
-		return nil, errors.New("usage: new [-r minx miny maxx maxy]")
+		return "", errors.New("usage: new [-r minx miny maxx maxy]")
+	}
+	return "new", nil
+}
+
+func newView(args []string, shared []srv9p.Node) (srv9p.Node, error) {
+	req, err := newRequest(args)
+	if err != nil {
+		return nil, err
 	}
 	s, err := wm.Request(req)
 	if err != nil {
@@ -512,9 +586,14 @@ func forget(id int) {
 // more than maxQueue lines behind loses the oldest.
 const maxQueue = 4096
 
-type eventFile struct{ path uint64 }
+type eventFile struct {
+	path   uint64
+	filter func(string) string // what the reader is told of a line; nil: it
+}
 
 type eventHandle struct {
+	filter func(string) string
+
 	mu    sync.Mutex
 	lines []string
 	wake  chan struct{}
@@ -529,6 +608,12 @@ func broadcast(line string) {
 	subMu.Lock()
 	defer subMu.Unlock()
 	for h := range subs {
+		line := line
+		if h.filter != nil {
+			if line = h.filter(line); line == "" {
+				continue
+			}
+		}
 		h.mu.Lock()
 		if len(h.lines) == maxQueue {
 			h.lines = h.lines[1:]
@@ -551,7 +636,7 @@ func (e *eventFile) Open(_ context.Context, mode uint8) (srv9p.Handle, error) {
 	if mode&3 != proto.OREAD {
 		return nil, srv9p.ErrPerm
 	}
-	h := &eventHandle{wake: make(chan struct{}, 1)}
+	h := &eventHandle{filter: e.filter, wake: make(chan struct{}, 1)}
 	subMu.Lock()
 	subs[h] = true
 	subMu.Unlock()

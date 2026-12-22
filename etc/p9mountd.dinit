@@ -1,0 +1,5 @@
+# dinit service for p9mountd. Installed by install.sh.
+type = process
+command = /usr/local/bin/p9mountd -group p9
+logfile = /var/log/p9mountd.log
+restart = true

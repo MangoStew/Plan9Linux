@@ -20,11 +20,19 @@ package main
 //     -> a 9P socket fd serving the same tree (dev/remote). p9mountd only
 //     mounts what p9d serves; this is how other services (p9wm's wsys) get
 //     mounted. Attach names are passed on.
+//   {"op":"import","host":...,"user":...,"tree":...}
+//     -> a 9P socket fd serving that machine's tree (net.go); if the
+//     connection is lost another is made, unless "spec" is true: an attach
+//     name can mean something that happens, as wsys's new does
+//   {"op":"connect","host":...,"user":...,"script":...}
+//     -> the connection itself, on which p9 serves 9P (rcpu, rexport)
 //   {"op":"describe","id":N} -> {"members":[{"path":...,"create":...}]}
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -53,6 +61,10 @@ type ctlReq struct {
 	ID      int         `json:"id,omitempty"`
 	Name    string      `json:"name,omitempty"`
 	Members []memberReq `json:"members,omitempty"`
+
+	Host, User, Tree string // import
+	Script           string // connect
+	Spec             bool   // import
 }
 
 type memberDesc struct {
@@ -75,21 +87,25 @@ type unions struct {
 	mu   sync.Mutex
 	next int
 	m    map[int][]member
+	net  *network
 	log  *log.Logger
 }
 
-func serveCtl(path string, lg *log.Logger) error {
+func serveCtl(path string, n *network, lg *log.Logger) error {
 	os.Remove(path)
 	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return err
 	}
 	os.Chmod(path, 0600)
-	u := &unions{m: map[int][]member{}, log: lg}
+	u := &unions{m: map[int][]member{}, net: n, log: lg}
 	for {
 		c, err := l.AcceptUnix()
 		if err != nil {
-			return err
+			if !srv9p.AcceptAgain(err) {
+				return err
+			}
+			continue
 		}
 		go u.serve(c)
 	}
@@ -144,41 +160,115 @@ func (u *unions) handle(req *ctlReq, fds []int) (ctlReply, []int) {
 		}
 		return ctlReply{}, []int{fd}
 	}
+	if req.Op == "import" {
+		conn, err := u.net.dial(req.Host, req.User, req.Tree)
+		if err != nil {
+			return ctlReply{Err: err.Error()}, nil
+		}
+		var again func() (net.Conn, error)
+		if !req.Spec {
+			host, user, tree := req.Host, req.User, req.Tree
+			again = func() (net.Conn, error) {
+				c, err := u.net.dial(host, user, tree)
+				log.Printf("import %s!%s: connecting again: %v", host, tree, cmp.Or(err, errOK))
+				return c, err
+			}
+		}
+		fd, err := relayConn(conn, again, u.log)
+		if err != nil {
+			return ctlReply{Err: err.Error()}, nil
+		}
+		return ctlReply{}, []int{fd}
+	}
+	if req.Op == "connect" {
+		conn, err := u.net.connect(req.Host, req.User, req.Script)
+		if err != nil {
+			return ctlReply{Err: err.Error()}, nil
+		}
+		ours, peer, err := socketpair("connect")
+		if err != nil {
+			conn.Close()
+			return ctlReply{Err: err.Error()}, nil
+		}
+		go join(ours, conn)
+		return ctlReply{}, []int{peer}
+	}
 	return ctlReply{Err: "unknown op " + strconv.Quote(req.Op)}, nil
+}
+
+var errOK = errors.New("done")
+
+// join passes bytes between a and b until either ends.
+func join(a, b net.Conn) {
+	done := make(chan bool, 2)
+	pass := func(to, from net.Conn) {
+		io.Copy(to, from)
+		done <- true
+	}
+	go pass(a, b)
+	go pass(b, a)
+	<-done
+	a.Close()
+	b.Close()
 }
 
 // relay serves the tree of the 9P server at the other end of fd, until
 // the socket it returns is closed.
 func relay(fd int, lg *log.Logger) (int, error) {
-	nfd, err := syscall.Dup(fd)
+	upc, err := connOf(fd)
 	if err != nil {
 		return -1, err
+	}
+	return relayConn(upc, nil, lg)
+}
+
+func connOf(fd int) (net.Conn, error) {
+	nfd, err := syscall.Dup(fd)
+	if err != nil {
+		return nil, err
 	}
 	syscall.CloseOnExec(nfd)
 	uf := os.NewFile(uintptr(nfd), "upstream")
-	upc, err := net.FileConn(uf)
-	uf.Close()
+	defer uf.Close()
+	return net.FileConn(uf)
+}
+
+// start9p starts a 9P client on c.
+func start9p(c net.Conn) (*client9p.Conn, error) {
+	c.SetDeadline(time.Now().Add(5 * time.Second)) // for the Tversion
+	up, err := client9p.Dial(c)
+	if err != nil {
+		c.Close()
+		return nil, fmt.Errorf("9P service: %v", err)
+	}
+	c.SetDeadline(time.Time{})
+	return up, nil
+}
+
+// relayConn is relay for a connection, which it takes over. again (or nil)
+// makes another when it is lost.
+func relayConn(upc net.Conn, again func() (net.Conn, error), lg *log.Logger) (int, error) {
+	first, err := start9p(upc)
 	if err != nil {
 		return -1, err
 	}
-	upc.SetDeadline(time.Now().Add(5 * time.Second)) // for the Tversion
-	up, err := client9p.Dial(upc)
-	if err != nil {
-		upc.Close()
-		return -1, fmt.Errorf("9P service: %v", err)
+	up := remote.NewLink(first, nil)
+	if again != nil {
+		up.Dial = func() (*client9p.Conn, error) {
+			c, err := again()
+			if err != nil {
+				return nil, err
+			}
+			return start9p(c)
+		}
 	}
-	upc.SetDeadline(time.Time{})
 	conn, peer, err := socketpair("relay")
 	if err != nil {
 		up.Close()
 		return -1, err
 	}
 	s := &srv9p.Server{Log: lg, Attach: func(uname, aname string) (srv9p.Node, error) {
-		root, err := up.Attach(uname, aname)
-		if err != nil {
-			return nil, err
-		}
-		return remote.New(root), nil
+		return up.Attach(uname, aname)
 	}}
 	go func() {
 		s.ServeConn(conn) // returns when the mount goes away

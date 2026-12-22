@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"plan9linux/proto"
@@ -24,8 +25,11 @@ import (
 // Each window's own devices, as rio gives a Plan 9 program in /dev:
 //
 //	mouse    read: 'm' (or 'r': the window changed size) and four numbers,
-//	         x y buttons msec, 49 bytes in all; x y are the window's
-//	cons     read: what is typed; whole lines, or as typed after
+//	         x y buttons msec, 49 bytes in all; x y are the window's.
+//	         write: "m x y" moves the pointer there, in the current window
+//	         (not when p9wm is nested); its record is read like any other
+//	cons     write: it appears in the terminal in the window, if there is one.
+//	         read: what is typed; whole lines, or as typed after
 //	consctl  "rawon", as long as consctl is kept open
 //	kbd      read: keys going down and up, as in 9front: one message a read,
 //	         ending in a zero byte: 'k' (a key went down) or 'K' (up) and
@@ -33,10 +37,30 @@ import (
 //	         One open at a time; meanwhile cons gets nothing
 //	cursor   write: a 72-byte Plan 9 cursor; anything shorter: the arrow
 //	draw/    draw(3): new, N/{ctl,data,refresh}
+//	text     read: the text in the window, if a 9term is in it
 //	winname  the window's image, for draw(3)'s 'n' message
 //	window   read: the window as an image(6), uncompressed;
 //	         write: such images, one after another; each is shown, whole,
 //	         where its rectangle says
+//
+//	shm      the fast way to show pictures, for programs on this machine: they
+//	         stay in memory the program shares, and p9wm copies them once.
+//	         write: "buf PID FD width height stride": the memory is process
+//	         PID's file descriptor FD, a memfd sealed against shrinking
+//	         (F_SEAL_SHRINK), of x8r8g8b8 pixels;
+//	         "show [minx miny maxx maxy]": show it, or that part; once the
+//	         write returns, the memory may be drawn in again.
+//	         read: the window's "width height msec ", 36 bytes; the first at
+//	         once, later ones when what was shown is on the screen (or after
+//	         a tenth of a second: the window may be hidden). A program that
+//	         reads after each show draws at the monitor's rate.
+//	         Closing it lets go of the memory; the picture stays.
+//	         If p9wm draws on the GPU, a program that does too needs no memory:
+//	         "dmabuf SLOT PID width height format modifier N FD offset stride
+//	         ..." gives it one of 4 buffers (N planes; format and modifier
+//	         are DRM's), "show SLOT" shows it whole. Draw in another one next;
+//	         with 3, and a read after each show, never in one on the screen.
+//	         An error means: use buf
 //
 // They work through a session: a devdraw client of the core, made when one
 // of the files is first opened. It covers the window's other clients (the
@@ -63,20 +87,24 @@ type session struct {
 	winname   string
 	wantmouse bool
 	mouse     []mouseEvent
+	warps     [][2]int32 // asked for, records not seen yet
 	raw       int
-	keys      []rune   // down now
+	keys      []rune // down now
 	kbdopen   bool
 	kbd       [][]byte // kbd's messages
 	line      []rune   // being edited
 	typed     [][]byte // ready; an empty one is ^D
 	nextimg   uint32
 	mask      bool
+	shmOwner  *devHandle // the open of shm whose buffer it is
+	shown     uint32     // the last show of shm's that reached the screen
 }
 
 type mouseEvent struct {
 	x, y, b int32
 	msec    uint32
 	resized bool
+	alone   bool // not to be merged with other moves: a warp's
 }
 
 var (
@@ -179,7 +207,7 @@ func newSession(id int) (*session, error) {
 	for i := range s.paths {
 		s.paths[i] = srv9p.NewPath()
 	}
-	if _, err = d.rpc(mTctxt, dstring(strconv.Itoa(id)+" keys")); err == nil {
+	if _, err = d.rpc(mTctxt, dstring(fmt.Sprintf("%d keys %d", id, s.id))); err == nil {
 		if _, err = d.rpc(mTinit, dstring(""), dstring("")); err == nil {
 			err = s.bindScreen(1)
 		}
@@ -254,9 +282,13 @@ func (s *session) mousePump() {
 			vers++
 		}
 		s.mu.Lock()
+		if i := slices.Index(s.warps, [2]int32{e.x, e.y}); i >= 0 {
+			s.warps = s.warps[i+1:]
+			e.alone = true
+		}
 		if s.wantmouse || e.resized {
 			q := s.mouse
-			if n := len(q); n > 0 && !e.resized && !q[n-1].resized && q[n-1].b == e.b &&
+			if n := len(q); n > 0 && !e.resized && !q[n-1].resized && !e.alone && !q[n-1].alone && q[n-1].b == e.b &&
 				(n == 1 || q[n-2].b == e.b) {
 				q[n-1] = e // only the last of a run of moves matters
 			} else {
@@ -331,7 +363,7 @@ func (s *session) putKbd(m string) {
 }
 
 // key takes a typed rune: as it is when raw, else into the line. There is
-// no echo: the window has no text of its own.
+// no echo: see text.go.
 func (s *session) key(r rune) {
 	if len(s.typed) > 4096 || len(s.line) > 4096 {
 		return
@@ -506,7 +538,23 @@ func deviceFiles(id int) []srv9p.Node {
 	}
 	return []srv9p.Node{
 		file("mouse", 0600, openMouse),
-		file("cons", 0400, openCons),
+		// writing takes no session: that would cover the terminal
+		&devFile{name: "cons", perm: 0600, path: srv9p.NewPath(), open: func(mode uint8) (srv9p.Handle, error) {
+			h := &devHandle{}
+			if mode&3 != proto.OWRITE {
+				s, err := openSession(id, false)
+				if err != nil {
+					return nil, err
+				}
+				h = openCons(s, mode)
+				h.close = s.release
+			}
+			if mode&3 == proto.OWRITE || mode&3 == proto.ORDWR {
+				h.write = func(p []byte) error { return writeCons(id, p) }
+			}
+			return h, nil
+		}},
+		&srv9p.TextFile{Name: "text", Perm: 0400, Get: func() (string, error) { return windowText(id) }},
 		file("consctl", 0200, openConsctl),
 		&devFile{name: "kbd", perm: 0400, path: srv9p.NewPath(), open: func(uint8) (srv9p.Handle, error) {
 			return openKbd(id)
@@ -527,6 +575,7 @@ func deviceFiles(id int) []srv9p.Node {
 		&devFile{name: "window", perm: 0600, path: srv9p.NewPath(), open: func(mode uint8) (srv9p.Handle, error) {
 			return openWindow(id, mode)
 		}},
+		file("shm", 0600, openShm),
 		&drawDir{win: id, path: srv9p.NewPath(), newpath: srv9p.NewPath()},
 	}
 }
@@ -554,7 +603,25 @@ func openMouse(s *session, _ uint8) *devHandle {
 			}
 			return fmt.Appendf(nil, "%c%11d %11d %11d %11d ", t, e.x, e.y, e.b, e.msec), nil
 		},
-		write: func([]byte) error { return nil }, // moves the pointer on Plan 9; not here
+		write: func(p []byte) error {
+			var x, y int32
+			if _, err := fmt.Sscan(strings.TrimPrefix(string(p), "m"), &x, &y); err != nil {
+				return errors.New("bad mouse message (want: m x y)")
+			}
+			w := [2]int32{x, y}
+			s.mu.Lock()
+			s.warps = append(s.warps, w)
+			s.mu.Unlock()
+			_, err := wm.Request(fmt.Sprintf("warp %d %d %d", s.win, x, y))
+			if err != nil {
+				s.mu.Lock()
+				if i := slices.Index(s.warps, w); i >= 0 {
+					s.warps = slices.Delete(s.warps, i, i+1)
+				}
+				s.mu.Unlock()
+			}
+			return err
+		},
 	}
 }
 
@@ -650,6 +717,192 @@ func openCursor(s *session, _ uint8) *devHandle {
 		_, err := s.dev.rpc(mTcursor, m)
 		return err
 	}}
+}
+
+// ---- shm ----
+
+// shmShown takes the core's "shown WINDOW SESSION SEQ".
+func shmShown(f []string) {
+	if len(f) != 3 {
+		return
+	}
+	win, _ := strconv.Atoi(f[0])
+	id, _ := strconv.Atoi(f[1])
+	seq, _ := strconv.ParseUint(f[2], 10, 32)
+	sessMu.Lock()
+	defer sessMu.Unlock()
+	for _, s := range sessions[win] {
+		if s.id == id {
+			s.mu.Lock()
+			s.shown = uint32(seq)
+			s.changed()
+			s.mu.Unlock()
+		}
+	}
+}
+
+const shmTimeout = 100 * time.Millisecond
+
+func openShm(s *session, _ uint8) *devHandle {
+	req := func(m string) (string, error) {
+		return wm.Request(fmt.Sprintf("shm %d %d %s", s.win, s.id, m))
+	}
+	// with s.mu held:
+	var last, told uint32 // our last show; the last one a read told of
+	first := true
+	h := &devHandle{}
+	command := func(line string) error {
+		f := strings.Fields(line)
+		for i, a := range f[1:] {
+			_, err := strconv.ParseInt(a, 10, 32)
+			if err != nil && f[0] == "dmabuf" && i >= 4 { // modifiers are large
+				_, err = strconv.ParseUint(a, 10, 64)
+			}
+			if err != nil {
+				return errors.New("bad number in shm message")
+			}
+		}
+		switch {
+		case f[0] == "buf" && len(f) == 6:
+			m, err := openMemfd(f[1], f[2])
+			if err != nil {
+				return err
+			}
+			defer m.Close()
+			if _, err = req(fmt.Sprintf("buf %d %s", m.Fd(), strings.Join(f[3:], " "))); err != nil {
+				return err
+			}
+			s.mu.Lock()
+			s.shmOwner = h
+			s.mu.Unlock()
+			return nil
+		case f[0] == "dmabuf" && len(f) >= 11 && len(f) <= 20 && len(f)%3 == 2:
+			m := fmt.Sprintf("dmabuf %s %s", f[1], strings.Join(f[3:8], " "))
+			for i := 8; i < len(f); i += 3 {
+				b, err := openDmabuf(f[2], f[i])
+				if err != nil {
+					return err
+				}
+				defer b.Close()
+				m += fmt.Sprintf(" %d %s %s", b.Fd(), f[i+1], f[i+2])
+			}
+			if _, err := req(m); err != nil {
+				return err
+			}
+			s.mu.Lock()
+			s.shmOwner = h
+			s.mu.Unlock()
+			return nil
+		case f[0] == "show" && (len(f) == 1 || len(f) == 2 || len(f) == 5):
+			r, err := req(strings.Join(f, " "))
+			if err != nil {
+				return err
+			}
+			seq, _ := strconv.ParseUint(r, 10, 32)
+			s.mu.Lock()
+			last = uint32(seq)
+			s.changed()
+			s.mu.Unlock()
+			return nil
+		}
+		return errors.New("bad shm message (want: buf pid fd width height stride, show [minx miny maxx maxy], dmabuf slot pid ..., or show slot)")
+	}
+	*h = devHandle{
+		write: func(p []byte) error {
+			for line := range strings.Lines(string(p)) {
+				if strings.TrimSpace(line) == "" {
+					continue
+				}
+				if err := command(line); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		read: func(ctx context.Context, _ int, _ int64) ([]byte, error) {
+			// something to tell of, then that it is on the screen
+			err := s.wait(ctx, func() bool { return first || last != told })
+			if err != nil {
+				return nil, err
+			}
+			tctx, cancel := context.WithTimeout(ctx, shmTimeout)
+			defer cancel()
+			err = s.wait(tctx, func() bool {
+				if !first && int32(s.shown-last) < 0 {
+					return false
+				}
+				first, told = false, last
+				return true
+			})
+			if err != nil && (ctx.Err() != nil || tctx.Err() == nil) {
+				return nil, err
+			}
+			if err != nil {
+				s.mu.Lock()
+				told = last
+				s.mu.Unlock()
+			}
+			r, err := req("size")
+			if err != nil {
+				return nil, err
+			}
+			var w, h int
+			fmt.Sscan(r, &w, &h)
+			return fmt.Appendf(nil, "%11d %11d %11d ", w, h, wm.Msec()), nil
+		},
+		close: func() {
+			s.mu.Lock()
+			mine := s.shmOwner == h
+			s.mu.Unlock()
+			if mine {
+				req("drop")
+			}
+		},
+	}
+	return h
+}
+
+// openMemfd opens another process's memfd, and nothing else: opening some
+// files does things. The kernel allows it for our own user's processes.
+func openMemfd(pid, fd string) (*os.File, error) {
+	path := "/proc/" + pid + "/fd/" + fd
+	l, err := os.Readlink(path)
+	if err != nil {
+		return nil, errors.New("no such buffer on this machine")
+	}
+	if !strings.HasPrefix(l, "/memfd:") {
+		return nil, errors.New("buffer is not a memfd")
+	}
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+}
+
+// openDmabuf takes another process's dmabuf. They can't be opened through
+// /proc; the kernel lets us have a descriptor of a process we could debug:
+// our own user's, unless Yama forbids it (then only of our descendants).
+func openDmabuf(pid, fd string) (*os.File, error) {
+	const sysPidfdOpen, sysPidfdGetfd = 434, 438 // on every architecture but alpha
+	p, _ := strconv.Atoi(pid)
+	n, _ := strconv.Atoi(fd)
+	l, err := os.Readlink("/proc/" + strconv.Itoa(p) + "/fd/" + strconv.Itoa(n))
+	if err != nil || !strings.HasPrefix(l, "/dmabuf:") {
+		return nil, errors.New("no such dmabuf on this machine")
+	}
+	pfd, _, e := syscall.Syscall(sysPidfdOpen, uintptr(p), 0, 0)
+	if e != 0 {
+		return nil, fmt.Errorf("pidfd_open: %w", e)
+	}
+	defer syscall.Close(int(pfd))
+	b, _, e := syscall.Syscall(sysPidfdGetfd, pfd, uintptr(n), 0)
+	if e != 0 {
+		return nil, fmt.Errorf("pidfd_getfd: %w", e)
+	}
+	f := os.NewFile(b, "dmabuf")
+	// it may be another file by now
+	if l, err = os.Readlink("/proc/self/fd/" + strconv.Itoa(int(b))); err != nil || !strings.HasPrefix(l, "/dmabuf:") {
+		f.Close()
+		return nil, errors.New("not a dmabuf")
+	}
+	return f, nil
 }
 
 // ---- draw/ ----

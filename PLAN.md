@@ -196,20 +196,23 @@ unprivileged user, while the user controls what is shared.
    - Not done yet: installing the Shepherd service
      (`etc/p9mountd-service.scm`, needs a system reconfigure and a `p9`
      group), and a Guix Home service to start p9d at login.
-3. **Distribution**:
-   - dp9ik, TLS-PSK and a factotum-like key agent.
-   - p9d as a client (import from 9front).
-   - The rcpu/rexport listener (9front imports from us).
-   - Before this step: read 9front's `rcpu`/`rimport`/`rexport` scripts.
-     The server is sent an rc script to run, so we must decide whether to
-     interpret the known forms or run plan9port `rc`.
-   - The exports policy. Demos 2 and 3.
+3. **Distribution — Linux↔Linux done 2026-12-22** (`spikes/RESULTS.md`,
+   step 9); **not tried with a real 9front**:
+   - dp9ik (with or without an authentication server), TLS-PSK, `import`,
+     the listener on 17019 and the exports policy. Demo 2 works.
+   - Decided: the listener takes only the scripts `rimport`, `rcpu` and
+     `rexport` send, recognised by `internal/rcscript`. No script from outside
+     is ever run: Go does what they would.
+   - `rcpu`, `rexport` and reconnecting: done 2026-12-22 (step 16).
+   - Not done yet: demo 3 (9front both ways), a key agent (keys are a file of
+     mode 600), aan.
 4. **TUN/netstack bridge**. Demo 4.
-5. **Rest of the system**: `/proc` ctl and notes, `/dev/cons`, `/env`,
-   plumber integration, `cpu` (remote runs with our namespace at
-   `/mnt/term`).
-6. **Devices from README.org**: screen, camera, mic and speakers become p9d
-   devices. They reuse auth, exports and import for free.
+5. **Rest of the system** — done 2026-12-22: `/proc` (posted as
+   `/srv/proc`, to be mounted elsewhere than `/proc`, which Linux programs
+   need), `/env`, `cpu`. Not done: `/dev/cons` for a tty (a window has its
+   own), the plumber, `wait`, `mem` and `ns` in `/proc`.
+6. **Devices from README.org** — done 2026-12-22, with pretend sound and
+   camera programs in the test; the way back to Linux devices is untried.
 
 ## 6. Future directions (not planned yet)
 
@@ -229,7 +232,8 @@ unprivileged user, while the user controls what is shared.
 ## 7. Risks and open questions
 
 - **TLS-PSK in Go**: we have to write our own minimal implementation and
-  test it against 9front. Security-sensitive code.
+  test it against 9front. Security-sensitive code. Written; tested against
+  OpenSSL, not 9front, and not reviewed by anyone else.
 - **Moving detached mounts across user namespaces**: depends on the
   kernel's rules. Spike 0 settles it.
 - **Union semantics through v9fs caching**: may need `cache=none` and
@@ -238,6 +242,6 @@ unprivileged user, while the user controls what is shared.
   copy. That's fine for control and interactive use, and bulk transfer
   loses to native sockets. Use msize ≥ 128K.
 - **Mapping 9P uid strings to Linux users** for exported trees: who does
-  a remote `glenda` act as locally?
+  a remote `glenda` act as locally? For now: as whoever runs p9d.
 - **On this Guix machine**: p9mountd needs a Shepherd service in
   `~/.config/guix/config.scm`. Build with Go from `guix shell go`.

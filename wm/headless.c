@@ -69,6 +69,28 @@ hl_setcursor(const uint32_t *argb, int w, int h, int hx, int hy)
 	(void)argb; (void)w; (void)h; (void)hx; (void)hy;
 }
 
+static Output fake[Maxout];
+static int nfake;
+
+/* ctl outputs, for tests. */
+void
+hl_outputs(const Output *o, int n)
+{
+	memmove(fake, o, n*sizeof fake[0]);
+	nfake = n;
+	core_place(fake, nfake);
+	core_outputs(fake, nfake);
+}
+
+static void
+hl_relayout(void)
+{
+	if(nfake > 0)
+		hl_outputs(fake, nfake);
+}
+
+static void hl_warp(int x, int y) { (void)x; (void)y; }
+
 Backend headless_backend = {
 	"headless",
 	hl_init,
@@ -81,4 +103,6 @@ Backend headless_backend = {
 	hl_setcursor,
 	NULL,
 	NULL,
+	hl_warp,
+	hl_relayout,
 };

@@ -9,8 +9,13 @@ wp=$(pkg-config --variable=pkgdatadir wayland-protocols)
 wlr=$(pkg-config --variable=pkgdatadir wlr-protocols)
 g() { wayland-scanner server-header "$2" "$gen/$1.h"; wayland-scanner private-code "$2" "$gen/$1.c"; }
 g xdg-shell "$wp/stable/xdg-shell/xdg-shell.xml"
+g linux-dmabuf "$(ls "$wp"/stable/linux-dmabuf/linux-dmabuf-v1.xml "$wp"/unstable/linux-dmabuf/linux-dmabuf-unstable-v1.xml 2>/dev/null | head -n 1)"
+g viewporter "$wp/stable/viewporter/viewporter.xml"
+# explicit sync: wayland-protocols 1.34; without it p9wl does without
+syncobj="$wp/staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml"
+if [ -f "$syncobj" ]; then g syncobj "$syncobj"; P9WL_CFLAGS="$P9WL_CFLAGS -DSYNCOBJ"; fi
 g xdg-decoration "$wp/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
 g xdg-activation "$wp/staging/xdg-activation/xdg-activation-v1.xml"
 g layer-shell "$wlr/unstable/wlr-layer-shell-unstable-v1.xml"
 gcc -std=gnu11 -O2 -g -Wall -Wno-parentheses $P9WL_CFLAGS -I"$gen" -o "$out" "$src/p9wl.c" "$gen"/*.c \
-	$(pkg-config --cflags --libs wayland-server xkbcommon pixman-1)
+	$(pkg-config --cflags --libs wayland-server xkbcommon pixman-1 libdrm)

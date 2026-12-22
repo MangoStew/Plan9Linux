@@ -1,12 +1,16 @@
 /*
- * KMS backend (stage 1b, CPU path): p9wm owns a VT.
+ * KMS backend: p9wm owns a VT.
  *
  * libseat (logind or seatd) gives access to the DRM and input devices
  * without root and handles VT switches. Every connected monitor at its
  * preferred mode, side by side (the laptop's own panel first), atomic
- * modesetting, two dumb buffers each, flipped on that monitor's vblank, the
+ * modesetting, two buffers each, flipped on that monitor's vblank, the
  * cursor on the cursor planes (legacy cursor ioctls), libinput for input
  * with xkbcommon keymaps. udev reports monitors coming and going.
+ *
+ * The buffers are the GPU's (gpu.c), and the core draws the windows right
+ * into them; or, without a GPU or if the display refuses its buffers, dumb
+ * ones, into which the core's image is copied. k.gpu says which.
  *
  * Safety: Ctrl-Alt-Backspace quits; Ctrl-Alt-Fn switches VT. If p9wm
  * dies, logind (or seatd) gives the VT back in text mode.
@@ -40,6 +44,7 @@ struct Dumb {
 	uint32_t *pix;
 	int w, h;
 	int dx0, dy0, dx1, dy1;	/* damage not yet copied here */
+	Target *t;		/* the GPU's, not a dumb buffer */
 };
 
 enum { Curw = 64, Curh = 64 };
@@ -55,6 +60,7 @@ struct Out {
 	struct {
 		uint32_t conn_crtc, crtc_mode, crtc_active, fb, plane_crtc;
 		uint32_t srcx, srcy, srcw, srch, crtcx, crtcy, crtcw, crtch;
+		uint32_t infence;	/* 0: the driver has none */
 	} prop;
 	Dumb buf[2];
 	int back;		/* buffer to draw next */
@@ -62,7 +68,12 @@ struct Out {
 	int dirty;		/* damage waiting for a flip */
 	int x, y;		/* place on the screen */
 	int curon;		/* the cursor is shown here; -1: set it again */
+	Scanbuf *scan, *nextscan;	/* a client's buffer: on screen, and with the flip */
+	int fence;		/* when the GPU will have drawn the back buffer; -1 */
 };
+
+/* k.gpu: whose buffers are shown */
+enum { Gpunone, Gpuplain, Gpumod };	/* dumb; the driver's choice; with modifiers */
 
 static struct {
 	struct libseat *seat;
@@ -73,6 +84,7 @@ static struct {
 	dev_t devnum;		/* of the DRM device, for udev events */
 	Out out[Maxout];	/* left to right */
 	int nout;
+	int gpu;
 	int w, h;		/* the screen: all outputs */
 	const uint32_t *pix;	/* the core's image, after the first present */
 	int stride;
@@ -189,12 +201,101 @@ freedumb(Dumb *d)
 		munmap(d->pix, d->size);
 	if(d->fb)
 		drmModeRmFB(k.drmfd, d->fb);
+	target_free(d->t);
 	if(d->handle){
 		memset(&dd, 0, sizeof dd);
 		dd.handle = d->handle;
 		drmIoctl(k.drmfd, DRM_IOCTL_MODE_DESTROY_DUMB, &dd);
 	}
 	memset(d, 0, sizeof *d);
+}
+
+/* The modifiers plane takes format with. */
+static int
+planemods(uint32_t plane, uint32_t format, uint64_t *mods, int max)
+{
+	drmModePropertyBlobRes *b;
+	struct drm_format_modifier_blob *h;
+	struct drm_format_modifier *m;
+	uint32_t *f, i, j;
+	uint64_t id;
+	int n;
+
+	id = propval(plane, DRM_MODE_OBJECT_PLANE, "IN_FORMATS");
+	if(id == 0 || id == ~0ULL || (b = drmModeGetPropertyBlob(k.drmfd, id)) == NULL)
+		return 0;
+	h = b->data;
+	f = (uint32_t*)((char*)h + h->formats_offset);
+	m = (struct drm_format_modifier*)((char*)h + h->modifiers_offset);
+	n = 0;
+	for(i = 0; i < h->count_formats; i++)
+		if(f[i] == format)
+			break;
+	if(i < h->count_formats)
+		for(j = 0; j < h->count_modifiers && n < max; j++)
+			if(i >= m[j].offset && i < m[j].offset + 64 && (m[j].formats >> (i - m[j].offset) & 1))
+				mods[n++] = m[j].modifier;
+	drmModeFreePropertyBlob(b);
+	return n;
+}
+
+/* A buffer of the GPU's that o's plane can show. */
+static int
+mkgpubuf(Dumb *d, Out *o, int w, int h)
+{
+	Dmabuf b;
+	uint64_t mods[128], m[4] = {0};
+	uint32_t handles[4] = {0}, pitches[4] = {0}, offsets[4] = {0};
+	int i, n, r;
+
+	n = 0;
+	if(k.gpu == Gpumod && (n = planemods(o->plane, DRM_FORMAT_XRGB8888, mods, 128)) == 0)
+		return -1;
+	d->t = target_scanout(w, h, mods, n, &b);
+	if(d->t == NULL)
+		return -1;
+	d->w = w;
+	d->h = h;
+	for(i = 0; i < b.n; i++){
+		handles[i] = b.fd[i];
+		pitches[i] = b.stride[i];
+		offsets[i] = b.off[i];
+		m[i] = b.mod;
+	}
+	if(n > 0)
+		r = drmModeAddFB2WithModifiers(k.drmfd, w, h, DRM_FORMAT_XRGB8888, handles, pitches, offsets,
+			m, &d->fb, DRM_MODE_FB_MODIFIERS);
+	else
+		r = drmModeAddFB2(k.drmfd, w, h, DRM_FORMAT_XRGB8888, handles, pitches, offsets, &d->fb, 0);
+	if(r != 0){
+		d->fb = 0;
+		target_free(d->t);
+		d->t = NULL;
+		return -1;
+	}
+	d->dx0 = 0; d->dy0 = 0; d->dx1 = w; d->dy1 = h;
+	return 0;
+}
+
+/* o's two buffers, of the kind k.gpu says. */
+static int
+mkbufs(Out *o)
+{
+	int i, r;
+
+	for(i = 0; i < 2; i++){
+		if(k.gpu != Gpunone)
+			r = mkgpubuf(&o->buf[i], o, o->mode.hdisplay, o->mode.vdisplay);
+		else
+			r = mkdumb(&o->buf[i], o->mode.hdisplay, o->mode.vdisplay, 1);
+		if(r < 0){
+			while(i >= 0)
+				freedumb(&o->buf[i--]);
+			return -1;
+		}
+	}
+	o->back = 0;
+	return 0;
 }
 
 static int
@@ -213,6 +314,7 @@ getprops(Out *o)
 	o->prop.crtcy = propid(o->plane, DRM_MODE_OBJECT_PLANE, "CRTC_Y");
 	o->prop.crtcw = propid(o->plane, DRM_MODE_OBJECT_PLANE, "CRTC_W");
 	o->prop.crtch = propid(o->plane, DRM_MODE_OBJECT_PLANE, "CRTC_H");
+	o->prop.infence = propid(o->plane, DRM_MODE_OBJECT_PLANE, "IN_FENCE_FD");
 	if(!o->prop.conn_crtc || !o->prop.crtc_mode || !o->prop.crtc_active || !o->prop.fb ||
 	   !o->prop.plane_crtc || !o->prop.srcw || !o->prop.crtcw){
 		fprintf(stderr, "p9wm: %s: driver lacks atomic properties\n", o->name);
@@ -302,11 +404,47 @@ pickcrtc(Out *o, drmModeRes *res, drmModeConnector *c)
 	return o->plane ? 0 : -1;
 }
 
+/* format, as the display is to take it: a window's alpha means nothing. */
+static uint32_t
+opaque(uint32_t format)
+{
+	switch(format){
+	case DRM_FORMAT_ARGB8888: return DRM_FORMAT_XRGB8888;
+	case DRM_FORMAT_ABGR8888: return DRM_FORMAT_XBGR8888;
+	case DRM_FORMAT_ARGB2101010: return DRM_FORMAT_XRGB2101010;
+	case DRM_FORMAT_ABGR2101010: return DRM_FORMAT_XBGR2101010;
+	}
+	return format;
+}
+
+/* The first monitor's; another's may differ, then we compose there. */
+static int
+k_scanmods(uint32_t format, uint64_t *mods, int max)
+{
+	if(k.gpu == Gpunone || k.nout == 0)
+		return 0;
+	return planemods(k.out[0].plane, opaque(format), mods, max);
+}
+
+/* No client's buffer is on o now, nor will be. */
+static void
+noscan(Out *o)
+{
+	if(o->scan)
+		core_drop(o->scan);
+	if(o->nextscan)
+		core_drop(o->nextscan);
+	o->scan = o->nextscan = NULL;
+}
+
 static void
 freeout(Out *o)
 {
+	noscan(o);
 	freedumb(&o->buf[0]);
 	freedumb(&o->buf[1]);
+	if(o->fence >= 0)
+		close(o->fence);
 	if(o->modeblob)
 		drmModeDestroyPropertyBlob(k.drmfd, o->modeblob);
 	memset(o, 0, sizeof *o);
@@ -336,6 +474,54 @@ redrawall(void)
 		}
 		k.out[i].dirty = 1;
 	}
+}
+
+static void layout(void);
+
+/* The display refuses the buffers, or the GPU is lost (to Gpunone at once):
+ * use the next simpler kind, for all outputs. */
+static void
+downgrade(int to)
+{
+	int i;
+
+	while(k.gpu > to){
+		k.gpu--;
+		fprintf(stderr, "p9wm: showing %s buffers instead\n",
+			k.gpu == Gpuplain ? "the GPU driver's default" : "dumb");
+		for(i = 0; i < k.nout; i++){
+			noscan(&k.out[i]);
+			freedumb(&k.out[i].buf[0]);
+			freedumb(&k.out[i].buf[1]);
+			if(k.out[i].fence >= 0)
+				close(k.out[i].fence);
+			k.out[i].fence = -1;
+			k.out[i].flipping = 0;
+		}
+		if(k.gpu == Gpunone)
+			core_nogpu();
+		for(i = 0; i < k.nout; i++)
+			if(mkbufs(&k.out[i]) < 0)
+				break;
+		if(i < k.nout && k.gpu == Gpunone){
+			fprintf(stderr, "p9wm: output %s: dumb buffer: %s\n", k.out[i].name, strerror(errno));
+			core_quit();
+			k.nout = i;
+			return;
+		}
+		if(i < k.nout && to == k.gpu)
+			to--;		/* that kind neither */
+	}
+	k.needmodeset = 1;
+	k.pix = NULL;		/* wait for the core to draw again */
+	core_damageall();
+	redrawall();
+}
+
+static void
+k_nogpu(void)
+{
+	downgrade(Gpunone);
 }
 
 /* Look at the connectors again: drop monitors that are gone (or are
@@ -380,6 +566,7 @@ scanoutputs(int probe)
 		if(j < k.nout || (c = drmModeGetConnector(k.drmfd, res->connectors[i])) == NULL)
 			continue;
 		memset(&o, 0, sizeof o);
+		o.fence = -1;
 		type = drmModeGetConnectorTypeName(c->connector_type);
 		snprintf(o.name, sizeof o.name, "%s-%u", type ? type : "Unknown", c->connector_type_id);
 		if(probe)
@@ -405,11 +592,14 @@ scanoutputs(int probe)
 		if(probe)
 			printf("  use mode %s %dx%d@%d, crtc %u, primary plane %u, atomic properties: ok\n",
 				o.mode.name, o.mode.hdisplay, o.mode.vdisplay, o.mode.vrefresh, o.crtc, o.plane);
-		else if(mkdumb(&o.buf[0], o.mode.hdisplay, o.mode.vdisplay, 1) < 0 ||
-		   mkdumb(&o.buf[1], o.mode.hdisplay, o.mode.vdisplay, 1) < 0){
-			fprintf(stderr, "p9wm: output %s: dumb buffer: %s\n", o.name, strerror(errno));
-			freeout(&o);
-			continue;
+		else{
+			while((j = mkbufs(&o)) < 0 && k.gpu > Gpunone)
+				downgrade(k.gpu-1);	/* the others' buffers too */
+			if(j < 0){
+				fprintf(stderr, "p9wm: output %s: dumb buffer: %s\n", o.name, strerror(errno));
+				freeout(&o);
+				continue;
+			}
 		}
 		if(!probe)
 			fprintf(stderr, "p9wm: output %s %s %dx%d@%d\n", o.name, k.path,
@@ -425,32 +615,33 @@ scanoutputs(int probe)
 	return changed;
 }
 
-/* Place the outputs side by side and tell the core. With none left the
+/* Place the outputs (core_place) and tell the core. With none left the
  * core keeps the old screen until a monitor comes back. */
 static void
 layout(void)
 {
 	Output o[Maxout];
-	int i, x;
+	int i;
 
 	k.needmodeset = 1;
 	if(k.nout == 0)
 		return;
 	memset(o, 0, sizeof o);
-	x = 0;
-	k.h = 0;
 	for(i = 0; i < k.nout; i++){
-		k.out[i].x = x;
-		k.out[i].y = 0;
 		memcpy(o[i].name, k.out[i].name, sizeof o[i].name);
-		o[i].x = x;
 		o[i].w = k.out[i].mode.hdisplay;
 		o[i].h = k.out[i].mode.vdisplay;
-		x += o[i].w;
-		if(o[i].h > k.h)
-			k.h = o[i].h;
 	}
-	k.w = x;
+	core_place(o, k.nout);
+	k.w = k.h = 0;
+	for(i = 0; i < k.nout; i++){
+		k.out[i].x = o[i].x;
+		k.out[i].y = o[i].y;
+		if(o[i].x + o[i].w > k.w)
+			k.w = o[i].x + o[i].w;
+		if(o[i].y + o[i].h > k.h)
+			k.h = o[i].y + o[i].h;
+	}
 	k.pix = NULL;		/* the core may replace its image */
 	core_outputs(o, k.nout);
 	core_damageall();
@@ -458,7 +649,7 @@ layout(void)
 	core_nearest(&k.x, &k.y);
 }
 
-/* Copy the damage into the buffer to show next. */
+/* Bring the buffer to show next up to date: draw, or copy, the damage. */
 static Dumb*
 fillbuf(Out *o)
 {
@@ -466,6 +657,21 @@ fillbuf(Out *o)
 	int y;
 
 	b = &o->buf[o->back];
+	if(b->t){
+		if(o->fence >= 0)
+			close(o->fence);
+		o->fence = -1;
+		if(b->dx0 < b->dx1)
+			o->fence = core_paint(b->t, o->x, o->y, o->x + b->dx0, o->y + b->dy0,
+				o->x + b->dx1, o->y + b->dy1, 1);
+		if(o->fence >= 0 && o->prop.infence == 0){	/* wait here, then */
+			struct pollfd p = { o->fence, POLLIN, 0 };
+			poll(&p, 1, 1000);
+			close(o->fence);
+			o->fence = -1;
+		}
+		return b;
+	}
 	for(y = b->dy0; y < b->dy1; y++)
 		memcpy((char*)b->pix + y*b->pitch + 4*b->dx0,
 			(const char*)k.pix + (o->y+y)*k.stride + 4*(o->x+b->dx0), 4*(b->dx1 - b->dx0));
@@ -479,6 +685,9 @@ shown(Out *o)
 
 	b = &o->buf[o->back];
 	b->dx0 = b->dy0 = b->dx1 = b->dy1 = 0;
+	if(o->fence >= 0)
+		close(o->fence);
+	o->fence = -1;
 	o->back ^= 1;
 	o->dirty = 0;
 }
@@ -547,6 +756,8 @@ trymodeset(int off)
 		drmModeAtomicAddProperty(r, o->plane, o->prop.crtcw, w);
 		drmModeAtomicAddProperty(r, o->plane, o->prop.crtch, h);
 		drmModeAtomicAddProperty(r, o->plane, o->prop.fb, o->buf[o->back].fb);
+		if(o->fence >= 0)
+			drmModeAtomicAddProperty(r, o->plane, o->prop.infence, o->fence);
 	}
 	ret = drmModeAtomicCommit(k.drmfd, r, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
 	if(ret < 0)
@@ -571,6 +782,10 @@ modeset(void)
 		return;
 	if(r < 0){
 		fprintf(stderr, "p9wm: modeset of %d outputs: %s\n", k.nout, strerror(-r));
+		if(k.gpu > Gpunone){
+			downgrade(k.gpu-1);
+			return;
+		}
 		if(k.nout <= 1){
 			core_quit();
 			return;
@@ -583,10 +798,96 @@ modeset(void)
 	}
 	k.needmodeset = 0;
 	for(i = 0; i < k.nout; i++){
+		noscan(&k.out[i]);
 		shown(&k.out[i]);
 		k.out[i].curon = -1;
 	}
 	movecursor();
+}
+
+/* Make a framebuffer of a client's buffer for o, and ask the display
+ * whether it would show it. */
+static int
+scanfb(Out *o, Scanbuf *s)
+{
+	Dmabuf h;
+	drmModeAtomicReq *r;
+	uint64_t mods[128], m[4] = {0};
+	uint32_t handles[4] = {0}, pitches[4] = {0}, offsets[4] = {0}, format;
+	int i, n, ret;
+
+	if(s->bad)
+		return -1;
+	if(s->fb)
+		return 0;
+	s->bad = 1;
+	format = opaque(s->d.format);
+	n = planemods(o->plane, format, mods, 128);
+	for(i = 0; i < n && mods[i] != s->d.mod; i++)
+		;
+	if(i == n)	/* and an unknown layout is not worth a guess */
+		return -1;
+	s->bo = scan_import(&s->d, &h);
+	if(s->bo == NULL)
+		return -1;
+	for(i = 0; i < h.n; i++){
+		handles[i] = h.fd[i];
+		pitches[i] = h.stride[i];
+		offsets[i] = h.off[i];
+		m[i] = h.mod;
+	}
+	if(drmModeAddFB2WithModifiers(k.drmfd, h.w, h.h, format, handles, pitches, offsets, m,
+	   &s->fb, DRM_MODE_FB_MODIFIERS) != 0){
+		s->fb = 0;
+		return -1;
+	}
+	r = drmModeAtomicAlloc();
+	drmModeAtomicAddProperty(r, o->plane, o->prop.fb, s->fb);
+	ret = drmModeAtomicCommit(k.drmfd, r, DRM_MODE_ATOMIC_TEST_ONLY, NULL);
+	drmModeAtomicFree(r);
+	if(ret < 0)
+		return -1;
+	s->bad = 0;
+	return 0;
+}
+
+static void
+k_scanfree(Scanbuf *s)
+{
+	if(s->fb)
+		drmModeRmFB(k.drmfd, s->fb);
+	scan_free(s->bo);
+	s->fb = 0;
+	s->bo = NULL;
+}
+
+/* Show the client's buffer that covers o, if one does: 0 if it will be. */
+static int
+flipscan(Out *o)
+{
+	Scanbuf *s;
+	drmModeAtomicReq *r;
+	int ret;
+
+	if(k.gpu == Gpunone || (s = core_scanout(o->x, o->y, o->mode.hdisplay, o->mode.vdisplay)) == NULL
+	|| scanfb(o, s) < 0)
+		return -1;
+	r = drmModeAtomicAlloc();
+	drmModeAtomicAddProperty(r, o->plane, o->prop.fb, s->fb);
+	ret = drmModeAtomicCommit(k.drmfd, r, DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT, NULL);
+	if(ret < 0)
+		ret = -errno;
+	drmModeAtomicFree(r);
+	if(ret < 0){
+		if(ret == -EINVAL)
+			s->bad = 1;
+		return -1;	/* flip draws, or finds the same trouble */
+	}
+	core_hold(s);
+	o->nextscan = s;
+	o->flipping = 1;
+	o->dirty = 0;		/* our buffers keep their damage, for later */
+	return 0;
 }
 
 /* Flip o to its next buffer; flipdone follows. */
@@ -597,9 +898,14 @@ flip(Out *o)
 	Dumb *b;
 	int ret;
 
+	if(flipscan(o) == 0)
+		return;
+
 	b = fillbuf(o);
 	r = drmModeAtomicAlloc();
 	drmModeAtomicAddProperty(r, o->plane, o->prop.fb, b->fb);
+	if(o->fence >= 0)
+		drmModeAtomicAddProperty(r, o->plane, o->prop.infence, o->fence);
 	ret = drmModeAtomicCommit(k.drmfd, r, DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT, NULL);
 	if(ret < 0)
 		ret = -errno;
@@ -617,10 +923,16 @@ flip(Out *o)
 		/* unplugged, perhaps, with the udev event still to come */
 		fprintf(stderr, "p9wm: output %s: flip: %s\n", o->name, strerror(-ret));
 		o->dirty = 0;
-		if(k.nout == 1 && !scanoutputs(0))
-			core_quit();
-		else if(k.nout > 1 && !scanoutputs(0))
-			delout(o - k.out);
+		if(!scanoutputs(0)){
+			if(ret == -EINVAL && k.gpu > Gpunone){	/* it's the buffer */
+				downgrade(k.gpu-1);
+				return;
+			}
+			if(k.nout == 1)
+				core_quit();
+			else if(k.nout > 1)
+				delout(o - k.out);
+		}
 		layout();
 	}
 }
@@ -632,8 +944,26 @@ flipdone(int fd, unsigned seq, unsigned sec, unsigned usec, unsigned crtc, void 
 
 	(void)fd; (void)seq; (void)sec; (void)usec; (void)data;
 	for(i = 0; i < k.nout; i++)
-		if(k.out[i].crtc == crtc)
+		if(k.out[i].crtc == crtc && k.out[i].flipping){
 			k.out[i].flipping = 0;
+			if(k.out[i].scan)
+				core_drop(k.out[i].scan);
+			k.out[i].scan = k.out[i].nextscan;
+			k.out[i].nextscan = NULL;
+		}
+}
+
+/* $P9WM_GPU is p9wm's -gpu. */
+static void
+startgpu(void)
+{
+	const char *s;
+
+	s = getenv("P9WM_GPU");
+	if(s && strcmp(s, "off") == 0)
+		return;
+	if(gpu_init(k.drmfd, s && strcmp(s, "on") == 0) == 0)
+		k.gpu = Gpumod;
 }
 
 /* Open the DRM device: the first card with a connected output. */
@@ -665,12 +995,14 @@ opendrm(int probe)
 		k.drmdev = dev;
 		if(drmSetClientCap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1) == 0 &&
 		   drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1) == 0 &&
-		   (scanoutputs(probe), k.nout > 0)){
+		   (startgpu(), scanoutputs(probe), k.nout > 0)){
 			if(fstat(fd, &st) == 0)
 				k.devnum = st.st_rdev;
 			closedir(d);
 			return 0;
 		}
+		k.gpu = Gpunone;
+		core_nogpu();
 		if(probe)
 			close(fd);
 		else
@@ -682,16 +1014,54 @@ opendrm(int probe)
 	return -1;
 }
 
-/* For -probe: list the outputs, touch nothing. */
+/* Make o's buffers as they would be, and draw in one. */
+static void
+probebufs(Out *o)
+{
+	Target *t;
+	uint32_t v[2] = {0};
+	int f;
+
+	for(k.gpu = Gpumod; k.gpu > Gpunone; k.gpu--){
+		if(mkbufs(o) < 0){
+			printf("  %s: GPU buffers with %s: refused\n", o->name,
+				k.gpu == Gpumod ? "modifiers" : "the driver's default layout");
+			continue;
+		}
+		t = o->buf[1].t;
+		gpu_begin(t, o->x, o->y);
+		gpu_fill(o->x, o->y, o->x+64, o->y+64, 0x123456);
+		f = gpu_end(1);
+		gpu_read(t, v, 8, 0, 0, 1, 1);
+		printf("  %s: GPU buffers with %s: ok, drawing %s, %s\n", o->name,
+			k.gpu == Gpumod ? "modifiers" : "the driver's default layout",
+			(v[0] & 0xFFFFFF) == 0x563412 ? "ok" : "WRONG",
+			f >= 0 && o->prop.infence ? "fences" : "no fences");
+		if(f >= 0)
+			close(f);
+		freedumb(&o->buf[0]);
+		freedumb(&o->buf[1]);
+	}
+}
+
+/* For -probe: list the outputs, show nothing. */
 int
 kms_probe(void)
 {
+	int i;
+
 	memset(&k, 0, sizeof k);
 	k.drmfd = -1;
 	if(opendrm(1) < 0){
 		fflush(stdout);
 		return -1;
 	}
+	if(gpu_up()){
+		for(i = 0; i < k.nout; i++)
+			probebufs(&k.out[i]);
+		gpu_off();
+	}else
+		printf("no GPU: dumb buffers\n");
 	fflush(stdout);
 	close(k.drmfd);
 	return 0;
@@ -996,6 +1366,7 @@ seat_disable(struct libseat *s, void *data)
 	(void)data;
 	k.active = 0;
 	k.repkey = 0;
+	k.retry = 0;
 	k.buttons = 0;
 	if(k.li)
 		libinput_suspend(k.li);
@@ -1102,7 +1473,7 @@ k_timeout(void)
 		if(d < 0)
 			d = 0;
 	}
-	if(k.retry){
+	if(k.retry && k.active && k.nout > 0){	/* else k_flush never clears it: poll would spin */
 		e = (int32_t)(k.retry - wm_msec());
 		if(e < 0)
 			e = 0;
@@ -1122,7 +1493,12 @@ k_flush(void)
 		return;
 	if(k.needmodeset){
 		modeset();
-		return;
+		if(k.needmodeset)
+			return;
+		/* a client's buffer can be back on the screen at once */
+		for(i = 0; i < k.nout; i++)
+			if(k.gpu != Gpunone && core_scanout(k.out[i].x, k.out[i].y, k.out[i].mode.hdisplay, k.out[i].mode.vdisplay))
+				k.out[i].dirty = 1;
 	}
 	if(k.retry){
 		if((int32_t)(k.retry - wm_msec()) > 0)
@@ -1256,6 +1632,15 @@ k_setcursor(const uint32_t *argb, int w, int h, int hx, int hy)
 	movecursor();
 }
 
+static void
+k_warp(int x, int y)
+{
+	k.x = x;
+	k.y = y;
+	clampxy();
+	movecursor();
+}
+
 Backend kms_backend = {
 	"kms",
 	k_init,
@@ -1268,4 +1653,9 @@ Backend kms_backend = {
 	k_setcursor,
 	NULL,
 	NULL,
+	k_warp,
+	layout,
+	k_nogpu,
+	k_scanfree,
+	k_scanmods,
 };

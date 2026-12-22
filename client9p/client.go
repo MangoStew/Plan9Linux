@@ -43,12 +43,25 @@ func Dial(rw io.ReadWriteCloser) (*Conn, error) {
 	if r.Type != proto.Rversion || r.Version != proto.Version {
 		return nil, fmt.Errorf("version: %v", r)
 	}
+	if r.Msize < proto.MinMsize || r.Msize > c.msize {
+		return nil, fmt.Errorf("version: bad msize %d", r.Msize)
+	}
 	c.msize = r.Msize
 	go c.reader()
 	return c, nil
 }
 
 func (c *Conn) Close() error { return c.rw.Close() }
+
+// Lost reports whether f's connection is of no more use.
+func (f *Fid) Lost() bool { return f.c.Err() != nil }
+
+// Err is why the connection is of no more use, nil while it is.
+func (c *Conn) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
 
 func (c *Conn) reader() {
 	for {
@@ -98,6 +111,15 @@ func (c *Conn) send(f *proto.Fcall) (chan *proto.Fcall, error) {
 	c.wmu.Lock()
 	_, err = c.rw.Write(b)
 	c.wmu.Unlock()
+	if err != nil { // half a message may be out: it can't go on
+		c.mu.Lock()
+		if c.err == nil {
+			c.err = err
+		}
+		delete(c.tags, f.Tag)
+		c.mu.Unlock()
+		c.rw.Close()
+	}
 	return ch, err
 }
 

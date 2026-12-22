@@ -51,6 +51,19 @@ c dump $T/f.ppm
 check "frame has the new size"     t "[ \"\$(head -c 11 $T/f.ppm | sed -n 2p)\" = '1800 700' ]"
 stop
 
+# ---- monitors put in places by init.lua ----
+cat >"$T/arr.lua" <<'L'
+wm.arrange{ B = { 0, 0 }, A = { 100, 700 } }
+wm.bind("super-a", function() wm.arrange{ A = { 0, 0 }, B = { 0, 0 } } end)
+L
+start -init "$T/arr.lua"
+c outputs A 800x600 B 1000x700 C 640x480
+check "arrange: B above A, C beside" t "[ \"\$($W read outputs | cut -d' ' -f1-5 | tr '\n' ' ')\" = 'A 100 700 900 1300 B 0 0 1000 700 C 1000 0 1640 480 ' ]"
+key 0x61 $SUPER
+check "arrange: again, two in one place" waitfor "[ \"\$($W read outputs | cut -d' ' -f1-5 | tr '\n' ' ')\" = 'A 0 0 800 600 B 0 0 1000 700 C 1000 0 1640 480 ' ]"
+check "arrange: no lua errors"     t "! grep 'lua:' $T/log"
+stop
+
 # ---- dwl ----
 start
 c outputs A 800x600 B 1000x800

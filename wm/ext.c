@@ -6,11 +6,26 @@
  * S is p9wl's number for a surface; 0 means none.
  * From p9wl:
  *	new S				a window for S (its size follows)
- *	over S x y w h kbd parent	S is an overlay, above all windows, at
+ *	over S x y w h kbd parent under	S is an overlay, above all windows, at
  *					x y of the screen or of window/overlay
- *					parent; kbd 1: it takes the keyboard
+ *					parent; kbd 1: it takes the keyboard;
+ *					under 1: below all windows, and it gets
+ *					no input (a wallpaper)
+ *	use N x0 y0 x1 y1		what bars leave of monitor N
  *	buf S w h stride  +memfd	S's pixels (ARGB, sealed against shrinking)
- *	dmg S x0 y0 x1 y1		they changed there
+ *	dmg S x0 y0 x1 y1		they changed there, or the tree's did
+ * With dmabufs (GPU clients) p9wm composes a surface and its subsurfaces;
+ * B is p9wl's number for a buffer:
+ *	dbuf B w h format modifier n off stride ...  +n dmabufs
+ *	sbuf B w h stride  +memfd	as buf, for the parts in shared memory
+ *	sdmg B x0 y0 x1 y1		it changed there
+ *	free B				p9wl won't name it again
+ *	tree S w h n B x y w h sx sy sw sh ...
+ *					instead of buf: S is w by h, and shows
+ *					these n buffers, bottom to top: of each
+ *					the part sx sy sw sh, in 1/256 of a
+ *					pixel, scaled to x y w h
+ *	full S on			it wants to be fullscreen, or not to be
  *	title S text
  *	del S
  *	cursor w h hotx hoty  +memfd	over p9wl's surfaces (w 0: hidden)
@@ -18,6 +33,14 @@
  *	snarf text
  * To p9wl:
  *	keymap  +memfd			xkb text; none: p9wl uses the default
+ *	dmabuf n major minor  +memfd	there is a GPU: the formats it reads, as
+ *					zwp_linux_dmabuf's table; its device
+ *	nodmabuf			not any more
+ *	scan n  +memfd			after dmabuf: the display can show these
+ *					entries (uint16s) of the table itself
+ *	rel B  [+sync file]		no tree has B now: its client may draw in it
+ *					(after that)
+ *	full S on			it is fullscreen, or not (size follows)
  *	outs N / out name x y w h	N monitors
  *	size S w h
  *	focus S out			keyboard focus; current monitor's index
@@ -133,6 +156,16 @@ ext_send(const char *fmt, ...)
 	va_end(arg);
 }
 
+void
+ext_sendfd(int fd, const char *fmt, ...)
+{
+	va_list arg;
+
+	va_start(arg, fmt);
+	vsend(fd, fmt, arg);
+	va_end(arg);
+}
+
 /* Send text as a memfd with a message. */
 void
 ext_sendtext(const char *msg, const char *text)
@@ -155,8 +188,8 @@ ext_sendtext(const char *msg, const char *text)
 }
 
 /* Map a w by h image from fd; NULL if it isn't what it claims to be. */
-static uint32_t*
-mapimg(int fd, int w, int h, int stride, size_t *len)
+uint32_t*
+ext_map(int fd, int w, int h, int stride, size_t *len)
 {
 	struct stat st;
 	void *p;
@@ -172,25 +205,88 @@ mapimg(int fd, int w, int h, int stride, size_t *len)
 	return p == MAP_FAILED ? NULL : p;
 }
 
+/* dbuf's arguments; the fds are checked by who imports them (gpu.c). */
 static void
-run(char *m, int fd)
+dbuf(char *m, int *fd, int nfd)
 {
-	int s, a, b, c, d, e, f, n;
+	Dmabuf d;
+	unsigned long long mod;
+	int i, id, n;
+
+	memset(&d, 0, sizeof d);
+	if(sscanf(m, "dbuf %d %d %d %u %llx %d%n", &id, &d.w, &d.h, &d.format, &mod, &d.n, &n) != 6
+	|| d.n < 1 || d.n > 4 || d.n != nfd || d.w <= 0 || d.h <= 0 || d.w > 16384 || d.h > 16384)
+		goto bad;
+	d.mod = mod;
+	for(i = 0; i < d.n; i++){
+		m += n;
+		if(sscanf(m, "%u %u%n", &d.off[i], &d.stride[i], &n) != 2)
+			goto bad;
+		d.fd[i] = fd[i];
+	}
+	core_extdmabuf(id, &d);
+	return;
+bad:
+	fprintf(stderr, "p9wm: p9wl: bad dmabuf\n");
+}
+
+static void
+tree(char *m)
+{
+	enum { Maxpart = 256 };
+	static int v[Partn*Maxpart];
+	int i, s, w, h, n, k;
+
+	if(sscanf(m, "tree %d %d %d %d%n", &s, &w, &h, &n, &k) != 4
+	|| n < 0 || n > Maxpart || w <= 0 || h <= 0 || w > 16384 || h > 16384)
+		goto bad;
+	m += k;
+	for(i = 0; i < Partn*n; i++, m += k)
+		if(sscanf(m, "%d%n", &v[i], &k) != 1)
+			goto bad;
+	core_exttree(s, w, h, n, v);
+	return;
+bad:
+	fprintf(stderr, "p9wm: p9wl: bad tree\n");
+}
+
+static void
+run(char *m, int *fds, int nfd)
+{
+	int s, a, b, c, d, e, f, g, n, fd;
 	size_t len;
 	uint32_t *p;
 
 	n = 0;
+	fd = nfd > 0 ? fds[0] : -1;
 	if(sscanf(m, "new %d", &s) == 1)
 		core_extnew(s);
-	else if(sscanf(m, "over %d %d %d %d %d %d %d", &s, &a, &b, &c, &d, &e, &f) == 7)
-		core_extover(s, a, b, c, d, e, f);
+	else if(sscanf(m, "over %d %d %d %d %d %d %d %d", &s, &a, &b, &c, &d, &e, &f, &g) == 8)
+		core_extover(s, a, b, c, d, e, f, g);
+	else if(sscanf(m, "use %d %d %d %d %d", &s, &a, &b, &c, &d) == 5)
+		core_extuse(s, a, b, c, d);
 	else if(sscanf(m, "buf %d %d %d %d", &s, &a, &b, &c) == 4){
-		if((p = mapimg(fd, a, b, c, &len)) == NULL)
+		if((p = ext_map(fd, a, b, c, &len)) == NULL)
 			fprintf(stderr, "p9wm: p9wl: bad buffer: %s\n", m);
 		else
 			core_extbuf(s, p, len, a, b, c);
 	}else if(sscanf(m, "dmg %d %d %d %d %d", &s, &a, &b, &c, &d) == 5)
 		core_extdamage(s, a, b, c, d);
+	else if(strncmp(m, "dbuf ", 5) == 0)
+		dbuf(m, fds, nfd);
+	else if(strncmp(m, "tree ", 5) == 0)
+		tree(m);
+	else if(sscanf(m, "sbuf %d %d %d %d", &s, &a, &b, &c) == 4){
+		if((p = ext_map(fd, a, b, c, &len)) == NULL)
+			fprintf(stderr, "p9wm: p9wl: bad buffer: %s\n", m);
+		else
+			core_extshm(s, p, len, a, b, c);
+	}else if(sscanf(m, "sdmg %d %d %d %d %d", &s, &a, &b, &c, &d) == 5)
+		core_extshmdamage(s, a, b, c, d);
+	else if(sscanf(m, "full %d %d", &s, &a) == 2)
+		core_extfull(s, a);
+	else if(sscanf(m, "free %d", &s) == 1)
+		core_extfree(s);
 	else if(sscanf(m, "title %d %n", &s, &n) == 1 && n > 0)
 		core_exttitle(s, m+n);
 	else if(sscanf(m, "del %d", &s) == 1)
@@ -198,7 +294,7 @@ run(char *m, int fd)
 	else if(sscanf(m, "cursor %d %d %d %d", &a, &b, &c, &d) == 4){
 		if(a == 0)
 			core_extcursor(NULL, 0, 0, 0, 0);
-		else if(a <= 64 && b <= 64 && (p = mapimg(fd, a, b, 4*a, &len)) != NULL){
+		else if(a <= 64 && b <= 64 && (p = ext_map(fd, a, b, 4*a, &len)) != NULL){
 			core_extcursor(p, a, b, c, d);
 			munmap(p, len);
 		}
@@ -215,7 +311,8 @@ ext_pollfds(struct pollfd *p)
 {
 	p[0].fd = lfd;
 	p[1].fd = cfd;		/* poll skips -1 */
-	p[0].events = p[1].events = POLLIN;
+	p[0].events = wm_acceptwait() > 0 ? 0 : POLLIN;
+	p[1].events = POLLIN;
 	p[0].revents = p[1].revents = 0;
 	return 2;
 }
@@ -226,9 +323,9 @@ ext_dispatch(struct pollfd *p)
 	static char buf[Maxmsg+1];
 	struct msghdr m;
 	struct iovec v;
-	union { struct cmsghdr h; char b[CMSG_SPACE(sizeof(int))]; } c;
+	union { struct cmsghdr h; char b[CMSG_SPACE(4*sizeof(int))]; } c;
 	struct cmsghdr *h;
-	int fd, n, size;
+	int fd, fds[4], nfd, n, size;
 
 	if(p[1].revents && p[1].fd == cfd)
 		for(;;){
@@ -246,14 +343,16 @@ ext_dispatch(struct pollfd *p)
 				hangup();
 				break;
 			}
-			fd = -1;
+			nfd = 0;
 			for(h = CMSG_FIRSTHDR(&m); h; h = CMSG_NXTHDR(&m, h))
-				if(h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_RIGHTS)
-					memcpy(&fd, CMSG_DATA(h), sizeof fd);
+				if(h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_RIGHTS){
+					nfd = (h->cmsg_len - CMSG_LEN(0))/sizeof(int);
+					memcpy(fds, CMSG_DATA(h), nfd*sizeof(int));
+				}
 			buf[n] = 0;
-			run(buf, fd);
-			if(fd >= 0)
-				close(fd);
+			run(buf, fds, nfd);
+			while(nfd > 0)
+				close(fds[--nfd]);
 		}
 	if(p[0].revents & POLLIN){
 		fd = accept4(lfd, NULL, NULL, SOCK_CLOEXEC);
@@ -264,8 +363,22 @@ ext_dispatch(struct pollfd *p)
 			size = 1<<20;
 			setsockopt(cfd, SOL_SOCKET, SO_SNDBUF, &size, sizeof size);
 			core_exthello();
-		}
+		}else if(errno != EAGAIN && errno != EINTR && errno != ECONNABORTED)
+			wm_acceptfail();
 	}
+}
+
+int
+ext_memfd(const void *p, int n)
+{
+	int fd;
+
+	fd = memfd_create("p9wm", MFD_CLOEXEC);
+	if(fd >= 0 && write(fd, p, n) != n){
+		close(fd);
+		return -1;
+	}
+	return fd;
 }
 
 void

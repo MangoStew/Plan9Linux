@@ -1,0 +1,4 @@
+#!/bin/sh
+# runit service for p9mountd: /etc/sv/p9mountd/run. Installed by install.sh.
+exec 2>&1
+exec /usr/local/bin/p9mountd -group p9

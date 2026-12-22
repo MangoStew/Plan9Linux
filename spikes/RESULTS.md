@@ -406,3 +406,190 @@ tried on a VT.**
   srv9p tells an attach root when its connection ends (`Detacher`). Through
   p9d's relay that is when the mount goes.
 - p9mountd (root) refuses spaces in a spec, so `new:-r:0:0:400:300` works too.
+
+## Step 9: import and export (2026-12-22)
+
+`step9-import.sh`: 15/15 with the kernel mount, two p9d's on one machine:
+files, a union, `/net` (a connection leaving from the far p9d), and a window
+made on the far p9wm, drawn and read by files. **Not tried: a real 9front, or
+two machines.**
+
+What stands in for 9front so far:
+
+| Part | Checked against |
+|---|---|
+| ChaCha20-Poly1305 | RFC 8439's vector; the MAC against math/big |
+| dp9ik's key exchange (AuthPAK) | 9front's formulas written again with math/big, by the same author: a misreading would be in both |
+| Tickets, p9any | itself, and a small authentication server in the test |
+| TLS 1.2 PSK | OpenSSL, as client and as server (by hand, not in the tests) |
+
+- All of it is our own Go, since the build uses the standard library only.
+  The field arithmetic is constant-time by construction; not measured.
+- Speed on this machine: 345 MB/s through TLS, 2.3 ms for a key exchange.
+- The far side's refusals come as the answer to the attach, so the user
+  sees "permission denied"; the reason is in its log.
+- A failed login holds one of 32 places for a second, which limits guessing.
+- `dev/ufs` follows links anywhere, right for unions but not for export:
+  `dev/export` uses os.Root, and opens only plain files and directories.
+- OpenSSL 3 wants RFC 5746's answer even from a server that never
+  renegotiates.
+- `unmount new old` doesn't take an import out of a union by its name yet.
+
+## Step 10: shared-memory pictures, SDL, bars (2026-12-22)
+
+`step8-files.sh` 55/55, `step10-sdl.sh` 32/32 (both with the kernel mount),
+`step7-wayland.sh` 49/49 (also with sanitizers), `step6-outputs.sh` 32/32,
+`step9-import.sh` 17/17. **All headless: nothing here was tried on a VT**,
+where the pointer warp and the monitor placing have their own code (kms.c).
+
+`/wm/shm`: a program names a memfd (`buf PID FD w h stride`) and writes
+`show`; p9wm opens `/proc/PID/fd/FD` and copies the part shown.
+
+- Still plain text in a file, no descriptor passing: it goes through v9fs
+  and p9d's relay. One copy instead of `window`'s many, done during the
+  write, so there is no "buffer released" to wait for.
+- Only a memfd sealed against shrinking is opened: opening other files can
+  do things, and a mapped file that shrinks would kill p9wm.
+- A read after `show` returns when a frame had it: that is the vsync. A
+  hidden window gets an answer after 0.1 s, or games would hang.
+- From another machine `buf` fails, and programs fall back to `window`
+  (the SDL driver does; not tried over an import).
+- `examples/plasma.c`, 792x592, headless: 1295 frames a second, drawing
+  included.
+
+SDL (`sdl/`, `sdl.scm`): a video driver of one C file that uses only the
+window's files. chocolate-doom, an SDL 2 program from Guix, runs as it is:
+`SDL_DYNAMIC_API` makes it load ours. OpenGL draws on the GPU off screen and
+is read back (sdltest at 600x480: 280 to 1800 frames a second).
+
+- **v9fs and files that are written too**: after writes the kernel takes the
+  file for longer than it is, and a short read is followed by a second one
+  for the rest, which blocks. Seen on Linux 7.3 with a test of just that.
+  Read a record's exact size (`shm` 36, `mouse` 49).
+- **A write waits for a blocked read of the same open file** (the kernel
+  locks its position). Open `mouse` twice to read and to warp.
+- A blocked v9fs read can't be interrupted, so the driver's two reading
+  threads last until the process ends.
+- `SDL_VIDEODRIVER=wayland,x11` from the desktop beats SDL's own choice:
+  `p9wm -ns` puts `plan9` in front.
+- Not there: a second window, the input focus (it always has it), Vulkan,
+  left and right modifiers told apart.
+
+Also: writing `m x y` to `mouse` moves the pointer, as on Plan 9, and acme's
+own warps now work (not nested: Wayland can't). dwl floats a tiled window
+whose program resizes it. Bars keep their room and wallpapers go below the
+windows (layer-shell's exclusive zones and layers). `wm.arrange` places
+monitors. `p9 unmount host!tree old` undoes an import.
+
+## Step 11: the GPU (2026-12-22)
+
+`step11-gpu.sh` 37/37 (also with sanitizers in p9wl), `step12-kms.sh` 44/44;
+steps 3, 4, 6, 7, 8 pass with `P9WM_GPU=on` and without. On an AMD 840M,
+Mesa 26.2. **Not yet shown on a real VT**: step 12 fakes the commits.
+
+- p9wm composites with GLES 3 straight into the KMS buffers. Drawing by
+  devdraw stays in memory (memdraw); what a program flushes is uploaded to
+  its window's texture. So the pixels are Plan 9's own, reads cost nothing,
+  and a lost GPU loses no picture but those of dmabufs.
+- `texelFetch` and whole-pixel scissors: the GPU's screen equals pixman's
+  exactly, blends within 1. `ctl gpucheck` compares them, on the screen as it
+  was drawn piece by piece, so it finds missing damage too (tried with a
+  bug put in: it did).
+- dmabufs: p9wl offers what the GPU reads (zwp_linux_dmabuf 4, with
+  feedback) and passes the descriptors on. A surface tree with a dmabuf in it
+  is composed by p9wm, others by p9wl as before. A client gets its buffer
+  back when p9wm says that no tree has it. kitty runs.
+- Clients without explicit sync rely on the kernel's implicit sync: right for
+  AMD and Intel, not for NVIDIA.
+- Refused buffers: modifiers, then the driver's default layout, then dumb
+  buffers and the CPU. All three tried in step 12.
+- Step 12 (`kmsfake.c`, preloaded) replaces libseat and the atomic commits
+  only. It reads the buffer "on screen", tiled as it is, through GBM, and
+  compares it with a full redraw. It can't tell whether the display
+  controller would take the commit.
+- libdrm's `drmModeAddFB2` calls `drmModeAddFB2WithModifiers` with NULL.
+- foot scrolling at 2256x1504, 26 frames a second: p9wm took 2% of a core
+  with the GPU, 3% without. The gain is for OpenGL programs, not for text.
+
+### Viewports, explicit sync, fullscreen, SDL (2026-12-22)
+
+`step11-gpu.sh` 49/49 (also with sanitizers in p9wl), `step12-kms.sh` 85/85,
+`step10-sdl.sh` 34/34 with `P9WM_GPU=on`, 32/32 without; steps 3 to 9 pass as
+before. Still **not shown on a real VT**, and NVIDIA is untried.
+
+- **mpv runs**: OpenGL, Vulkan (`gpu-next`, which uses the explicit sync),
+  `dmabuf-wayland`, `wlshm`. With `-gpu off` use `--vo=wlshm`: mpv refuses
+  software OpenGL, and 0.41 then crashes in its own X11 code.
+- wp_viewporter: a part of a tree has a source and a size. Only the part's
+  own pixels are mixed when scaling, on the CPU too (it took the neighbours'
+  at first; `gpucheck` compares the two).
+- linux-drm-syncobj: p9wl holds a commit until an eventfd says its picture is
+  drawn, and offers this only where the kernel has such eventfds. `rel` brings p9wm's last
+  fence, which becomes the client's release point.
+- Direct scanout: one opaque buffer the size of the monitor and nothing on
+  top. A TEST_ONLY commit asks first; a refusal means composing. The buffer
+  is held until the flip after it.
+- Clients choose layouts for drawing, which the display often can't show (an
+  AMD one with 10 bits here). So a fullscreen surface gets other dmabuf
+  feedback, with the display's layouts first; Mesa then changes buffers.
+- Fullscreen is now a state (`wctl full`, `xdg_toplevel.set_fullscreen`,
+  super-e in dwl): the borders are off the monitor and bars give way.
+- `/wm/shm` takes `dmabuf SLOT PID w h format modifier N FD offset stride...`
+  and `show SLOT`. A dmabuf can't be opened through `/proc`, so p9wm uses
+  `pidfd_getfd`; with Yama's `ptrace_scope` 1 or more that fails, and SDL
+  reads back as before. SDL's buffers have the layout Mesa picks, so a
+  fullscreen game may still be composed.
+- Found by step 12, and older: a flip refused with EINVAL ended the session.
+  Now it steps down to simpler buffers, as a refused modeset does.
+
+### Wayland programs on window files (2026-12-22)
+
+`step13-ports.sh` 79/79 (foot 18, emacs 10, mpv 12, kitty 18, and 21 with
+p9wm on the GPU), headless, with
+the kernel mount. `p9way` also ran foot and emacs with the address and
+undefined-behaviour sanitizers: no reports. **Not tried on a VT, nor
+between two machines**; `P9NOSHM=1` tests the way without shared memory.
+
+- mpv 0.41 and kitty 0.48.2 took a back end of their own (`ports/`). foot
+  and pgtk Emacs are Wayland throughout, so `p9way` runs them as they are.
+- p9wl needed no change to serve p9way: its protocol is text on a socket.
+- Text that no key of the layout types needs a key all the same: p9way adds
+  it to the keymap (é on a US keyboard).
+- Mesa has no sRGB surfaces off screen (EGL_BAD_MATCH); kitty is told so.
+- `mp_sws_scale` changes the context's `dst`: keep the window's size apart.
+- p9wm keeps the window of a program that ends without having drawn.
+- p9gl gives p9wm its frames as dmabufs, blitted right way up. A clear and a
+  show at 2248x1496 (AMD 840M): 361 frames a second and 0.17 ms of CPU each;
+  read back, 162 and 3.1 ms. The same picture both ways.
+- mpv: 1920x1080 scaled in software into 592x392, 800 frames a second.
+
+## Interrupted reads on /net
+
+`TestKernelShortReads` failed about once in 15 to 20 runs, and with it the package
+and `guix system reconfigure`: Rflush doesn't wait for the cancelled read to
+end, so the next read on the connection could get its past deadline ("i/o
+timeout"). A connection now lets one read and one write at a time touch the
+socket (`turn`, `dev/ipnet/conv.go`), and `srv9p.Interruptible` does a call
+again that got another's deadline. 160 runs: no failure.
+
+## X programs, rcpu, rexport, devices (2026-12-22)
+
+`step17-x.sh` 19/19, `step16-remote.sh` 37/37 with the kernel mounts, two p9d's
+on one machine. **Not tried**: 9front's own rcpu and rexport, two machines,
+X on a VT, a real microphone, camera or disk.
+
+- xwayland-satellite 0.8.3 works on p9wl unchanged, and takes the display's
+  sockets with `-listenfd`, so nothing of X runs until a program connects.
+- 9front sends a function as `whatis` prints it, not as its source has it:
+  `rcscript` was tried on what plan9port's rc prints.
+- 9term leaves its parent, so a window's programs are found by `wsysid` in
+  their environment.
+- After the far p9d is killed and started, an open file on the import is read
+  on from where it was. Files are told from devices by their qid version, 0
+  for devices.
+- Another fid's operation may have made the new connection first: whether to
+  try again depends on the fid's own connection, not the link's.
+- SDL hides its window and shows it again to set up a renderer. A view may not
+  take the focus with `unhide`, so such a window stayed hidden (step 10): the
+  wctl message `show` brings a window back without the focus, and only one
+  that its own program hid.

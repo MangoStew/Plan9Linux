@@ -37,6 +37,7 @@ enum { Mshift = 1, Mctl = 2, Malt = 4, Msuper = 8 };
  * part out.
  */
 typedef struct Backend Backend;
+typedef struct Scanbuf Scanbuf;
 struct Backend {
 	const char *name;
 	int (*init)(int w, int h, const char *arg);	/* calls core_resize; 0 = ok */
@@ -51,6 +52,17 @@ struct Backend {
 	/* optional host clipboard: malloc'd text or NULL (use p9wm's own) */
 	char *(*getsnarf)(void);
 	void (*putsnarf)(const char *s);
+	/* optional: put the pointer there; the core tells itself */
+	void (*warp)(int x, int y);
+	/* optional: the outputs' places may have changed: core_place them again */
+	void (*relayout)(void);
+	/* optional: with the GPU up, the backend calls core_paint for its own
+	 * buffers, and present's pix has no picture; else the core reads the
+	 * GPU's back for present. nogpu: free them, the GPU goes away. */
+	void (*nogpu)(void);
+	void (*scanfree)(Scanbuf *b);	/* with nogpu: b goes away, held no more */
+	/* with scanfree: the modifiers clients' buffers may be shown with */
+	int (*scanmods)(uint32_t format, uint64_t *mods, int max);
 };
 
 extern Backend headless_backend;
@@ -65,9 +77,80 @@ struct Output {
 	int x, y, w, h;
 };
 enum { Maxout = 8 };
+void hl_outputs(const Output *o, int n);	/* headless.c */
+
+/* gpu.c: drawing on the GPU, on the core's thread. Rectangles are x0 y0 x1 y1. */
+typedef struct Tex Tex;
+typedef struct Target Target;
+typedef struct Dmabuf Dmabuf;
+struct Dmabuf {
+	int w, h;
+	uint32_t format;	/* DRM_FORMAT_* */
+	uint64_t mod;
+	int n;			/* planes */
+	int fd[4];
+	uint32_t off[4], stride[4];
+};
+/* A client's dmabuf that a backend may show as it is. d.n 0: it can't be. */
+struct Scanbuf {
+	Dmabuf d;		/* its fds are kept open */
+	void *bo;		/* the backend's, from here on: scan_import's, */
+	uint32_t fb;
+	int bad;		/* and that the display refused it */
+};
+int gpu_init(int drmfd, int soft);	/* -1: the first render node; soft: llvmpipe will do */
+int gpu_up(void);
+int gpu_lost(void);
+void gpu_off(void);
+int gpu_formats(int *count, unsigned *maj, unsigned *min);
+int tex_upload(Tex **t, const uint32_t *pix, int stride, int w, int h, int x0, int y0, int x1, int y1);
+Tex *tex_import(const Dmabuf *b);
+void tex_free(Tex *t);
+Target *target_new(int w, int h);
+Target *target_scanout(int w, int h, const uint64_t *mods, int n, Dmabuf *b);
+void target_free(Target *t);
+void gpu_begin(Target *t, int ox, int oy);
+void gpu_fill(int x0, int y0, int x1, int y1, uint32_t xrgb);
+void gpu_draw(Tex *t, int x, int y, int x0, int y0, int x1, int y1, int over);
+/* t's part sx sy sw sh (floating) scaled to x y w h, clipped. */
+void gpu_drawscaled(Tex *t, int x, int y, int w, int h, double sx, double sy, double sw, double sh,
+	int x0, int y0, int x1, int y1, int over);
+int gpu_end(int fence);
+void gpu_clear(void);
+/* Effects. clip is x0 y0 x1 y1, dst and src are x y w h, colours are ARGB. */
+typedef struct Shape Shape;
+struct Shape {
+	double x0, y0, x1, y1;
+	double rad;		/* of its corners */
+	double alpha;		/* of what is drawn in it */
+};
+enum { Maxblur = 5 };
+int gpu_effects(void);
+void gpu_shaped(Tex *t, const double *dst, const double *src, const Shape *s, int opaque, const int *clip);
+void gpu_ring(const Shape *s, double width, uint32_t c1, uint32_t c2, double dx, double dy, const int *clip);
+void gpu_shadow(const Shape *s, double size, double dx, double dy, uint32_t color, const int *clip);
+void gpu_blur(const Shape *s, int n, Tex *t, double tx, double ty, const int *clip);
+int gpu_blurreach(int n);
+Tex *target_tex(Target *t);
+int gpu_fence(void);	/* a new fd: all drawing so far is done; -1: it is */
+void *scan_import(const Dmabuf *d, Dmabuf *handles);	/* GEM handles as fds */
+void scan_free(void *bo);
+void gpu_read(Target *t, uint32_t *pix, int stride, int x0, int y0, int x1, int y1);
 
 /* Called by backends. */
+/* Draw this part of the screen, now, into t, whose corner is at ox oy;
+ * gives what gpu_end does. */
+int core_paint(Target *t, int ox, int oy, int x0, int y0, int x1, int y1, int fence);
+/* The buffer that is all there is to see there, or NULL. The backend holds
+ * it (more than once, perhaps) from before the commit until it is off the
+ * screen; its client doesn't draw in it meanwhile. */
+Scanbuf *core_scanout(int x, int y, int w, int h);
+void core_hold(Scanbuf *b);
+void core_drop(Scanbuf *b);
+void core_nogpu(void);		/* turn the GPU off, draw on the CPU from here on */
 void core_outputs(const Output *o, int n);	/* the outputs now; n = 0 is ignored */
+/* Fill in x and y: side by side in this order, or where the policy put them. */
+void core_place(Output *o, int n);
 void core_resize(int w, int h);		/* one output, "screen" */
 void core_nearest(double *x, double *y);	/* clamp a pointer to the outputs */
 void core_damageall(void);
@@ -88,6 +171,7 @@ void core_quit(void);
 int core_init(const char *drawname);
 char *core_request(const char *req);	/* malloc'd reply; "!err" on error */
 void core_frame(void);			/* composite + present if damaged */
+int core_animwait(void);		/* ms until core_frame has something to move, or -1 */
 int core_quitting(void);
 
 /* draw.c: the devdraw socket server */
@@ -100,16 +184,27 @@ int ext_listen(const char *path);
 int ext_up(void);
 void ext_send(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void ext_sendtext(const char *msg, const char *text);
+void ext_sendfd(int fd, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 int ext_pollfds(struct pollfd *p);	/* fills 2 */
 void ext_dispatch(struct pollfd *p);
 void ext_unmap(uint32_t *p, size_t len);
+int ext_memfd(const void *p, int n);	/* a memfd with p in it, or -1 */
+uint32_t *ext_map(int fd, int w, int h, int stride, size_t *len);
 
 /* core.c, for ext.c */
 void core_exthello(void);
 void core_extgone(void);
 void core_extnew(int s);
-void core_extover(int s, int x, int y, int w, int h, int kbd, int parent);
+void core_extover(int s, int x, int y, int w, int h, int kbd, int parent, int under);
+void core_extuse(int out, int x0, int y0, int x1, int y1);
 void core_extbuf(int s, uint32_t *pix, size_t len, int w, int h, int stride);	/* takes pix */
+void core_extshm(int b, uint32_t *pix, size_t len, int w, int h, int stride);	/* takes pix */
+void core_extshmdamage(int b, int x0, int y0, int x1, int y1);
+void core_extdmabuf(int b, const Dmabuf *d);
+void core_extfree(int b);
+enum { Partn = 9 };	/* a part: buffer x y w h, and of the buffer, in 1/256: x y w h */
+void core_exttree(int s, int w, int h, int n, const int *part);	/* n times Partn */
+void core_extfull(int s, int on);
 void core_extdamage(int s, int x0, int y0, int x1, int y1);
 void core_exttitle(int s, const char *title);
 void core_extdel(int s);
@@ -121,3 +216,5 @@ void core_extflush(void);	/* before poll: tell p9wl what changed */
 extern Backend *backend;
 void wm_emit(const char *fmt, ...);	/* event line to Go */
 uint32_t wm_msec(void);
+void wm_acceptfail(void);		/* accept failed: don't poll for calls a while */
+int wm_acceptwait(void);		/* ms left of that; 0: poll for them */

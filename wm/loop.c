@@ -50,6 +50,40 @@ wm_msec(void)
 	return ts.tv_sec*1000 + ts.tv_nsec/1000000;
 }
 
+/* Out of fds, a listening socket stays ready and accept keeps failing: a
+ * poll that has it returns at once, for ever. So leave it out for a while. */
+static uint32_t acceptafter;
+static int acceptoff;
+
+void
+wm_acceptfail(void)
+{
+	static uint32_t told;
+	uint32_t now;
+
+	now = wm_msec();
+	if(told == 0 || now - told > 10000){
+		fprintf(stderr, "p9wm: accept: %s\n", strerror(errno));
+		told = now ? now : 1;
+	}
+	acceptoff = 1;
+	acceptafter = now + 100;
+}
+
+int
+wm_acceptwait(void)
+{
+	int32_t d;
+
+	if(!acceptoff)
+		return 0;
+	d = acceptafter - wm_msec();
+	if(d > 0)
+		return d;
+	acceptoff = 0;
+	return 0;
+}
+
 char*
 wm_request(const char *cmd)
 {
@@ -174,8 +208,9 @@ int
 wm_main(const char *bname, int w, int h, const char *drawname, const char *arg)
 {
 	struct pollfd p[Maxfd], *xp;
-	int n, nd, bfd, t;
+	int n, nd, bfd, t, wait;
 	uint64_t v;
+	const char *gpu;
 
 	if(&nested_backend != NULL && strcmp(bname, "nested") == 0)
 		backend = &nested_backend;
@@ -190,6 +225,11 @@ wm_main(const char *bname, int w, int h, const char *drawname, const char *arg)
 	efd = eventfd(0, EFD_CLOEXEC|EFD_NONBLOCK);
 	if(efd < 0 || core_init(drawname) < 0)
 		return 1;
+	if(backend != &kms_backend){	/* kms.c asks for its own device's */
+		gpu = getenv("P9WM_GPU");
+		if(gpu && strcmp(gpu, "on") == 0 && gpu_init(-1, 1) < 0)
+			return 1;
+	}
 	if(backend->init(w, h, arg) < 0){
 		fprintf(stderr, "p9wm: %s backend failed\n", backend->name);
 		return 1;
@@ -212,10 +252,16 @@ wm_main(const char *bname, int w, int h, const char *drawname, const char *arg)
 			p[n].fd = bfd;
 			p[n++].events = POLLIN;
 		}
+		wait = wm_acceptwait();
 		xp = p+n;
 		n += ext_pollfds(xp);
 		nd = draw_pollfds(p+n, Maxfd-n);
 		t = backend->timeout();
+		if(wait > 0 && (t < 0 || wait < t))
+			t = wait;
+		wait = core_animwait();
+		if(wait >= 0 && (t < 0 || wait < t))
+			t = wait;
 		if(poll(p, n+nd, t) < 0){
 			if(errno == EINTR)
 				continue;

@@ -726,6 +726,8 @@ n_timeout(void)
 static void
 n_flush(void)
 {
+	if(nd.reading)		/* a signal ended the poll: n_dispatch didn't run */
+		wl_display_cancel_read(nd.d);
 	while(wl_display_prepare_read(nd.d) != 0)
 		wl_display_dispatch_pending(nd.d);
 	nd.reading = 1;

@@ -5,7 +5,6 @@ package ufs
 import (
 	"context"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"os/user"
@@ -67,6 +66,13 @@ func (n *Node) Stat() (proto.Dir, error) {
 	if err != nil {
 		return proto.Dir{}, err
 	}
+	d := DirOf(fi)
+	d.Name = filepath.Base(p)
+	return d, nil
+}
+
+// DirOf is fi as 9P has it.
+func DirOf(fi os.FileInfo) proto.Dir {
 	st := fi.Sys().(*syscall.Stat_t)
 	d := proto.Dir{
 		Qid:    proto.Qid{Path: st.Ino ^ st.Dev<<48, Vers: uint32(fi.ModTime().UnixNano() ^ fi.Size())},
@@ -74,7 +80,7 @@ func (n *Node) Stat() (proto.Dir, error) {
 		Atime:  uint32(st.Atim.Sec),
 		Mtime:  uint32(fi.ModTime().Unix()),
 		Length: uint64(fi.Size()),
-		Name:   filepath.Base(p),
+		Name:   fi.Name(),
 		Uid:    idName("u", st.Uid),
 		Gid:    idName("g", st.Gid),
 	}
@@ -84,7 +90,7 @@ func (n *Node) Stat() (proto.Dir, error) {
 		d.Mode |= proto.DMDIR
 		d.Length = 0
 	}
-	return d, nil
+	return d
 }
 
 func validName(name string) bool {
@@ -203,12 +209,24 @@ func (n *Node) WStat(d proto.Dir) error {
 
 type handle struct{ f *os.File }
 
+// Read is one read: the file may be a mounted device (rcpu), where ReadAt
+// would wait until p is full.
 func (h handle) Read(_ context.Context, p []byte, off int64) (int, error) {
-	n, err := h.f.ReadAt(p, off)
-	if err == io.EOF {
-		err = nil
+	c, err := h.f.SyscallConn()
+	if err != nil {
+		return 0, err
 	}
-	return n, err
+	var n int
+	if e := c.Control(func(fd uintptr) {
+		for {
+			if n, err = syscall.Pread(int(fd), p, off); err != syscall.EINTR {
+				return
+			}
+		}
+	}); e != nil {
+		return 0, e
+	}
+	return max(n, 0), err
 }
 
 func (h handle) Write(_ context.Context, p []byte, off int64) (int, error) {

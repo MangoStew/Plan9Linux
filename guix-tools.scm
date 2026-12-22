@@ -54,11 +54,12 @@
                   (mkdir-p nine)
                   (for-each (lambda (c)
                               (symlink "../p9" (string-append nine "/" c)))
-                            '("rfork" "newns" "bind" "mount" "unmount" "ns"))))))))
+                            '("rfork" "newns" "bind" "mount" "import" "rexport" "rcpu"
+                              "unmount" "ns"))))))))
       (home-page "https://example.invalid/plan9linux")
       (synopsis "Plan 9 namespaces and file servers on top of Linux")
       (description
-       "p9d serves Plan 9 style devices (/net) over 9P, p9mountd lets users
+       "p9d serves Plan 9 style devices (/net, sound, camera, screen, processes, disks) over 9P, p9mountd lets users
 mount them inside their own namespaces, and p9 provides rfork, bind, mount,
 unmount, ns and newns.")
       (license license:expat))))

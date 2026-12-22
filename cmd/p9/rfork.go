@@ -15,20 +15,26 @@ package main
 // The new root is a tmpfs holding every top-level directory of the current
 // root, bound recursively (so mounts like /net and unions are copied, as
 // rfork n copies a Plan 9 namespace), symlinks copied. Started from the
-// host, where they don't exist, it also gets the Plan 9 mount points:
-// empty /net, /n and /wm, and /srv bound to the user's p9d srv directory ($P9SRV,
-// default $XDG_RUNTIME_DIR/p9/srv). /.p9ns/log records plain binds for ns
-// and is copied into child namespaces.
+// host, it also gets the Plan 9 mount points: empty /net, /n, /wm and
+// /mnt/term, and
+// /srv bound to the user's p9d srv directory ($P9SRV, default
+// $XDG_RUNTIME_DIR/p9/srv), in place of the host's /srv if it has one.
+// /env has a file for each environment variable, private to the namespace;
+// Linux programs have their own copies, so a change there is seen by those
+// that read the file, and by what "p9 env cmd" runs.
+// /.p9ns/log records plain binds for ns and is copied into child namespaces.
 //
 // Stage 1 clones the namespaces; stage 2 runs inside them (Go cannot run
 // code between clone and exec), builds the root, pivot_roots into it and
 // execs the command.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -94,7 +100,12 @@ func srvDir() string {
 
 func stage2(args []string) error {
 	cwd, _ := os.Getwd()
-	parentLog, _ := os.ReadFile(nsLog)
+	parentLog, err := os.ReadFile(nsLog)
+	nested := err == nil
+	srv := srvDir()
+	if fi, err := os.Stat(srv); err != nil || !fi.IsDir() {
+		srv = ""
+	}
 
 	if err := syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("make / private: %w", err)
@@ -117,6 +128,12 @@ func stage2(args []string) error {
 		if "/"+name == nsDir {
 			continue
 		}
+		if name == "env" && nested {
+			continue // a new one, below
+		}
+		if name == "srv" && !nested && srv != "" {
+			continue // the host's own /srv (most distributions have one)
+		}
 		have[name] = true
 		src, dst := "/"+name, filepath.Join(stage, name)
 		switch {
@@ -131,6 +148,9 @@ func stage2(args []string) error {
 		case e.IsDir():
 			if err := os.Mkdir(dst, 0755); err != nil {
 				return err
+			}
+			if name == "mnt" && mntTerm(src, dst) {
+				continue
 			}
 			if err := syscall.Mount(src, dst, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
 				return fmt.Errorf("bind /%s: %w", name, err)
@@ -154,15 +174,19 @@ func stage2(args []string) error {
 		if err := os.Mkdir(dst, 0755); err != nil {
 			return err
 		}
-		if p == "srv" {
-			if s := srvDir(); s != "" {
-				if fi, err := os.Stat(s); err == nil && fi.IsDir() {
-					if err := syscall.Mount(s, dst, "", syscall.MS_BIND, ""); err != nil {
-						return fmt.Errorf("bind %s on /srv: %w", s, err)
-					}
-				}
+		if p == "srv" && srv != "" {
+			if err := syscall.Mount(srv, dst, "", syscall.MS_BIND, ""); err != nil {
+				return fmt.Errorf("bind %s on /srv: %w", srv, err)
 			}
 		}
+	}
+	if !have["mnt"] {
+		if err := os.MkdirAll(filepath.Join(stage, "mnt/term"), 0755); err != nil {
+			return err
+		}
+	}
+	if err := makeEnv(filepath.Join(stage, "env"), have["env"]); err != nil {
+		return fmt.Errorf("/env: %w", err)
 	}
 	if err := os.Mkdir(filepath.Join(stage, nsDir), 0700); err != nil {
 		return err
@@ -198,4 +222,94 @@ func stage2(args []string) error {
 		return err
 	}
 	return syscall.Exec(path, args, os.Environ())
+}
+
+// mntTerm makes dst the host's /mnt with a mount point term in it, for rcpu:
+// a directory of our own with what is in /mnt bound there. False: /mnt has
+// one already (a copied namespace), or can't be done so.
+func mntTerm(src, dst string) bool {
+	if _, err := os.Lstat(src + "/term"); err == nil {
+		return false
+	}
+	ents, err := os.ReadDir(src)
+	if err != nil {
+		return false
+	}
+	for _, e := range ents {
+		if e.Type()&os.ModeSymlink == 0 && !e.IsDir() {
+			return false
+		}
+	}
+	for _, e := range ents {
+		from, to := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())
+		if l, err := os.Readlink(from); err == nil {
+			os.Symlink(l, to)
+		} else if os.Mkdir(to, 0755) == nil {
+			syscall.Mount(from, to, "", syscall.MS_BIND|syscall.MS_REC, "")
+		}
+	}
+	return os.Mkdir(dst+"/term", 0755) == nil
+}
+
+// makeEnv makes /env at dst, unless the host has something of that name.
+func makeEnv(dst string, taken bool) error {
+	if taken {
+		return nil
+	}
+	if err := os.Mkdir(dst, 0700); err != nil {
+		return err
+	}
+	if err := syscall.Mount("env", dst, "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV, "mode=0700"); err != nil {
+		return err
+	}
+	for _, e := range os.Environ() {
+		k, v, _ := strings.Cut(e, "=")
+		if k == "" || k == "." || k == ".." || k == stageEnv || strings.Contains(k, "/") || len(k) > 255 {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(dst, k), []byte(v), 0600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// envCmd: env [cmd ...]: run cmd with the environment that /env has.
+func envCmd(args []string) error {
+	if _, err := os.Stat(nsLog); err != nil {
+		return errors.New("not in a namespace of p9 rfork")
+	}
+	ents, err := os.ReadDir("/env")
+	if err != nil {
+		return err
+	}
+	var env []string
+	for _, e := range ents {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		b, err := os.ReadFile("/env/" + e.Name())
+		if err != nil {
+			return err
+		}
+		if strings.IndexByte(string(b), 0) >= 0 {
+			// rc's lists are zero-terminated words
+			b = []byte(strings.ReplaceAll(strings.TrimRight(string(b), "\x00"), "\x00", " "))
+		}
+		env = append(env, e.Name()+"="+string(b))
+		if e.Name() == "PATH" {
+			os.Setenv("PATH", string(b)) // for LookPath
+		}
+	}
+	if len(args) == 0 {
+		for _, e := range env {
+			fmt.Println(e)
+		}
+		return nil
+	}
+	path, err := exec.LookPath(args[0])
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(path, args, env)
 }

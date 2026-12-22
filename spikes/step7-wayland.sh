@@ -172,6 +172,35 @@ if grep -q . "$T/bin/p9wm" && [ -z "$NONEST" ]; then
 	echo quit | $V write ctl
 	sleep 0.3
 fi
+# bars and wallpapers (spikes/bartest.c)
+rgb() { c dump $T/f.ppm; tail -c +$((17 + 3*($2*1024+$1))) $T/f.ppm | head -c 3 | od -An -tx1 | tr -d ' \n'; }
+xml=$(pkg-config --variable=pkgdatadir wlr-protocols)/unstable/wlr-layer-shell-unstable-v1.xml
+xdg=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
+for x in client-header:layer.h private-code:layer.c; do wayland-scanner ${x%:*} $xml $T/${x#*:}; done
+wayland-scanner private-code $xdg $T/xdg.c
+if gcc -O1 -I$T -o $T/bin/bartest spikes/bartest.c $T/layer.c $T/xdg.c $(pkg-config --cflags --libs wayland-client); then
+	for i in $($W ls win); do echo delete | $W write win/$i/ctl; done
+	waitfor "[ -z \"\$(wins)\" ]"
+	c new 'sleep 600'
+	N=$($W ls win | sort -n | tail -1)
+	check "a window fills the screen"  waitfor "[ \"\$(rect $N)\" = '0 0 1024 768' ]"
+	D=$(sed -n 's/.*Wayland display \(wayland-[0-9]*\).*/\1/p' $T/log | tail -1)
+	bar() { WAYLAND_DISPLAY=$D $T/bin/bartest $2 $3 $4 $5 2>>$T/log & echo $! >$T/bar.$1; }
+	bar top top 30 30 ff0000
+	check "a bar: the window makes room" waitfor "[ \"\$(rect $N)\" = '0 30 1024 768' ] && [ \$(rgb 500 10) = ff0000 ]"
+	bar left left 50 50 00ff00
+	check "a second, beside"           waitfor "[ \"\$(rect $N)\" = '50 30 1024 768' ] && [ \$(rgb 10 400) = 00ff00 ] && [ \$(rgb 10 10) = ff0000 ]"
+	bar wall wall 0 -1 0000ff
+	check "a wallpaper is below"       waitfor "[ \$(rgb 500 10) = ff0000 ] && [ \$(rgb 60 60) = ffffff ]"
+	echo delete | $W write win/$N/ctl
+	check "and shows without windows"  waitfor "[ \$(rgb 60 60) = 0000ff ] && [ \$(rgb 500 10) = ff0000 ]"
+	c new 'sleep 600'
+	N=$($W ls win | sort -n | tail -1)
+	kill $(cat $T/bar.top)
+	check "a bar goes: the room is back" waitfor "[ \"\$(rect $N)\" = '50 0 1024 768' ]"
+	kill $(cat $T/bar.left) $(cat $T/bar.wall)
+	check "all gone"                   waitfor "[ \"\$(rect $N)\" = '0 0 1024 768' ]"
+fi
 c quit; wait $P; r=$?; P=
 check "quit"                       test $r = 0
 check "p9wl left with it"          waitfor "! pgrep -f '$T/ns/p9wm.wl'"
