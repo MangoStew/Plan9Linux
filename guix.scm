@@ -27,6 +27,7 @@
   ;; Only what the build needs: no bin/, no editor or VCS litter, no docs.
   (let ((rel (string-drop file (string-length %source-dir))))
     (not (or (string-prefix? "/bin" rel)
+             (string-prefix? "/out" rel)
              (string-prefix? "/." rel)          ; .git, .claude, .#lock files
              (string-prefix? "/#" rel)
              (string-suffix? ".md" rel)

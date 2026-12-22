@@ -1,4 +1,5 @@
 /bin/
+/out/
 /.claude/
 # made by build.sh with wayland-scanner
 /wm/xdg-shell-client-protocol.h
