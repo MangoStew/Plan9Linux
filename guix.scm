@@ -1,9 +1,8 @@
-;; Guix package for Plan9Linux, built from this checkout.
-;;   guix build -f guix.scm          build (binaries land in /gnu/store, root-owned)
+;; Guix package for all of Plan9Linux, built from this checkout: p9wm, p9wl,
+;; p9mcp and p9run, with links to the tools of guix-tools.scm.
+;;   guix build -f guix.scm          build
 ;;   guix package -f guix.scm        install into your profile
-;; A store build is what p9mountd's strict rule trusts: p9d owned by root,
-;; in root-owned directories, unmodifiable. It also gives the Shepherd
-;; service (etc/p9mountd-service.scm) a binary no user can replace.
+;; For /net, mounts and namespaces alone, use guix-tools.scm instead.
 (use-modules (guix packages)
              (guix gexp)
              (guix build-system go)
@@ -21,11 +20,17 @@
 
 (define %source-dir (dirname (current-filename)))
 
+(define plan9linux-tools
+  (load (string-append %source-dir "/guix-tools.scm")))
+
 (define (source-file? file stat)
-  ;; Only what the build needs: no bin/, no editor or VCS litter.
+  ;; Only what the build needs: no bin/, no editor or VCS litter, no docs.
   (let ((rel (string-drop file (string-length %source-dir))))
     (not (or (string-prefix? "/bin" rel)
-             (string-prefix? "/.git" rel)
+             (string-prefix? "/." rel)          ; .git, .claude, .#lock files
+             (string-prefix? "/#" rel)
+             (string-suffix? ".md" rel)
+             (string-suffix? ".org" rel)
              (string-suffix? "~" rel)))))
 
 (package
@@ -46,7 +51,7 @@
           (lambda* (#:key import-path #:allow-other-keys)
             (with-directory-excursion (string-append "src/" import-path)
               (setenv "CGO_ENABLED" "0")
-              (invoke "go" "install" "-trimpath" "./cmd/...")
+              (invoke "go" "install" "-trimpath" "./cmd/p9mcp")
               ;; p9wm: cgo, linking plan9port's libraries; KMS and
               ;; headless backends (nested is for development only).
               (let ((plan9 #$(file-append plan9port "/plan9")))
@@ -62,13 +67,13 @@
               (with-directory-excursion (string-append "src/" import-path)
                 (setenv "CGO_ENABLED" "0")
                 (invoke "go" "test" "./...")))))
-        (add-after 'install 'install-plan9-links
-          ;; bin/9/{bind,mount,...} -> ../p9, for a Plan 9 style PATH entry.
+        (add-after 'install 'install-rest
           (lambda _
-            (let ((nine (string-append #$output "/bin/9")))
-              (mkdir-p nine)
-              (for-each (lambda (c) (symlink "../p9" (string-append nine "/" c)))
-                        '("rfork" "newns" "bind" "mount" "unmount" "ns")))
+            ;; p9run and p9wm look for these next to themselves.
+            (for-each (lambda (f)
+                        (symlink (string-append #$plan9linux-tools "/bin/" f)
+                                 (string-append #$output "/bin/" f)))
+                      '("p9" "p9d" "p9mountd" "9"))
             (install-file "src/plan9linux/p9wl/p9wl" (string-append #$output "/bin"))
             ;; p9run: starts p9d and p9wm on a VT (see run.sh)
             (let ((run (string-append #$output "/bin/p9run")))
@@ -78,14 +83,9 @@
                 (("@FOOT@") #$foot)
                 (("@WLBIN@") (string-append #$(file-append foot "/bin") ":"
                                             #$(file-append wmenu "/bin"))))
-              (chmod run #o555))
-            ;; spike/test helpers are not part of the installed set
-            (for-each (lambda (f)
-                        (let ((p (string-append #$output "/bin/" f)))
-                          (when (file-exists? p) (delete-file p))))
-                      '("spikemount" "hello9p" "union9p" "errmap")))))))
+              (chmod run #o555)))))))
   (native-inputs (list pkg-config wayland wayland-protocols wlr-protocols))
-  (inputs (list plan9port pixman lua-5.4 libdrm libseat libinput eudev libxkbcommon
+  (inputs (list plan9linux-tools plan9port pixman lua-5.4 libdrm libseat libinput eudev libxkbcommon
                 wayland foot wmenu))
   (home-page "https://example.invalid/plan9linux")
   (synopsis "Plan 9 namespaces and file servers on top of Linux")

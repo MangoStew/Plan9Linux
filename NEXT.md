@@ -73,7 +73,8 @@ What is being worked on, and what to know to work on it. Design:
 Everything runs inside `./dev.sh` (Guix shell from `manifest.scm`, PLAN9 set).
 
 - Build: `./dev.sh ./build.sh` (go vet, static tools, then p9wm with cgo
-  and `-tags nested`). Package: `guix build -f guix.scm`.
+  and `-tags nested`). Packages: `guix build -f guix.scm`
+  (all) or `guix-tools.scm` (p9, p9d, p9mountd only). See `INSTALL.md`.
 - Run this checkout on tty2: `./run.sh` in the desktop builds the package
   and prints the command to type there (`etc/p9run`, linked in
   `/var/guix/profiles/per-user/gunter/p9`). Flags go to p9wm: with `-ns`,

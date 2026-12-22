@@ -190,7 +190,7 @@ unprivileged user, while the user controls what is shared.
      directory fds by p9d and are copy-on-write; `newns` reads namespace(6)
      files (`~/.config/p9/namespace`).
    - p9mountd enforces its policy and runs from the Guix package
-     (`guix.scm`). In strict mode it trusts only a store-built p9d.
+     (`guix-tools.scm`). In strict mode it trusts only a store-built p9d.
    - Nested `rfork` creates only a new mount namespace, never a new user
      namespace: inherited mounts would otherwise be locked.
    - Not done yet: installing the Shepherd service

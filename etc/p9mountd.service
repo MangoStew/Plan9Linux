@@ -1,0 +1,15 @@
+# systemd unit for p9mountd, for distributions other than Guix System.
+# See INSTALL.md. Uses p9mountd and p9d from /usr/local/bin.
+[Unit]
+Description=9p mounts for users inside their own namespaces (Plan9Linux)
+
+[Service]
+ExecStart=/usr/local/bin/p9mountd -group p9
+Restart=on-failure
+NoNewPrivileges=yes
+# Don't add options that give the service its own mount namespace
+# (ProtectSystem=, ProtectHome=, PrivateTmp=, ...): p9mountd compares callers'
+# namespaces with its own to tell whether they are in the host's.
+
+[Install]
+WantedBy=multi-user.target
