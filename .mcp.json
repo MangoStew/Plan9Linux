@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "p9wm": {
+      "command": "./dev.sh",
+      "args": ["bin/p9mcp"]
+    }
+  }
+}

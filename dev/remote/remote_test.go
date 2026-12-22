@@ -1,0 +1,158 @@
+package remote
+
+import (
+	"context"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	"plan9linux/client9p"
+	"plan9linux/proto"
+	"plan9linux/srv9p"
+)
+
+// blocker's reads block until flushed; it reports the flush.
+type blocker struct{ flushed chan bool }
+
+func (b *blocker) Stat() (proto.Dir, error) {
+	return proto.Dir{Qid: proto.Qid{Path: 99}, Mode: 0444, Name: "block"}, nil
+}
+func (b *blocker) Open(context.Context, uint8) (srv9p.Handle, error) { return b, nil }
+func (b *blocker) Read(ctx context.Context, _ []byte, _ int64) (int, error) {
+	<-ctx.Done()
+	b.flushed <- true
+	return 0, ctx.Err()
+}
+func (b *blocker) Write(context.Context, []byte, int64) (int, error) { return 0, srv9p.ErrPerm }
+func (b *blocker) Close() error                                      { return nil }
+
+func serve(t *testing.T, attach func(u, a string) (srv9p.Node, error)) *client9p.Conn {
+	t.Helper()
+	a, b := net.Pipe()
+	go (&srv9p.Server{Attach: attach}).ServeConn(a)
+	c, err := client9p.Dial(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	return c
+}
+
+func TestRelay(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	val := "old"
+	blk := &blocker{make(chan bool, 1)}
+	big := strings.Repeat("0123456789", 20000) // more than one message
+	var wrote int
+	tree := srv9p.NewDir("/", 0555,
+		&srv9p.TextFile{Name: "val", Perm: 0666,
+			Get: func() (string, error) { return val, nil },
+			Put: func(m string) error { val = m; return nil }},
+		&srv9p.TextFile{Name: "big", Perm: 0666,
+			Get: func() (string, error) { return big, nil },
+			Put: func(m string) error { wrote += len(m); return nil }},
+		srv9p.NewDir("sub", 0555, &srv9p.TextFile{Name: "ro", Perm: 0444,
+			Get: func() (string, error) { return "ro", nil }}),
+		blk)
+	up := serve(t, func(_, a string) (srv9p.Node, error) {
+		if a != "7" {
+			return nil, srv9p.ErrNotFound
+		}
+		return tree, nil
+	})
+	down := serve(t, func(u, a string) (srv9p.Node, error) {
+		f, err := up.Attach(u, a)
+		if err != nil {
+			return nil, err
+		}
+		return New(f), nil
+	})
+
+	if _, err := down.Attach("me", "8"); err == nil || err.Error() != srv9p.ErrNotFound.Error() {
+		t.Fatalf("attach error not passed on: %v", err)
+	}
+	root, err := down.Attach("me", "7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(p string) string {
+		t.Helper()
+		f, err := root.OpenPath(ctx, p, proto.OREAD)
+		if err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		defer f.Clunk()
+		b, err := f.ReadAll(ctx)
+		if err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		return string(b)
+	}
+	if s := read("sub/ro"); s != "ro" {
+		t.Fatalf("sub/ro = %q", s)
+	}
+	if s := read("big"); s != big {
+		t.Fatalf("big: %d bytes, want %d", len(s), len(big))
+	}
+	if d := read(""); !strings.Contains(d, "val") || !strings.Contains(d, "sub") {
+		t.Fatalf("listing %q", d)
+	}
+
+	f, err := root.Walk("val")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nd := proto.NullDir()
+	nd.Length = 0 // what v9fs sends for `echo > val`
+	if err := f.Wstat(nd); err != nil {
+		t.Fatalf("truncate: %v", err)
+	}
+	if err := f.Open(ctx, proto.OWRITE); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt(ctx, []byte("new"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if s := read("val"); s != "new" {
+		t.Fatalf("val = %q", s)
+	}
+
+	// a write larger than the message size is cut, not fatal
+	w, err := root.OpenPath(ctx, "big", proto.OWRITE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := w.WriteAt(ctx, []byte(big), 0)
+	if err != nil || n == 0 || n != wrote {
+		t.Fatalf("big write: n=%d wrote=%d err=%v", n, wrote, err)
+	}
+
+	if _, err := root.Walk("nope"); err == nil || err.Error() != srv9p.ErrNotFound.Error() {
+		t.Fatalf("missing file: %v", err)
+	}
+	if _, err := root.OpenPath(ctx, "sub/ro", proto.OWRITE); err == nil {
+		t.Fatal("opened a read-only file for writing")
+	}
+	v, _ := root.Walk("val")
+	if err := v.Remove(); err == nil {
+		t.Fatal("removed a synthetic file")
+	}
+
+	// a flush reaches the server behind
+	b, err := root.OpenPath(ctx, "block", proto.OREAD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	short, stop := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer stop()
+	if _, err := b.ReadAt(short, make([]byte, 10), 0); err == nil {
+		t.Fatal("blocking read returned")
+	}
+	select {
+	case <-blk.flushed:
+	case <-ctx.Done():
+		t.Fatal("flush did not reach the server")
+	}
+}

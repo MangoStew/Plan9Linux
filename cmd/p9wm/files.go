@@ -1,0 +1,956 @@
+//go:build cgo
+
+package main
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"unicode/utf8"
+
+	"plan9linux/proto"
+	"plan9linux/srv9p"
+	"plan9linux/wm"
+)
+
+// Each window's own devices, as rio gives a Plan 9 program in /dev:
+//
+//	mouse    read: 'm' (or 'r': the window changed size) and four numbers,
+//	         x y buttons msec, 49 bytes in all; x y are the window's
+//	cons     read: what is typed; whole lines, or as typed after
+//	consctl  "rawon", as long as consctl is kept open
+//	kbd      read: keys going down and up, as in 9front: one message a read,
+//	         ending in a zero byte: 'k' (a key went down) or 'K' (up) and
+//	         the keys now down, unshifted, or 'c' and a typed character.
+//	         One open at a time; meanwhile cons gets nothing
+//	cursor   write: a 72-byte Plan 9 cursor; anything shorter: the arrow
+//	draw/    draw(3): new, N/{ctl,data,refresh}
+//	winname  the window's image, for draw(3)'s 'n' message
+//	window   read: the window as an image(6), uncompressed;
+//	         write: such images, one after another; each is shown, whole,
+//	         where its rectangle says
+//
+// They work through a session: a devdraw client of the core, made when one
+// of the files is first opened. It covers the window's other clients (the
+// 9term a program was started from) and goes away with the last open file,
+// but if it is the window's only client it stays, picture and all, until
+// the window's program ends.
+
+type session struct {
+	id    int // draw/ID
+	win   int
+	dev   *devdraw
+	paths [4]uint64 // qids: dir, ctl, data, refresh
+
+	refs   int  // open files (sessMu)
+	drawn  bool // somebody had draw/new (sessMu)
+	orphan bool // the window's program ended (sessMu)
+
+	ioMu  sync.Mutex // 'I' and its read; rename
+	imgMu sync.Mutex // the image write's messages
+
+	mu        sync.Mutex
+	wake      chan struct{} // closed at every change
+	dead      bool
+	winname   string
+	wantmouse bool
+	mouse     []mouseEvent
+	raw       int
+	keys      []rune   // down now
+	kbdopen   bool
+	kbd       [][]byte // kbd's messages
+	line      []rune   // being edited
+	typed     [][]byte // ready; an empty one is ^D
+	nextimg   uint32
+	mask      bool
+}
+
+type mouseEvent struct {
+	x, y, b int32
+	msec    uint32
+	resized bool
+}
+
+var (
+	sessMu   sync.Mutex
+	sessions = map[int][]*session{} // window -> bottom to top
+	sessID   int
+)
+
+func devdrawPath() string { return filepath.Join(namespace(), *drawname) }
+
+// clients is how many devdraw clients window id has.
+func clients(id int) (int, error) {
+	s, err := wm.Request(fmt.Sprintf("clients %d", id))
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(s)
+}
+
+// openSession returns window id's top session, making one if there is none
+// or if newdraw and the one there has been drawn in. release it after.
+func openSession(id int, newdraw bool) (*session, error) {
+	sessMu.Lock()
+	defer sessMu.Unlock()
+	var top *session
+	if st := sessions[id]; len(st) > 0 {
+		top = st[len(st)-1]
+	}
+	if top == nil || newdraw && top.drawn {
+		if _, err := clients(id); err != nil {
+			return nil, err
+		}
+		s, err := newSession(id)
+		if err != nil {
+			return nil, err
+		}
+		sessions[id] = append(sessions[id], s)
+		if top != nil && top.refs == 0 {
+			top.close()
+		}
+		top = s
+	}
+	top.refs++
+	top.drawn = top.drawn || newdraw
+	return top, nil
+}
+
+func (s *session) hold() {
+	sessMu.Lock()
+	s.refs++
+	sessMu.Unlock()
+}
+
+func (s *session) release() {
+	sessMu.Lock()
+	defer sessMu.Unlock()
+	if s.refs--; s.refs > 0 {
+		return
+	}
+	if n, err := clients(s.win); s.orphan || err != nil || n > 1 {
+		s.close()
+	}
+}
+
+// close ends the session; the core shows the client below, or deletes the
+// window if there is none. Called with sessMu held.
+func (s *session) close() {
+	s.dev.c.Close()
+	st := sessions[s.win]
+	for i, t := range st {
+		if t == s {
+			st = append(st[:i:i], st[i+1:]...)
+			break
+		}
+	}
+	if sessions[s.win] = st; len(st) == 0 {
+		delete(sessions, s.win)
+	}
+}
+
+// programEnded lets go of the sessions kept for window id's program.
+func programEnded(id int) {
+	sessMu.Lock()
+	defer sessMu.Unlock()
+	for _, s := range append([]*session(nil), sessions[id]...) {
+		s.orphan = true
+		if s.refs == 0 {
+			s.close()
+		}
+	}
+}
+
+func newSession(id int) (*session, error) {
+	d, err := dialDevdraw(devdrawPath())
+	if err != nil {
+		return nil, err
+	}
+	sessID++
+	s := &session{id: sessID, win: id, dev: d, wake: make(chan struct{}), nextimg: 0x70000001}
+	for i := range s.paths {
+		s.paths[i] = srv9p.NewPath()
+	}
+	if _, err = d.rpc(mTctxt, dstring(strconv.Itoa(id)+" keys")); err == nil {
+		if _, err = d.rpc(mTinit, dstring(""), dstring("")); err == nil {
+			err = s.bindScreen(1)
+		}
+	}
+	if err != nil {
+		d.c.Close()
+		return nil, err
+	}
+	go s.mousePump()
+	go s.kbdPump()
+	return s, nil
+}
+
+// bindScreen makes image 0 the window's present image, under a new name.
+func (s *session) bindScreen(vers int) error {
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
+	name := fmt.Sprintf("window.%d.%d", s.id, vers)
+	naming := func(in byte, n string) []byte {
+		return append([]byte{'N', 0, 0, 0, 0, in, byte(len(n))}, n...)
+	}
+	var m []byte
+	if s.winname != "" {
+		m = append(naming(0, s.winname), 'f', 0, 0, 0, 0)
+	}
+	m = append(m, 'J')
+	m = append(m, naming(1, name)...)
+	if err := s.dev.draw(m); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.winname = name
+	s.mu.Unlock()
+	return nil
+}
+
+// changed wakes the readers. Called with s.mu held.
+func (s *session) changed() {
+	close(s.wake)
+	s.wake = make(chan struct{})
+}
+
+func (s *session) died() {
+	s.mu.Lock()
+	if !s.dead {
+		s.dead = true
+		s.changed()
+	}
+	s.mu.Unlock()
+	sessMu.Lock()
+	s.close()
+	sessMu.Unlock()
+}
+
+const maxMouse = 512
+
+func (s *session) mousePump() {
+	for vers := 2; ; {
+		b, err := s.dev.rpc(mTrdmouse)
+		if err != nil || len(b) < 17 {
+			s.died()
+			return
+		}
+		g := func(i int) uint32 { return binary.BigEndian.Uint32(b[i:]) }
+		// the protocol puts the resized flag over a byte of the time
+		e := mouseEvent{x: int32(g(0)), y: int32(g(4)), b: int32(g(8)), msec: wm.Msec(), resized: b[13] == 1}
+		if e.resized {
+			if err := s.bindScreen(vers); err != nil {
+				s.died()
+				return
+			}
+			vers++
+		}
+		s.mu.Lock()
+		if s.wantmouse || e.resized {
+			q := s.mouse
+			if n := len(q); n > 0 && !e.resized && !q[n-1].resized && q[n-1].b == e.b &&
+				(n == 1 || q[n-2].b == e.b) {
+				q[n-1] = e // only the last of a run of moves matters
+			} else {
+				q = append(q, e)
+			}
+			if len(q) > maxMouse {
+				q = q[1:]
+			}
+			s.mouse = q
+			s.changed()
+		}
+		s.mu.Unlock()
+	}
+}
+
+func (s *session) kbdPump() {
+	for {
+		b, err := s.dev.rpc(mTrdkbd4)
+		if err != nil || len(b) < 4 {
+			s.died()
+			return
+		}
+		s.mu.Lock()
+		r := rune(binary.BigEndian.Uint32(b))
+		switch r >> 24 { // core.c, Keydown
+		case 1:
+			s.keys = append(s.keys, r&0xFFFFFF)
+			s.keyState('k')
+		case 2: // not there: it went down in another window
+			if i := slices.Index(s.keys, r&0xFFFFFF); i >= 0 {
+				s.keys = slices.Delete(s.keys, i, i+1)
+				s.keyState('K')
+			}
+		case 3:
+			if len(s.keys) > 0 {
+				s.keys = nil
+				s.keyState('K')
+			}
+		default:
+			if s.kbdopen {
+				s.putKbd(string([]rune{'c', r}))
+			} else {
+				s.key(r)
+			}
+		}
+		s.mu.Unlock()
+	}
+}
+
+// keyState tells kbd's reader which keys are down. Called with s.mu held.
+func (s *session) keyState(t rune) {
+	m := []rune{t}
+	for _, r := range s.keys {
+		if !slices.Contains(m[1:], r) { // both shifts, say
+			m = append(m, r)
+		}
+	}
+	s.putKbd(string(m))
+}
+
+const maxKbd = 512
+
+func (s *session) putKbd(m string) {
+	if !s.kbdopen {
+		return
+	}
+	if len(s.kbd) == maxKbd { // the next 'k' or 'K' has the whole state
+		s.kbd = s.kbd[1:]
+	}
+	s.kbd = append(s.kbd, append([]byte(m), 0))
+	s.changed()
+}
+
+// key takes a typed rune: as it is when raw, else into the line. There is
+// no echo: the window has no text of its own.
+func (s *session) key(r rune) {
+	if len(s.typed) > 4096 || len(s.line) > 4096 {
+		return
+	}
+	if s.raw > 0 {
+		s.typed = append(s.typed, utf8.AppendRune(nil, r))
+		s.changed()
+		return
+	}
+	n := len(s.line)
+	switch r {
+	case 8: // backspace
+		if n > 0 {
+			s.line = s.line[:n-1]
+		}
+		return
+	case 0x15: // ^U
+		s.line = nil
+		return
+	case 0x17: // ^W
+		for n > 0 && s.line[n-1] == ' ' {
+			n--
+		}
+		for n > 0 && s.line[n-1] != ' ' {
+			n--
+		}
+		s.line = s.line[:n]
+		return
+	case 4: // ^D
+	default:
+		if s.line = append(s.line, r); r != '\n' {
+			return
+		}
+	}
+	s.typed = append(s.typed, []byte(string(s.line)))
+	s.line = nil
+	s.changed()
+}
+
+func (s *session) setRaw(d int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.raw += d; s.raw == 1 && d == 1 && len(s.line) > 0 {
+		s.typed = append(s.typed, []byte(string(s.line)))
+		s.line = nil
+		s.changed()
+	}
+}
+
+// wait calls ready, with s.mu held, until it returns true.
+func (s *session) wait(ctx context.Context, ready func() bool) error {
+	for {
+		s.mu.Lock()
+		ok, dead, wake := ready(), s.dead, s.wake
+		s.mu.Unlock()
+		if ok {
+			return nil
+		}
+		if dead {
+			return errHungup
+		}
+		select {
+		case <-wake:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// ---- files ----
+
+// devFile is a file whose opens are handled by a function.
+type devFile struct {
+	name string
+	perm uint32
+	path uint64
+	open func(mode uint8) (srv9p.Handle, error)
+}
+
+func (f *devFile) Stat() (proto.Dir, error) {
+	return proto.Dir{Qid: proto.Qid{Path: f.path}, Mode: f.perm, Name: f.name,
+		Uid: srv9p.Owner, Gid: srv9p.Owner, Muid: srv9p.Owner}, nil
+}
+
+func (f *devFile) Open(_ context.Context, mode uint8) (srv9p.Handle, error) {
+	m := mode & 3
+	if m != proto.OWRITE && f.perm&0400 == 0 || (m == proto.OWRITE || m == proto.ORDWR) && f.perm&0200 == 0 {
+		return nil, srv9p.ErrPerm
+	}
+	return f.open(m)
+}
+
+// WStat allows what `>file` does.
+func (f *devFile) WStat(d proto.Dir) error {
+	nd := proto.NullDir()
+	if d.Length == 0 && f.perm&0200 != 0 {
+		d.Length = nd.Length
+	}
+	d.Atime, d.Mtime = nd.Atime, nd.Mtime
+	if d != nd {
+		return srv9p.ErrPerm
+	}
+	return nil
+}
+
+// devHandle is an open devFile. A read that a record doesn't fit in gets
+// the rest of it next, so byte-at-a-time readers (sh's read) work.
+type devHandle struct {
+	mu    sync.Mutex
+	rest  []byte
+	read  func(ctx context.Context, n int, off int64) ([]byte, error)
+	write func(p []byte) error
+	close func()
+}
+
+func (h *devHandle) IsStream() {}
+
+func (h *devHandle) Read(ctx context.Context, p []byte, off int64) (int, error) {
+	if h.read == nil {
+		return 0, srv9p.ErrPerm
+	}
+	h.mu.Lock()
+	rest := h.rest
+	h.rest = nil
+	h.mu.Unlock()
+	if len(rest) == 0 {
+		var err error
+		if rest, err = h.read(ctx, len(p), off); err != nil {
+			return 0, err
+		}
+	}
+	n := copy(p, rest)
+	h.mu.Lock()
+	h.rest = rest[n:]
+	h.mu.Unlock()
+	return n, nil
+}
+
+func (h *devHandle) Write(_ context.Context, p []byte, _ int64) (int, error) {
+	if h.write == nil {
+		return 0, srv9p.ErrPerm
+	}
+	if err := h.write(p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func (h *devHandle) Close() error {
+	if h.close != nil {
+		h.close()
+	}
+	return nil
+}
+
+// deviceFiles are window id's devices.
+func deviceFiles(id int) []srv9p.Node {
+	file := func(name string, perm uint32, open func(s *session, mode uint8) *devHandle) srv9p.Node {
+		return &devFile{name: name, perm: perm, path: srv9p.NewPath(), open: func(mode uint8) (srv9p.Handle, error) {
+			s, err := openSession(id, false)
+			if err != nil {
+				return nil, err
+			}
+			h := open(s, mode)
+			if c := h.close; c != nil {
+				h.close = func() { c(); s.release() }
+			} else {
+				h.close = s.release
+			}
+			return h, nil
+		}}
+	}
+	return []srv9p.Node{
+		file("mouse", 0600, openMouse),
+		file("cons", 0400, openCons),
+		file("consctl", 0200, openConsctl),
+		&devFile{name: "kbd", perm: 0400, path: srv9p.NewPath(), open: func(uint8) (srv9p.Handle, error) {
+			return openKbd(id)
+		}},
+		file("cursor", 0200, openCursor),
+		&srv9p.TextFile{Name: "winname", Perm: 0400, Get: func() (string, error) {
+			sessMu.Lock()
+			defer sessMu.Unlock()
+			st := sessions[id]
+			if len(st) == 0 {
+				return "", errors.New("window has no draw client")
+			}
+			s := st[len(st)-1]
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.winname, nil
+		}},
+		&devFile{name: "window", perm: 0600, path: srv9p.NewPath(), open: func(mode uint8) (srv9p.Handle, error) {
+			return openWindow(id, mode)
+		}},
+		&drawDir{win: id, path: srv9p.NewPath(), newpath: srv9p.NewPath()},
+	}
+}
+
+func openMouse(s *session, _ uint8) *devHandle {
+	s.mu.Lock()
+	s.wantmouse = true
+	s.mu.Unlock()
+	return &devHandle{
+		read: func(ctx context.Context, _ int, _ int64) ([]byte, error) {
+			var e mouseEvent
+			err := s.wait(ctx, func() bool {
+				if len(s.mouse) == 0 {
+					return false
+				}
+				e, s.mouse = s.mouse[0], s.mouse[1:]
+				return true
+			})
+			if err != nil {
+				return nil, err
+			}
+			t := 'm'
+			if e.resized {
+				t = 'r'
+			}
+			return fmt.Appendf(nil, "%c%11d %11d %11d %11d ", t, e.x, e.y, e.b, e.msec), nil
+		},
+		write: func([]byte) error { return nil }, // moves the pointer on Plan 9; not here
+	}
+}
+
+func openCons(s *session, _ uint8) *devHandle {
+	return &devHandle{read: func(ctx context.Context, n int, _ int64) ([]byte, error) {
+		var b []byte
+		err := s.wait(ctx, func() bool {
+			if len(s.typed) == 0 {
+				return false
+			}
+			b, s.typed = s.typed[0], s.typed[1:]
+			for s.raw > 0 && len(s.typed) > 0 && len(b)+len(s.typed[0]) <= n {
+				b, s.typed = append(b, s.typed[0]...), s.typed[1:]
+			}
+			return true
+		})
+		return b, err
+	}}
+}
+
+func openKbd(id int) (srv9p.Handle, error) {
+	s, err := openSession(id, false)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	busy := s.kbdopen
+	s.kbdopen = true
+	s.mu.Unlock()
+	if busy {
+		s.release()
+		return nil, &srv9p.Error{Plan9: "file in use", Errno: syscall.EBUSY}
+	}
+	return &devHandle{
+		read: func(ctx context.Context, _ int, _ int64) ([]byte, error) {
+			var b []byte
+			err := s.wait(ctx, func() bool {
+				if len(s.kbd) == 0 {
+					return false
+				}
+				b, s.kbd = s.kbd[0], s.kbd[1:]
+				return true
+			})
+			return b, err
+		},
+		close: func() {
+			s.mu.Lock()
+			s.kbdopen, s.kbd = false, nil
+			s.mu.Unlock()
+			s.release()
+		},
+	}, nil
+}
+
+func openConsctl(s *session, _ uint8) *devHandle {
+	var mu sync.Mutex
+	raw := false
+	set := func(on bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if on != raw {
+			raw = on
+			s.setRaw(map[bool]int{true: 1, false: -1}[on])
+		}
+	}
+	return &devHandle{
+		write: func(p []byte) error {
+			switch strings.TrimSpace(string(p)) {
+			case "rawon":
+				set(true)
+			case "rawoff":
+				set(false)
+			default:
+				return errors.New("bad consctl message")
+			}
+			return nil
+		},
+		close: func() { set(false) },
+	}
+}
+
+func openCursor(s *session, _ uint8) *devHandle {
+	return &devHandle{write: func(p []byte) error {
+		m := make([]byte, 73)
+		if len(p) < 72 {
+			m[72] = 1 // the arrow
+		} else {
+			for i := 0; i < 8; i += 4 { // ours is little-endian, the protocol big
+				binary.BigEndian.PutUint32(m[i:], binary.LittleEndian.Uint32(p[i:]))
+			}
+			copy(m[8:], p[8:72])
+		}
+		_, err := s.dev.rpc(mTcursor, m)
+		return err
+	}}
+}
+
+// ---- draw/ ----
+
+type drawDir struct {
+	win           int
+	path, newpath uint64
+}
+
+func dirStat(name string, path uint64) (proto.Dir, error) {
+	return proto.Dir{Qid: proto.Qid{Type: proto.QTDIR, Path: path}, Mode: proto.DMDIR | 0500,
+		Name: name, Uid: srv9p.Owner, Gid: srv9p.Owner, Muid: srv9p.Owner}, nil
+}
+
+func (d *drawDir) Stat() (proto.Dir, error) { return dirStat("draw", d.path) }
+
+func (d *drawDir) List() ([]srv9p.Node, error) {
+	l := []srv9p.Node{d.newFile()}
+	sessMu.Lock()
+	defer sessMu.Unlock()
+	for _, s := range sessions[d.win] {
+		if s.drawn {
+			l = append(l, &drawClient{s})
+		}
+	}
+	return l, nil
+}
+
+func (d *drawDir) Walk(name string) (srv9p.Node, error) {
+	if name == "new" {
+		return d.newFile(), nil
+	}
+	sessMu.Lock()
+	defer sessMu.Unlock()
+	for _, s := range sessions[d.win] {
+		if s.drawn && strconv.Itoa(s.id) == name {
+			return &drawClient{s}, nil
+		}
+	}
+	return nil, srv9p.ErrNotFound
+}
+
+// newFile: opening it makes a draw client and opens its ctl.
+func (d *drawDir) newFile() srv9p.Node {
+	return &devFile{name: "new", perm: 0600, path: d.newpath, open: func(uint8) (srv9p.Handle, error) {
+		s, err := openSession(d.win, true)
+		if err != nil {
+			return nil, err
+		}
+		return s.ctlHandle(), nil
+	}}
+}
+
+type drawClient struct{ s *session }
+
+func (c *drawClient) Stat() (proto.Dir, error) { return dirStat(strconv.Itoa(c.s.id), c.s.paths[0]) }
+
+func (c *drawClient) List() ([]srv9p.Node, error) {
+	s := c.s
+	file := func(name string, perm uint32, path uint64, h func() *devHandle) srv9p.Node {
+		return &devFile{name: name, perm: perm, path: path, open: func(uint8) (srv9p.Handle, error) {
+			s.hold()
+			return h(), nil
+		}}
+	}
+	return []srv9p.Node{
+		file("ctl", 0600, s.paths[1], s.ctlHandle),
+		file("data", 0600, s.paths[2], func() *devHandle {
+			return &devHandle{
+				read:  func(_ context.Context, n int, _ int64) ([]byte, error) { return s.dev.drawRead(n) },
+				write: func(p []byte) error { return s.dev.draw(p) },
+				close: s.release,
+			}
+		}),
+		file("refresh", 0400, s.paths[3], func() *devHandle {
+			return &devHandle{ // windows keep their pixels: nothing to say
+				read: func(ctx context.Context, _ int, _ int64) ([]byte, error) {
+					return nil, s.wait(ctx, func() bool { return false })
+				},
+				close: s.release,
+			}
+		}),
+	}, nil
+}
+
+func (c *drawClient) Walk(name string) (srv9p.Node, error) {
+	l, _ := c.List()
+	for _, n := range l {
+		if n.(*devFile).name == name {
+			return n, nil
+		}
+	}
+	return nil, srv9p.ErrNotFound
+}
+
+// ctlHandle reads as 12 numbers about the image last named with 'n', at
+// first the window's: client id, image id, channels, repl, r, clipr.
+func (s *session) ctlHandle() *devHandle {
+	return &devHandle{
+		read: func(_ context.Context, _ int, off int64) ([]byte, error) {
+			s.ioMu.Lock()
+			defer s.ioMu.Unlock()
+			err := s.dev.draw([]byte{'I'})
+			if err == errHungup {
+				return nil, err
+			}
+			if err != nil {
+				return nil, nil // told already
+			}
+			b, err := s.dev.drawRead(12 * 12)
+			if err == nil && len(b) >= 12 {
+				copy(b, fmt.Sprintf("%11d ", s.id))
+			}
+			return b, err
+		},
+		close: s.release,
+	}
+}
+
+// ---- window, screen: images ----
+
+const imgHeader = 5 * 12
+
+// readImage is the image(6) of window id, or of the whole screen (0).
+func readImage(id int) (string, error) {
+	f, err := os.CreateTemp(os.Getenv("XDG_RUNTIME_DIR"), "p9wm-image")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	if _, err := wm.Request(fmt.Sprintf("image %d %s", id, f.Name())); err != nil {
+		return "", err
+	}
+	b, err := os.ReadFile(f.Name())
+	return string(b), err
+}
+
+func openWindow(id int, mode uint8) (srv9p.Handle, error) {
+	h := &devHandle{}
+	if mode != proto.OWRITE {
+		img, err := readImage(id)
+		if err != nil {
+			return nil, err
+		}
+		h.read = func(_ context.Context, n int, off int64) ([]byte, error) {
+			if off >= int64(len(img)) {
+				return nil, nil
+			}
+			return []byte(img[off:min(int64(len(img)), off+int64(n))]), nil
+		}
+	}
+	if mode != proto.OREAD {
+		s, err := openSession(id, false)
+		if err != nil {
+			return nil, err
+		}
+		w := &imageWriter{s: s}
+		h.write = w.write
+		h.close = func() { w.drop(); s.release() }
+	}
+	return h, nil
+}
+
+// imageWriter loads images into the window as they are written.
+type imageWriter struct {
+	mu   sync.Mutex
+	s    *session
+	buf  []byte
+	id   uint32 // the image being loaded; 0: a header comes next
+	r    [4]int
+	y    int // next row
+	line int // bytes in one
+}
+
+func le32(b []byte, v ...int) []byte {
+	for _, x := range v {
+		b = binary.LittleEndian.AppendUint32(b, uint32(x))
+	}
+	return b
+}
+
+// strtochan parses "x8r8g8b8" and the like: draw(3)'s number, and depth.
+func strtochan(s string) (uint32, int) {
+	var c uint32
+	depth, n := 0, 0
+	for i := 0; i+1 < len(s); i += 2 {
+		t := strings.IndexByte("rgbkamx", s[i])
+		b := int(s[i+1] - '0')
+		if t < 0 || b < 1 || b > 8 || n == 4 {
+			return 0, 0
+		}
+		c = c<<8 | uint32(t)<<4 | uint32(b)
+		depth += b
+		n++
+	}
+	if len(s)%2 != 0 || depth == 0 || depth > 32 || depth > 8 && depth%8 != 0 || depth < 8 && 8%depth != 0 {
+		return 0, 0
+	}
+	return c, depth
+}
+
+func (w *imageWriter) write(p []byte) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.buf = append(w.buf, p...)
+	for {
+		if w.id == 0 {
+			if len(w.buf) < imgHeader {
+				return nil
+			}
+			if err := w.header(string(w.buf[:imgHeader])); err != nil {
+				w.buf = nil
+				return err
+			}
+			w.buf = w.buf[imgHeader:]
+		}
+		rows := min(len(w.buf)/w.line, w.r[3]-w.y, max(1, 1<<20/w.line))
+		if rows == 0 {
+			return nil
+		}
+		m := le32(append(make([]byte, 0, 21+rows*w.line), 'y'), int(w.id), w.r[0], w.y, w.r[2], w.y+rows)
+		if err := w.s.dev.draw(append(m, w.buf[:rows*w.line]...)); err != nil {
+			return err
+		}
+		w.buf = w.buf[rows*w.line:]
+		if w.y += rows; w.y == w.r[3] {
+			if err := w.show(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func (w *imageWriter) header(h string) error {
+	bad := errors.New("bad image header (want: channels minx miny maxx maxy, uncompressed)")
+	f := strings.Fields(h)
+	if len(f) != 5 {
+		return bad
+	}
+	ch, depth := strtochan(f[0])
+	if depth == 0 {
+		return bad
+	}
+	for i := range w.r {
+		v, err := strconv.Atoi(f[i+1])
+		if err != nil || v < -1<<20 || v > 1<<20 {
+			return bad
+		}
+		w.r[i] = v
+	}
+	r := w.r
+	if r[2] <= r[0] || r[3] <= r[1] || r[2]-r[0] > 16384 || r[3]-r[1] > 16384 {
+		return bad
+	}
+	// rows start on a byte that holds x, counted from 0 as draw(3) does
+	w.line = (r[2]*depth+7)>>3 - (r[0]*depth)>>3
+	w.y = r[1]
+
+	s := w.s
+	s.imgMu.Lock()
+	defer s.imgMu.Unlock()
+	var m []byte
+	if !s.mask { // opaque, 1x1, repeated
+		m = alloc(m, maskID, 0x31, 1, [4]int{0, 0, 1, 1}, [4]int{-1 << 29, -1 << 29, 1 << 29, 1 << 29}, 0xFFFFFFFF)
+	}
+	m = alloc(m, s.nextimg, ch, 0, r, r, 0xFFFFFFFF)
+	if err := s.dev.draw(m); err != nil {
+		return err
+	}
+	s.mask = true
+	w.id = s.nextimg
+	s.nextimg++
+	return nil
+}
+
+const maskID = 0x70000000
+
+func alloc(m []byte, id, ch uint32, repl byte, r, clipr [4]int, color uint32) []byte {
+	m = le32(append(m, 'b'), int(id), 0)
+	m = le32(append(m, 0), int(ch))
+	m = append(m, repl)
+	m = le32(le32(m, r[:]...), clipr[:]...)
+	return le32(m, int(color))
+}
+
+// show draws the finished image and frees it.
+func (w *imageWriter) show() error {
+	r := w.r
+	m := le32([]byte{'O', 10, 'd'}, 0, int(w.id), maskID) // op S: replace, alpha too
+	m = le32(m, r[0], r[1], r[2], r[3], r[0], r[1], 0, 0)
+	m = le32(append(m, 'f'), int(w.id))
+	w.id = 0
+	return w.s.dev.draw(append(m, 'v'))
+}
+
+func (w *imageWriter) drop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.id != 0 {
+		w.s.dev.draw(le32([]byte{'f'}, int(w.id)))
+		w.id = 0
+	}
+}

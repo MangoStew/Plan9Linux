@@ -1,0 +1,150 @@
+#+TITLE: Plan9Linux: Linux devices as 9P files
+#+STARTUP: overview
+
+* Idea
+Linux resources (camera, mic, screen, network, files, processes) as plain
+9P files, as on Plan 9: sharing between machines is mounting a file tree.
+Docs: =PLAN.md= core (p9d, namespaces, import/export), =RENDER.md= renderer
+steps, =NEXT.md= what's being worked on.
+
+* Devices
+The exporter serves a device as files; the importer turns them back into a
+normal Linux device, so unmodified apps can use it.
+
+| Resource       | Importer turns it into | Via                         |
+|----------------+------------------------+-----------------------------|
+| camera, screen | webcam                 | v4l2loopback                |
+| microphone     | input device           | PipeWire module-pipe-source |
+| speakers       | output device          | module-pipe-sink / pw-cat   |
+| files          | files                  | mount -t 9p, 9pfuse         |
+| network        | network                | Plan 9 /net, or TUN/TAP     |
+
+- Plan 9 file formats where they exist (/net, /dev/audio PCM).
+- Per device: =ctl= (=res 1280x720=, =fps 30=), =frame= (open = one
+  snapshot), =stream= (blocking reads, length-prefixed frames, length 0).
+- MJPEG first, H.264 later (raw 1080p30 is ~186 MB/s). For real-time A/V a
+  ctl command may start an RTP/PipeWire stream; 9P stays for control.
+- Screen capture: =/wm/screen= under p9wm; otherwise the xdg-desktop-portal.
+
+MVP: =/screen/frame=, =/cam/frame= (ffmpeg) → mount on a second machine →
+=/cam/stream= into v4l2loopback (Zoom/OBS) → mic via module-pipe-source.
+
+* Graphics: p9wm
+A rio-style window system: GPU-accelerated Plan 9 graphics at the core,
+Wayland as an optional bridge (as Xwayland is for X11).
+
+#+begin_example
+ p9wm (core, no Wayland linked)                p9wl (optional, on demand)
+ ├ DRM/KMS + GBM/EGL/GLES (Mesa), libinput     ├ libwayland-server
+ ├ devdraw: plan9port socket, /dev/draw (9P)   ├ one wsys window per toplevel
+ ├ policy: Lua (rio.lua, dwl.lua)      ◄─wsys─►├ desktop protocols (panels, taskbar)
+ └ /wm + per-window wsys files                 └ Xwayland on top, if wanted
+#+end_example
+
+** Core
+- *Display*: libseat, KMS page flips; GPU via GBM + EGL/GLES, else dumb
+  buffers + memdraw. Each window is a texture; only damage is redrawn.
+- *devdraw*: one per session (one GPU context). plan9port socket protocol
+  first (acme, sam, 9term), then /dev/draw over 9P (9front, remote).
+  GPU mapping in =RENDER.md=.
+- *Files* (srv9p):
+  - =/wm/ctl=, =/wm/event=, =/wm/snarf=, =/wm/screen=,
+    =/wm/win/N/{ctl,label,screen}=.
+  - Per-window wsys: mouse, cons, kbd (raw keys), cursor, winname, wctl,
+    label, snarf, text. "New" (=p9wm -ns=) = =p9 rfork= +
+    =mount /srv/wsys /wm <id>=; so far wctl, label, winid. Not bound over
+    =/dev= as under rio: a 9P union there would break =/dev/null= and ttys.
+
+** A window as files
+In =/wm/win/N/=, and in =/wm= itself for a window's own program:
+| =mouse=            | read events, 49 bytes each, as in Plan 9             |
+| =cons=, =consctl=  | read what is typed; =rawon= for key by key           |
+| =draw/=            | draw(3): =new=, =N/{ctl,data,refresh}=               |
+| =window=           | read the picture; write pictures (image(6)) to show  |
+| =kbd=              | read keys down (=k=), up (=K=), typed (=c=), as 9front |
+| =cursor=, =winname=, =label=, =ctl= | as named                            |
+Attaching to wsys as =new= makes a window: =p9 mount /srv/wsys /wm new=. It
+lasts as long as the mount.
+
+=/wm/screen= is the whole screen. =examples/paint.sh= uses only these.
+
+** Mechanism vs policy
+The core only does mechanism; where windows go is policy, replaceable
+without touching the core. "Being rio" or "being dwl" is a policy choice.
+
+| Core (mechanism)                     | Policy (replaceable)                    |
+|--------------------------------------+-----------------------------------------|
+| outputs, rendering, damage, planes   | layout: floating (rio), tile (dwl)      |
+| create, move, resize, stack, hide    | tags, rules (app id -> tag)             |
+| input routing to the focused window  | focus model, keys, mouse gestures       |
+| /wm and wsys files, events           | menus, borders, effects (Mango-style)   |
+
+- *Events out*: =/wm/event=, blocking read, one line each: =new N appid
+  title=, =close N=, =focus N=, =title N ...=, =output add|del NAME WxH=,
+  =key ...= (bound keys only).
+- *Commands in*: =/wm/ctl=, =/wm/win/N/ctl= (=move=, =resize=, =stack top=,
+  =hide=, =tag 3=, =focus=, =fullscreen=).
+- *Lua* (=~/.config/p9wm/init.lua=, default): runs in-process on every
+  event: layouts, rules, keys, hooks.
+  =wm.layout("tile", function(wins, area) ... end)=. Reload with
+  =echo reload > /wm/ctl=; on error the old config stays.
+- *External programs*, any language, via =/wm/event= + =/wm/ctl=: slower
+  but restartable; for taskbars, pagers, rule daemons.
+- Shipped: =rio.lua= (floating, button-3 menu), =dwl.lua= (tags, tile,
+  monocle). With no policy: windows open centred, click to focus.
+
+** Wayland bridge (p9wl)
+Built so far: =p9wm -wl= starts p9wl; wl_shm clients (foot), layer-shell
+surfaces (wmenu), popups, keyboard, pointer, text clipboard shared with
+snarf. dwl: super-return is foot, super-p wmenu-run. No dmabuf, bars'
+reserved space, drag and drop or Xwayland yet. The rest is the plan:
+
+- Separate C process, started when needed. Per toplevel it creates a
+  window (=wctl new=) and uses that window's wsys files.
+- *Pixels*: buffer fd sent over the wsys socket (SCM_RIGHTS), "attach
+  buffer to window". GPU: dmabuf becomes a texture, no copy. CPU: wl_shm
+  used in place, dmabuf copied.
+- *Input, size, clipboard*: mouse/kbd → wl_pointer/wl_keyboard (xkb);
+  wctl → xdg_toplevel.configure; snarf ↔ wl_data_device.
+- Needs from the core: child windows (popups), cursor images, scaling,
+  frame timing, layers above/below windows.
+
+** Desktops
+Desktop protocols in p9wl map onto =/wm=:
+
+| Protocol                               | For                 | Maps onto            |
+|----------------------------------------+---------------------+----------------------|
+| wlr-layer-shell                        | panels, wallpaper   | core layers          |
+| foreign-toplevel (wlr, ext)            | taskbar             | =/wm/event=, win ctl |
+| xdg-output, wlr-output-management      | display settings    | =/wm/ctl output=     |
+| xdg-activation                         | focus on launch     | =focus N=            |
+| ext-session-lock, ext-idle-notify      | lock, screensaver   | core lock, idle      |
+| wlr-screencopy, ext-image-copy-capture | screenshots         | =/wm/screen=         |
+
+- Viable: XFCE 4.20+ and LXQt 2.x (panels via layer-shell, p9wm policy
+  replaces their WM), Waybar/fuzzel/swaylock/mako, KDE and GNOME apps.
+- Not viable: KDE Plasma shell (needs KWin), GNOME Shell (part of Mutter).
+- Plan 9 way: a taskbar is a small program reading =/wm/event=.
+
+** Games and video
+Through p9wl or Xwayland; native Plan 9 apps have no GPU API.
+- Game/VA-API video renders into a dmabuf → texture, no copy.
+- Fullscreen: buffer goes straight to a KMS plane (direct scanout).
+- Explicit sync, frame timing from vblank, tearing control, VRR.
+- Mouse-look needs a relative mode in the mouse file; gamepads go to the
+  game directly; audio is PipeWire.
+- CPU-only core: works, every frame copied; poor for games.
+
+** Build
+- p9d, p9mountd, p9: pure Go, =CGO_ENABLED=0=, static (p9mountd is root).
+- p9wm: Go + cgo. C core (DRM, EGL/GLES, libinput, Lua) on one OS-locked
+  thread; Go serves the files (srv9p) and passes ctl strings. Own package.
+- p9wl: C, separate binary (=p9wl/build.sh=). =p9wm -wl= runs it.
+
+* Ideas
+- GPU as files (/dev/gpu: ctl, buf, SPIR-V, fence), a remote GPU over 9P;
+  only for compute-heavy, data-light work (cf. virglrenderer, rCUDA).
+
+* Prior art
+Inferno hosted mode, drawterm, u-root cpu, wio (rio-style Wayland
+compositor), 9P in WSL2 / QEMU / Crostini / gVisor.

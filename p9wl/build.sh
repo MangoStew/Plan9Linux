@@ -1,0 +1,16 @@
+#!/bin/sh
+# Build p9wl: build.sh OUTPUT. Needs gcc, pkg-config, wayland-scanner,
+# wayland-protocols and wlr-protocols (in ./dev.sh, or guix.scm).
+set -e
+src=$(cd "$(dirname "$0")" && pwd)
+out=$1 gen=$(mktemp -d)
+trap 'rm -r "$gen"' EXIT
+wp=$(pkg-config --variable=pkgdatadir wayland-protocols)
+wlr=$(pkg-config --variable=pkgdatadir wlr-protocols)
+g() { wayland-scanner server-header "$2" "$gen/$1.h"; wayland-scanner private-code "$2" "$gen/$1.c"; }
+g xdg-shell "$wp/stable/xdg-shell/xdg-shell.xml"
+g xdg-decoration "$wp/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
+g xdg-activation "$wp/staging/xdg-activation/xdg-activation-v1.xml"
+g layer-shell "$wlr/unstable/wlr-layer-shell-unstable-v1.xml"
+gcc -std=gnu11 -O2 -g -Wall -Wno-parentheses $P9WL_CFLAGS -I"$gen" -o "$out" "$src/p9wl.c" "$gen"/*.c \
+	$(pkg-config --cflags --libs wayland-server xkbcommon pixman-1)

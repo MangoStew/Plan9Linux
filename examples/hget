@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# hget host[!port] [path]: HTTP GET using only /net files, the Plan 9 way.
+# No sockets, no curl: ask cs for an address, clone a conversation,
+# write "connect" to its ctl, then talk over its data file.
+set -e
+dest=$1 path=${2:-/}
+case $dest in *!*) host=${dest%%!*} svc=${dest#*!} ;; *) host=$dest svc=http ;; esac
+
+exec 3<>/net/cs                          # connection server
+printf 'tcp!%s!%s' "$host" "$svc" >&3
+read -r clone addr <&3                   # "/net/tcp/clone 1.2.3.4!80"
+exec 3<&-
+
+exec 4<>"$clone"                         # opening clone allocates conversation N
+read -r n <&4 || true                    # reading its ctl gives N (no newline)
+dir=${clone%/clone}/$n
+printf 'connect %s' "$addr" >&4          # dial
+exec 5<>"$dir/data"
+echo "# $dir: $(cat "$dir/local" | tr -d '\n') -> $(cat "$dir/remote")" >&2
+
+printf 'GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n' "$path" "$host" >&5
+cat <&5                                  # zero-length read = remote hung up

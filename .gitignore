@@ -1,0 +1,9 @@
+/bin/
+/.claude/
+# made by build.sh with wayland-scanner
+/wm/xdg-shell-client-protocol.h
+/wm/xdg-shell-protocol.c
+# editors
+*~
+\#*#
+.#*

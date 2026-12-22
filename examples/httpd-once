@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# httpd-once port message: answer one HTTP request using only /net files.
+# announce on a conversation, then opening its listen file blocks until a
+# call arrives; the opened fd is the new conversation's ctl.
+set -e
+port=${1:-8099} msg=${2:-hello from /net}
+
+exec 3<>/net/tcp/clone
+read -r n <&3 || true
+printf 'announce *!%s' "$port" >&3
+echo "# announced on /net/tcp/$n ($(cat /net/tcp/$n/status | cut -d' ' -f1))" >&2
+
+exec 4<>/net/tcp/$n/listen               # blocks until someone connects
+read -r m <&4 || true
+exec 5<>/net/tcp/$m/data
+echo "# call from $(cat /net/tcp/$m/remote | tr -d '\n') on /net/tcp/$m" >&2
+
+# Note: bash's `read` assumes a seekable fd can be rewound after a
+# chunked read, so on stream files use dd (exactly one read()) instead.
+dd bs=8192 count=1 status=none <&5 >/dev/null  # the request (one segment suffices here)
+printf 'HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\n%s\n' "$msg" >&5

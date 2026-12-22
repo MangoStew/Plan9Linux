@@ -1,0 +1,58 @@
+// Command p9 is the Plan 9 namespace toolkit for Linux, one binary for
+// several commands. Call it as "p9 <cmd> args" or through a link named after
+// the command (bin/9/bind, ...; put bin/9 in PATH, e.g. for rc).
+//
+//	rfork [cmd ...]                      new namespace (copy of this one)
+//	newns [-n nsfile] [cmd ...]          new namespace built from a file
+//	bind [-abcC] new old                 bind (or union) new onto old
+//	mount [-abcC] srvfile old [spec]     mount a 9P service (e.g. /srv/net)
+//	unmount [new] old                    undo a bind or mount
+//	ns                                   print the namespace
+//
+// bind, mount and unmount only work inside an rfork namespace. In bash,
+// `bind` is a builtin: use `p9 bind` there.
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+var cmds = map[string]func([]string) error{
+	"rfork":   rforkMain,
+	"newns":   newnsCmd,
+	"nsrun":   nsrunCmd,
+	"bind":    bindCmd,
+	"mount":   mountCmd,
+	"unmount": unmountCmd,
+	"ns":      nsCmd,
+}
+
+func main() {
+	if os.Getenv(stageEnv) != "" { // rfork stage 2, inside the new namespace
+		os.Unsetenv(stageEnv)
+		if err := stage2(os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "rfork:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	name, args := filepath.Base(os.Args[0]), os.Args[1:]
+	if _, ok := cmds[name]; !ok {
+		if len(args) == 0 {
+			fmt.Fprintln(os.Stderr, "usage: p9 rfork|newns|bind|mount|unmount|ns args...")
+			os.Exit(2)
+		}
+		name, args = args[0], args[1:]
+	}
+	run, ok := cmds[name]
+	if !ok {
+		fmt.Fprintf(os.Stderr, "p9: unknown command %q\n", name)
+		os.Exit(2)
+	}
+	if err := run(args); err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+		os.Exit(1)
+	}
+}
