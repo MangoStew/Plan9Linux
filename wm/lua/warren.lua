@@ -4,7 +4,7 @@
 -- layout: dwindle (every window halves what is left), master (one large, the
 -- rest stacked), monocle, float. It tells bars what it does in /wm/status,
 -- and does what they say: p9msg do view 3.
--- Keys (mod is super; warren.mod):
+-- Keys (mod is super; warren.mod, or $P9WM_MOD: alt, ctl):
 --	mod-return	terminal	mod-shift-c	close the window
 --	mod-p	launcher	mod-s	scratchpad: a terminal that comes and goes
 --	mod-j, mod-k	focus next/previous	mod-arrows	focus that way
@@ -25,8 +25,15 @@
 --	warren.keys()
 --	warren.start()
 
+-- $P9WM_MOD chooses the modifier without an init.lua
+local mod = os.getenv("P9WM_MOD")
+if mod ~= "alt" and mod ~= "ctl" then
+	if mod and mod ~= "" and mod ~= "super" then wm.log("P9WM_MOD is alt, ctl or super, not " .. mod) end
+	mod = "super"
+end
+
 local warren = {
-	mod = "super",
+	mod = mod,
 	gap = 14,		-- between windows, and half of that...
 	edge = 7,		-- ...plus this at the monitor's edges
 	split = 0.5,		-- the first window's share
