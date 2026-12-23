@@ -1,11 +1,12 @@
 -- The honeycomb rice: warren, with the colours of ~/.config/theme if there
--- are any, then those written to /wm/settings/colors (p9settings), its bar and
--- the wallpaper. See doc/POLICY.org, "The honeycomb rice".
+-- are any, else warren's own; then those written to /wm/settings/colors
+-- (p9settings); its bar and the wallpaper. See doc/POLICY.org, "The honeycomb rice".
 local warren = require "warren"
 
-local c = {	-- the default palette
-	accent = "d4a017", border = "444444", bg = "222222", bg_alt = "333333",
-	fg = "eeeeee", fg_dim = "bbbbbb", urgent = "ff0000",
+local w = warren.colors
+local c = {	-- the default palette: warren's
+	accent = w.accent, border = w.border, bg = w.bg, bg_alt = w.raised,
+	fg = w.fg, fg_dim = w.dim, urgent = w.urgent,
 }
 local home = os.getenv("HOME") or ""
 local conf = os.getenv("XDG_CONFIG_HOME") or home .. "/.config"
@@ -22,7 +23,7 @@ local function takefile(f)
 	return some
 end
 
--- The ribbon of the Guix logo: a light gold, folding into the accent.
+-- The border of the window in use: from light into the accent.
 local function lighter(hex, by)
 	return (hex:gsub("%x%x", function(x)
 		local v = tonumber(x, 16)
@@ -69,8 +70,8 @@ local function look(set)
 		opt("pad", "12x10")
 	end
 	if set or not own then
-		opt("colors-dark.background", c.term_bg)
-		opt("colors-dark.foreground", c.term_fg)
+		opt("colors-dark.background", c.term_bg or c.bg)
+		opt("colors-dark.foreground", c.term_fg or c.fg)
 		for i = 0, 7 do
 			opt("colors-dark.regular" .. i, c["color" .. i])
 			opt("colors-dark.bright" .. i, c["color" .. i + 8])
@@ -99,7 +100,7 @@ wm.style{
 warren.gap = 10
 warren.edge = 5
 
--- The wallpaper: what p9settings keeps, else the theme's.
+-- The wallpaper: what p9settings keeps, else the theme's, else warren's pines.
 local function exists(name)
 	local f = name and io.open(name)
 	if f then f:close() return name end
@@ -107,6 +108,7 @@ end
 local kept = io.open(conf .. "/p9wm/settings/wallpaper")
 warren.wallpaper = exists(kept and kept:read("l"))
 	or exists(conf .. "/theme/wallpaper") or exists(os.getenv("RICE_WALLPAPER"))
+	or warren.wallpaper
 if kept then kept:close() end
 
 warren.keys()

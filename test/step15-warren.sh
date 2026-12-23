@@ -103,7 +103,7 @@ mkdir -p "$T/home"
 (export HOME=$T/home RICE_WALLPAPER=$T/red.png; unset XDG_CONFIG_HOME RICE_PALETTE; start off "$PWD/contrib/rice/init.lua"; echo $P >"$T/pid"; wait $P) &
 export NAMESPACE=$T/off/ns P9SRV=$T/off/srv
 check "rice: its wallpaper"      waitfor '[ "$(px 3 300)" = ff0000 ]'
-check "its bar"                  waitfor '[ "$(px 19 24)" = d4a017 ]'
+check "its bar"                  waitfor '[ "$(px 19 24)" = 336b78 ]'
 check "its services"             waitfor 'p9msg -r session/programs | grep -q "p9settings running" && p9msg -r notify/log'
 p9msg -w settings/wallpaper "$T/blue wall.png"; p9msg -w settings/colors accent=00cc00
 check "another wallpaper"        waitfor '[ "$(px 3 300)" = 0000ff ]'
@@ -112,6 +112,12 @@ p9msg do reload; sleep 0.6
 check "both kept in a reload"    waitfor '[ "$(px 3 300)" = 0000ff ] && [ "$(px 19 24)" = 00cc00 ]'
 check "the services: still one"  t '[ $(sessions) = 1 ]'
 check "no lua errors in it"      t '! grep -i "lua:" $T/off/log'
+p9msg quit; wait
+mkdir "$T/home2"
+(export HOME=$T/home2; unset XDG_CONFIG_HOME RICE_PALETTE RICE_WALLPAPER; start off "$PWD/contrib/rice/init.lua"; echo $P >"$T/pid"; wait $P) &
+sleep 0.5
+check "with no theme: warren's"  waitfor '[ "$(px 19 24)" = 336b78 ]'
+check "and its pines"            waitfor 'c=$(px 3 300) && [ -n "$c" ] && [ $c != 1b1916 ] && [ $c != 000000 ]'
 p9msg quit; wait
 
 sed -i '/nonsense/d' "$T/plain.lua"
