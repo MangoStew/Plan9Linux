@@ -1,7 +1,7 @@
-;; Programs ported to p9wm windows (ports/, PORTING.md).
-;;   guix build -f ports.scm         mpv and kitty; prints their directories
+;; Programs ported to p9wm windows (ports/, doc/PORTING.md).
+;;   guix build -f ports/guix.scm     mpv and kitty; prints their directories
 ;; Outside p9wm they work as they always did. foot, emacs and others that are
-;; too tied to Wayland run as they are, under p9way (guix.scm has it).
+;; too tied to Wayland run as they are, under p9way (../guix.scm has it).
 (use-modules (guix packages)
              (guix gexp)
              (guix utils)
@@ -10,7 +10,7 @@
              (gnu packages video))
 
 ;; What the port in dir needs, so that other changes don't build it again.
-(define %ports-dir (string-append (dirname (current-filename)) "/ports"))
+(define %ports-dir (dirname (current-filename)))
 (define (port-files dir)
   (local-file %ports-dir (string-append "plan9-port-" dir)
               #:recursive? #t

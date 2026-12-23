@@ -1,13 +1,13 @@
 ;; SDL 3 with the p9wm video driver (sdl/), and SDL 2's interface on top.
-;;   guix build -f sdl.scm           both; prints two directories
+;;   guix build -f sdl/guix.scm       both; prints two directories
 ;; Programs needn't be rebuilt: SDL loads another copy of itself if told to
-;; (SDL3_DYNAMIC_API, SDL_DYNAMIC_API). See INSTALL.md, "SDL programs".
+;; (SDL3_DYNAMIC_API, SDL_DYNAMIC_API). See doc/INSTALL.md, "SDL programs".
 (use-modules (guix packages)
              (guix gexp)
              (guix utils)
              (gnu packages sdl))
 
-(define %sdl-dir (string-append (dirname (current-filename)) "/sdl"))
+(define %sdl-dir (dirname (current-filename)))
 
 (define sdl3-plan9
   (package
@@ -19,7 +19,9 @@
         #~(modify-phases #$phases
             (add-after 'unpack 'plan9-driver
               (lambda _
-                (invoke "sh" #$(file-append (local-file %sdl-dir "plan9-sdl" #:recursive? #t)
+                (invoke "sh" #$(file-append (local-file %sdl-dir "plan9-sdl" #:recursive? #t
+                                                        #:select? (lambda (file stat)
+                                                                    (not (string-suffix? ".scm" file))))
                                             "/patch.sh")
                         ".")))))))))
 

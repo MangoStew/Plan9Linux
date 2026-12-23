@@ -4,7 +4,7 @@
 # by SDL3_DYNAMIC_API and SDL_DYNAMIC_API. Needs p9mountd (see step5-wsys.sh):
 #   export P9D=/var/guix/profiles/per-user/$USER/p9/bin/p9d
 #   sg p9 -c "./dev.sh spikes/step10-sdl.sh"
-# It builds sdl.scm (a minute, once) and a DOOM (chocolate-doom, freedoom).
+# It builds sdl/guix.scm (a minute, once) and a DOOM (chocolate-doom, freedoom).
 cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 mkdir -p "$T/ns" "$T/srv"
@@ -23,7 +23,7 @@ px() { $W read screen | tail -c +$((61 + 4*($2*800+$1))) | head -c 3 | od -An -t
 last() { $W ls win | sort -n | tail -1; }
 pick() { grep -v -e -debug; }
 
-ours=$(guix build -f sdl.scm 2>/dev/null | pick)
+ours=$(guix build -f sdl/guix.scm 2>/dev/null | pick)
 stock=$(guix build sdl3 2>/dev/null | pick)
 lib() { for d in $ours; do ls $d/lib/$1 2>/dev/null; done; }
 export SDL3_DYNAMIC_API=$(lib libSDL3.so.0) SDL_DYNAMIC_API=$(lib libSDL2-2.0.so.0)

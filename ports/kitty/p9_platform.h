@@ -1,4 +1,4 @@
-/* kitty's GLFW in p9wm windows. Part of Plan9Linux; PORTING.md. MIT licence. */
+/* kitty's GLFW in p9wm windows. Part of Plan9Linux; doc/PORTING.md. MIT licence. */
 #pragma once
 #include <dlfcn.h>
 #include <stdio.h>

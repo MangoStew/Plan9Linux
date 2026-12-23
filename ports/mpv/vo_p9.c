@@ -1,7 +1,7 @@
 /*
  * mpv in a p9wm window: --vo=p9. Frames are scaled in software into the
  * window's shared memory; input is the window's mouse and kbd files.
- * Part of Plan9Linux; PORTING.md. MIT licence.
+ * Part of Plan9Linux; doc/PORTING.md. MIT licence.
  */
 #include <errno.h>
 #include <fcntl.h>

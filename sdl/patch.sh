@@ -2,7 +2,7 @@
 # Add the p9wm video driver (SDL_plan9video.c) to an unpacked SDL 3 source
 # tree. Written against 3.4.14; it stops if the places it changes moved.
 #   sdl/patch.sh SDL3-3.4.14
-# See INSTALL.md, "SDL programs".
+# See doc/INSTALL.md, "SDL programs".
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 cd "${1:?usage: patch.sh SDL-source-directory}"

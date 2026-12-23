@@ -1,6 +1,6 @@
 /*
  * kitty's GLFW in p9wm windows, by p9win and p9gl.
- * Part of Plan9Linux; PORTING.md. MIT licence.
+ * Part of Plan9Linux; doc/PORTING.md. MIT licence.
  *
  * The first window shown is the one kitty was started in, the others are
  * new ones (/wm/clone). kitty makes windows before it knows whether it will
