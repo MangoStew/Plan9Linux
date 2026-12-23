@@ -196,6 +196,8 @@ func (v *viewConn) tree(id int, shm bool) *rootDir {
 	kids := []srv9p.Node{
 		&srv9p.TextFile{Name: "outputs", Perm: 0444,
 			Get: func() (string, error) { return wm.Request("outputs") }},
+		&srv9p.TextFile{Name: "scale", Perm: 0444,
+			Get: func() (string, error) { return wm.Request("scale") }},
 		&srv9p.TextFile{Name: "snarf", Perm: 0666,
 			Get: func() (string, error) {
 				if err := v.focused(); err != nil {

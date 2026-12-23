@@ -33,7 +33,7 @@ LIST(deskmgrs);
 LIST(groups);			/* data: the manager */
 LIST(spaces);			/* data: the number */
 
-/* ---- xdg-output: for want of scales, wl_output again ---- */
+/* ---- xdg-output ---- */
 
 static const struct zxdg_output_v1_interface xdgout_impl = { destroyreq };
 
@@ -46,8 +46,8 @@ xo_get(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resour
 	r = mkres(c, &zxdg_output_v1_interface, v, id, &xdgout_impl, NULL, NULL);
 	if(r == NULL)
 		return;
-	zxdg_output_v1_send_logical_position(r, o->x, o->y);
-	zxdg_output_v1_send_logical_size(r, o->w, o->h);
+	zxdg_output_v1_send_logical_position(r, o->lx, o->ly);
+	zxdg_output_v1_send_logical_size(r, o->lw, o->lh);
 	if(v >= ZXDG_OUTPUT_V1_NAME_SINCE_VERSION)
 		zxdg_output_v1_send_name(r, o->name);
 	if(v < 3)

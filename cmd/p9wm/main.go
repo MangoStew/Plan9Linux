@@ -20,6 +20,11 @@
 //	               hide N, unhide N, locked 0|1, nolock WHY, output add|change|del NAME WxH x y
 //	outputs        one line per monitor: name minx miny maxx maxy, then 1
 //	               if the pointer is on it, else 0
+//	scale          one line per monitor: name and how large things are to be,
+//	               1 for normal; write the same to change it. All else
+//	               here stays in pixels
+//	idle           milliseconds since the last input; then the window whose
+//	               program is watched (a film: that counts as input), or 0
 //	locked         1 if the screen is, else 0
 //	status         a line the policy keeps for bars (ember: JSON)
 //	snarf          the snarf buffer (nested: the desktop's clipboard)
@@ -365,8 +370,13 @@ func serve(path string) {
 			Put: func(m string) error { _, err := wm.Request("setsnarf " + m); return err }},
 		&srv9p.TextFile{Name: "outputs", Perm: 0444,
 			Get: func() (string, error) { return wm.Request("outputs") }},
+		&srv9p.TextFile{Name: "scale", Perm: 0644, // a line a monitor: name, and how large things are; write the same
+			Get: func() (string, error) { return wm.Request("scale") },
+			Put: func(m string) error { _, err := wm.Request("scale " + strings.ReplaceAll(m, "\n", " ")); return err }},
 		&srv9p.TextFile{Name: "locked", Perm: 0444,
 			Get: func() (string, error) { return wm.Request("lock") }},
+		&srv9p.TextFile{Name: "idle", Perm: 0444, // milliseconds since the last input; the window that is watched
+			Get: func() (string, error) { return wm.Request("idle") }},
 		&srv9p.TextFile{Name: "status", Perm: 0444,
 			Get: func() (string, error) { return wm.Request("status") }},
 		&srv9p.TextFile{Name: "screen", Perm: 0400,

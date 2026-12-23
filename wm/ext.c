@@ -27,6 +27,7 @@
  *					the part sx sy sw sh, in 1/256 of a
  *					pixel, scaled to x y w h
  *	full S on			it wants to be fullscreen, or not to be
+ *	awake S on			it is watched: no idling while it shows
  *	title S text
  *	del S
  *	cursor w h hotx hoty  +memfd	over p9wl's surfaces (w 0: hidden)
@@ -54,8 +55,9 @@
  *	rel B  [+sync file]		no tree has B now: its client may draw in it
  *					(after that)
  *	full S on			it is fullscreen, or not (size follows)
- *	outs N / out name x y w h	N monitors
- *	size S w h
+ *	outs N / out name x y w h k	N monitors; k: their scale, in 1/120
+ *	size S w h k out		in pixels, as all here; k: the scale it is to
+ *					be drawn at, that of monitor out
  *	focus S out			keyboard focus; current monitor's index
  *	key code down swallowed		every physical key (evdev code)
  *	release				all keys went up (another VT is in front)
@@ -298,6 +300,8 @@ run(char *m, int *fds, int nfd)
 		core_extshmdamage(s, a, b, c, d);
 	else if(sscanf(m, "full %d %d", &s, &a) == 2)
 		core_extfull(s, a);
+	else if(sscanf(m, "awake %d %d", &s, &a) == 2)
+		core_extawake(s, a);
 	else if(sscanf(m, "free %d", &s) == 1)
 		core_extfree(s);
 	else if(sscanf(m, "title %d %n", &s, &n) == 1 && n > 0)

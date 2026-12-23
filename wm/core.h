@@ -33,6 +33,7 @@ struct Conn {
 	u32int	*shm;		/* pixels it shares (/wm/shm); nil: none */
 	ulong	shmlen;
 	int	shmw, shmh, shmstride;
+	int	awake;		/* its picture is watched: no idling while it shows */
 	uint	shmseq;		/* shows so far */
 	int	shmwait;	/* the last isn't on the screen yet */
 	struct Tex *tex;	/* with the GPU: screenimage's copy there, */

@@ -7,7 +7,9 @@ struct Box { int x0, y0, x1, y1; };
 typedef struct Out Out;
 struct Out {
 	char name[32];
-	int x, y, w, h;
+	int x, y, w, h;		/* in pixels */
+	int k;			/* how large things are on it: 120 is 1 */
+	int lx, ly, lw, lh;	/* as programs see it: smaller by that */
 	Box use;		/* what bars leave for windows */
 	struct wl_global *g;
 	struct wl_list res;	/* clients' wl_outputs */

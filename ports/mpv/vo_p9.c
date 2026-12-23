@@ -262,6 +262,12 @@ static int control(struct vo *vo, uint32_t request, void *data)
         }
         return VO_TRUE;
     }
+    case VOCTRL_KILL_SCREENSAVER:
+        p9win_awake(p->win, 1);
+        return VO_TRUE;
+    case VOCTRL_RESTORE_SCREENSAVER:
+        p9win_awake(p->win, 0);
+        return VO_TRUE;
     case VOCTRL_GET_FOCUSED:
         *(bool *)data = p->focused;
         return VO_TRUE;

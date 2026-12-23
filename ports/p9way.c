@@ -39,6 +39,7 @@
 #define nelem(a) ((int)(sizeof(a)/sizeof(a)[0]))
 
 enum { Maxmsg = 65536 + 64, Maxsurf = 256 };
+enum { One = 120 };	/* the scale 1, as p9wl has it (../wm/ext.c); others aren't used here */
 
 typedef struct Surf Surf;
 struct Surf {			/* a window, or a popup in one */
@@ -319,7 +320,7 @@ window(int id, int w, int h)
 		p9win_ask(win, w, h);
 	if(p9win_size(win, &s->w, &s->h) < 0)
 		s->w = s->h = 1;
-	tell("size %d %d %d", id, s->w, s->h);
+	tell("size %d %d %d %d 0", id, s->w, s->h, One);
 }
 
 /* ---- from p9wl ---- */
@@ -392,6 +393,9 @@ run(char *m, int fd)
 			p9win_full(s->win, a);
 			tell("full %d %d", id, a);
 		}
+	}else if(sscanf(m, "awake %d %d", &id, &a) == 2){
+		if((s = find(id)) != NULL && s->win)
+			p9win_awake(s->win, a);
 	}else if(sscanf(m, "del %d", &id) == 1){
 		if((s = find(id)) != NULL)
 			del(s);
@@ -667,7 +671,7 @@ events(Surf *w)
 			break;
 		case P9resize:
 			if(p9win_size(w->win, &w->w, &w->h) == 0){
-				tell("size %d %d %d", w->s, w->w, w->h);
+				tell("size %d %d %d %d 0", w->s, w->w, w->h, One);
 				dirty(w, 0, 0, w->w, w->h);
 			}
 			break;
@@ -763,9 +767,9 @@ startp9wl(char *name, int max)
 	n = p9win_outputs(r, nelem(r));
 	tell("outs %d", n > 0 ? n : 1);
 	for(i = 0; i < n; i++)
-		tell("out p9-%d %d %d %d %d", i+1, r[i][0], r[i][1], r[i][2]-r[i][0], r[i][3]-r[i][1]);
+		tell("out p9-%d %d %d %d %d %d", i+1, r[i][0], r[i][1], r[i][2]-r[i][0], r[i][3]-r[i][1], One);
 	if(n <= 0)
-		tell("out p9-1 0 0 1024 768");
+		tell("out p9-1 0 0 1024 768 %d", One);
 	snarfin();
 	for(n = 0; n < max-1; n += i){
 		if((i = read(out[0], name+n, max-1-n)) <= 0)

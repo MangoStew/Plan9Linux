@@ -68,10 +68,12 @@ struct Ext {
 	Part	*part;		/* or, if npart > 0, for us to compose, bottom to top */
 	int	npart;
 	int	pw, ph;		/* the picture's size; 0: none yet */
-	Point	sent;		/* the size last asked for (windows) */
+	Point	sent;		/* the size last asked for (windows), */
+	int	sentk, sento;	/* the scale, and the monitor */
 	Rectangle	r;	/* overlay: on screen, or in its parent */
 	int	parent, kbd;	/* overlay; kbd 1: takes the keyboard, 2: if clicked */
 	int	under;		/* overlay: below the windows; input if desktop */
+	int	awake;		/* it is watched: not idle while it shows */
 };
 
 struct Win {
@@ -166,7 +168,7 @@ static struct {
 	int onpress;		/* pick: report at the press, not the release */
 	/* menu */
 	Rectangle mr;
-	int mhit, lasthit, mn;
+	int mhit, lasthit, mn, mk;
 	char *mitem[64];
 } ui;
 
@@ -256,6 +258,10 @@ static void uicancel(void);
 static Ext *overat(Point);
 static Rectangle overrect(Ext*);
 static Rectangle outrect(Output*);
+static Output *curout(void);
+static int timesof(Output*);
+static void newcontent(Win*);
+static Output *outof(Win*);
 static void reshape(Win*, Rectangle);
 
 /* Finish the pending gesture: tell the policy (result nil = cancelled). */
@@ -322,31 +328,39 @@ mkcursor(Cursor *c, ushort *bits)
 
 static Cursor *shown;		/* nil: p9wl's */
 static int shownext;
+static int shownk;		/* and how many times its size */
+
+enum { Maxcurk = 4 };
 
 static void
 showcursor(Cursor *c)
 {
-	u32int pix[16*16];
-	int x, y, i;
+	static u32int pix[Maxcurk*16*Maxcurk*16];
+	u32int v;
+	int x, y, i, k;
 
 	if(c == nil)
 		c = &arrow;
-	if(shown && memcmp(shown, c, sizeof *c) == 0)
+	k = timesof(curout());
+	if(k > Maxcurk)
+		k = Maxcurk;
+	if(shown && k == shownk && memcmp(shown, c, sizeof *c) == 0)
 		return;
 	shown = c;
+	shownk = k;
 	shownext = 0;
-	for(y = 0; y < 16; y++)
-		for(x = 0; x < 16; x++){
-			i = 2*y + x/8;
-			if(c->set[i] & (0x80>>(x%8)))
-				pix[16*y+x] = 0xFF000000;
-			else if(c->clr[i] & (0x80>>(x%8)))
-				pix[16*y+x] = 0xFFFFFFFF;
-			else
-				pix[16*y+x] = 0;
+	for(y = 0; y < 16*k; y++)
+		for(x = 0; x < 16*k; x++){
+			i = 2*(y/k) + x/k/8;
+			v = 0;
+			if(c->set[i] & (0x80>>(x/k%8)))
+				v = 0xFF000000;
+			else if(c->clr[i] & (0x80>>(x/k%8)))
+				v = 0xFFFFFFFF;
+			pix[16*k*y+x] = v;
 		}
 	if(backend && backend->setcursor)
-		backend->setcursor(pix, 16, 16, -c->offset.x, -c->offset.y);
+		backend->setcursor(pix, 16*k, 16*k, -c->offset.x*k, -c->offset.y*k);
 }
 
 /* p9wl's cursor, over one of its surfaces. */
@@ -593,10 +607,34 @@ menuitem(int i)
 	return ui.mitem[i];
 }
 
+/* s in back at p, k times as large as f is. */
+static void
+bigstring(Point p, Memimage *ink, Memsubfont *f, char *s, int k)
+{
+	Memimage *m;
+	Point d;
+	int x, y;
+
+	if(k <= 1){
+		memimagestring(back, p, ink, ZP, f, s);
+		return;
+	}
+	d = Pt(memsubfontwidth(f, s).x, f->height);
+	if(d.x <= 0 || (m = allocmemimage(Rpt(ZP, d), XRGB32)) == nil)
+		return;
+	memfillcolor(m, DBlack);
+	memimagestring(m, ZP, white, ZP, f, s);
+	for(y = 0; y < d.y; y++)
+		for(x = 0; x < d.x; x++)
+			if(*wordaddr(m, Pt(x, y)) & 0x808080)
+				fill(rectaddpt(Rect(k*x, k*y, k*x+k, k*y+k), p), back->clipr, ink);
+	freememimage(m);
+}
+
 static int
 itemh(void)
 {
-	return (menufont ? menufont->height : 13) + Mvspace;
+	return ((menufont ? menufont->height : 13) + Mvspace)*ui.mk;
 }
 
 static void
@@ -605,13 +643,14 @@ menuopen(Point xy)
 	int i, wd, ww;
 	Rectangle r;
 
+	ui.mk = timesof(curout());
 	wd = 0;
 	for(i = 0; i < ui.mn; i++){
 		ww = menufont ? memsubfontwidth(menufont, menuitem(i)).x : 8*strlen(menuitem(i));
 		if(ww > wd)
 			wd = ww;
 	}
-	wd += 2*Mmargin;
+	wd = (wd + 2*Mmargin)*ui.mk;
 	if(ui.lasthit >= ui.mn)
 		ui.lasthit = 0;
 	r.min = subpt(xy, Pt(wd/2+Mborder, ui.lasthit*itemh() + itemh()/2 + Mborder));
@@ -657,10 +696,10 @@ drawmenu(Rectangle clip)
 		if(menufont == nil)
 			continue;
 		s = menuitem(i);
-		p.x = (ir.min.x + ir.max.x - memsubfontwidth(menufont, s).x)/2;
-		p.y = ir.min.y + Mvspace/2;
+		p.x = (ir.min.x + ir.max.x - ui.mk*memsubfontwidth(menufont, s).x)/2;
+		p.y = ir.min.y + ui.mk*Mvspace/2;
 		back->clipr = clip;
-		memimagestring(back, p, i == ui.mhit ? menuback : black, ZP, menufont, s);
+		bigstring(p, i == ui.mhit ? menuback : black, menufont, s, ui.mk);
 		back->clipr = back->r;
 	}
 }
@@ -1515,6 +1554,34 @@ static struct {
 } places[4*Maxout];
 static int nplace;
 
+/* How large things are to be on a monitor, plugged in or not: 120 is 1. All
+ * numbers here and in /wm stay pixels. Programs are told, and draw larger:
+ * p9wl's by its messages, Plan 9's by their display's dpi. */
+enum { One = 120 };
+static struct {
+	char name[32];
+	int k;
+} scales[4*Maxout];
+static int nscale;
+
+static int
+scaleof(Output *o)
+{
+	int i;
+
+	for(i = 0; i < nscale; i++)
+		if(strcmp(scales[i].name, o->name) == 0)
+			return scales[i].k;
+	return One;
+}
+
+/* The same, whole, for what can only be drawn so. */
+static int
+timesof(Output *o)
+{
+	return (scaleof(o) + One/2)/One;
+}
+
 static Rectangle
 outrect(Output *o)
 {
@@ -1569,6 +1636,64 @@ curout(void)
 		if(ptinrect(ui.xy, outrect(&outs[i])))
 			return &outs[i];
 	return &outs[0];
+}
+
+/* scale NAME S: a monitor's. */
+static char*
+setscale(char *name, char *s)
+{
+	double v;
+	int i, k;
+	char *e;
+
+	v = strtod(s, &e);
+	if(e == s || *e != 0 || !(v >= 0.5 && v <= 4))
+		return reply("!bad scale (want 0.5 to 4)");
+	k = v*One + 0.5;
+	for(i = 0; i < nscale; i++)
+		if(strcmp(scales[i].name, name) == 0)
+			break;
+	if(i == nelem(scales))
+		return reply("!too many monitors");
+	if(i == nscale){
+		strecpy(scales[i].name, scales[i].name + sizeof scales[i].name, name);
+		scales[nscale++].k = One;
+	}
+	if(scales[i].k == k)
+		return reply("");
+	scales[i].k = k;
+	for(i = 0; i < nout; i++)
+		if(strcmp(outs[i].name, name) == 0){
+			if(ui.state == Menumode)
+				uicancel();
+			outsdirty = 1;
+			event("output change %s %dx%d %d %d", name, outs[i].w, outs[i].h, outs[i].x, outs[i].y);
+			core_damageall();
+		}
+	return reply("");
+}
+
+static int
+dpiof(Win *w)
+{
+	return 100*scaleof(outof(w))/One;
+}
+
+/* Tell a Plan 9 program how large to draw; if that is news, with a resize. */
+static void
+setdpi(Win *w)
+{
+	int i, dpi, new;
+
+	dpi = dpiof(w);
+	new = 0;
+	for(i = 0; i < w->nconn; i++)
+		if(w->conn[i]->c.displaydpi != dpi){
+			w->conn[i]->c.displaydpi = dpi;
+			new |= w->conn[i]->c.screenimage != nil;
+		}
+	if(new)
+		newcontent(w);
 }
 
 /* Bring windows that no output shows any more to the first one. */
@@ -1891,7 +2016,6 @@ defaultrect(int dx, int dy)
 	return Rect(p.x, p.y, p.x+dx, p.y+dy);
 }
 
-static void newcontent(Win*);
 
 /* Move w to r, and give every client an image of the new content size. */
 static void
@@ -2087,11 +2211,66 @@ extfree(Ext *e)
 	free(e);
 }
 
+/* ---- idle: how long nobody has touched anything (/wm/idle) ---- */
+
+static uint lastinput;
+
+static void
+active(void)
+{
+	lastinput = wm_msec();
+}
+
+/* w is watched, a film say: nobody has to touch anything. */
+static int
+watched(Win *w)
+{
+	if(w->hidden)
+		return 0;
+	return w->ext ? w->ext->awake : top(w) && top(w)->awake;
+}
+
+/* Before w goes, is hidden, or stops being watched: the time starts there. */
+static void
+unwatch(Win *w)
+{
+	if(watched(w))
+		active();
+}
+
+/* Milliseconds; if a window is watched, 0 and its number. */
+static char*
+idle(void)
+{
+	int i;
+
+	if(!lk.on)	/* nobody sees it then */
+		for(i = 0; i < nwin; i++)
+			if(watched(wins[i])){
+				active();
+				return reply("0 %d", wins[i]->id);
+			}
+	return reply("%ud 0", wm_msec() - lastinput);
+}
+
+void
+core_extawake(int s, int on)
+{
+	Ext *e;
+
+	if((e = extof(s)) == nil)
+		return;
+	if(e->w)
+		unwatch(e->w);
+	e->awake = on;
+}
+
 static void
 delwin(Win *w)
 {
 	int i;
 
+	unwatch(w);
 	ghost(w);
 	damagewin(w->seen);
 	for(i = 0; i < w->nconn; i++){
@@ -2141,6 +2320,7 @@ hide(Win *w)
 
 	if(w->hidden)
 		return;
+	unwatch(w);
 	moved(w, Ahide);
 	w->hidden = 1;
 	damagewin(w->r);
@@ -2212,6 +2392,8 @@ core_attach(Conn *c, char *label, char *winsize)
 	c->c.mouserect = m->r;
 	c->stale = m->r;
 	c->win = w;
+	if(nout > 0)
+		c->c.displaydpi = dpiof(w);
 	w->conn[w->nconn++] = c;
 	w->hadconn = 1;
 	if(label && label[0]){
@@ -2419,7 +2601,7 @@ shmdrop(Conn *c)
 
 /*
  * shm N SESSION ...: size | buf FD w h stride | show [x0 y0 x1 y1] | drop
- *	| dmabuf (above) | show SLOT
+ *	| dmabuf (above) | show SLOT | awake 0|1
  * The pixels are copied during show, so the program may draw again as soon
  * as it is answered, and the window keeps its picture without it.
  */
@@ -2443,6 +2625,11 @@ shm(Win *w, int session, int nf, char **f)
 		return reply("%d %d", Dx(m->r), Dy(m->r));
 	if(nf == 1 && strcmp(f[0], "drop") == 0){
 		shmdrop(c);
+		return reply("");
+	}
+	if(nf == 2 && strcmp(f[0], "awake") == 0){
+		unwatch(w);
+		c->awake = atoi(f[1]) != 0;
 		return reply("");
 	}
 	if(nf >= 7 && strcmp(f[0], "dmabuf") == 0)
@@ -2719,27 +2906,37 @@ extmouseto(Ext *e, Point p, int b, uint ms)
 void
 core_extflush(void)
 {
-	int i;
+	int i, k;
 	Point d;
 	Ext *e;
+	Output *o;
 
 	keyfocus();
+	if(nout > 0 && ui.state != Moving)	/* not halfway */
+		for(i = 0; i < nwin; i++)
+			setdpi(wins[i]);
 	if(!ext_up())
 		return;
 	if(outsdirty){
 		outsdirty = 0;
 		ext_send("outs %d", nout);
 		for(i = 0; i < nout; i++)
-			ext_send("out %s %d %d %d %d", outs[i].name, outs[i].x, outs[i].y, outs[i].w, outs[i].h);
+			ext_send("out %s %d %d %d %d %d", outs[i].name, outs[i].x, outs[i].y, outs[i].w, outs[i].h, scaleof(&outs[i]));
 	}
 	for(i = 0; i < next; i++){
 		e = exts[i];
 		if(e->w == nil)
 			continue;
 		d = Pt(Dx(content(e->w)), Dy(content(e->w)));
-		if(!eqpt(d, e->sent)){
+		if(nout == 0 || e->sentk && ui.state == Moving && eqpt(d, e->sent))
+			continue;	/* not halfway */
+		o = outof(e->w);
+		k = scaleof(o);
+		if(!eqpt(d, e->sent) || k != e->sentk || o - outs != e->sento){
 			e->sent = d;
-			ext_send("size %d %d %d", e->s, d.x, d.y);
+			e->sentk = k;
+			e->sento = o - outs;
+			ext_send("size %d %d %d %d %d", e->s, d.x, d.y, k, e->sento);
 		}
 	}
 	extfocus();
@@ -3324,6 +3521,7 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 
 	if(back == nil)
 		return;
+	active();
 	p = Pt(x, y);
 	ob = ui.b;
 	ui.xy = p;
@@ -3523,6 +3721,7 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 void
 core_key(int r, int base, int mods)
 {
+	active();
 	if(lk.on)
 		lockkey(r, mods);
 	else if(!policy_key(r, base, mods))
@@ -3534,6 +3733,7 @@ core_keycode(int code, int down, int r, int base, int mods)
 {
 	int bound;
 
+	active();
 	if(lk.on){
 		lockcode(code, down, r);
 		if(down)
@@ -3558,6 +3758,7 @@ injectkey(int r, int mods, int how)
 {
 	int code;
 
+	active();
 	code = -1 - r;		/* no evdev code is negative */
 	if(lk.on){
 		if(how & Kdn)
@@ -3763,7 +3964,7 @@ enum { Dotr = 7, Dotgap = 26, Maxdots = 24 };
 
 /* The middle of a monitor, whose middle is c; in back. */
 static void
-lockbox(Point c, Rectangle clip)
+lockbox(Point c, Rectangle clip, int k)
 {
 	u32int bg;
 	int i, n;
@@ -3778,13 +3979,13 @@ lockbox(Point c, Rectangle clip)
 	if(n > Maxdots)
 		n = Maxdots;
 	for(i = 0; i < n; i++)
-		dot(Pt(c.x + i*Dotgap - (n-1)*Dotgap/2, c.y), Dotr, xrgb(lk.msg ? red : titlecol), clip);
+		dot(Pt(c.x + (i*Dotgap - (n-1)*Dotgap/2)*k, c.y), k*Dotr, xrgb(lk.msg ? red : titlecol), clip);
 	s = lk.checking ? "Checking" : lk.msg ? lk.msg : n ? "" : "Locked. Type your password";
 	if(lockfont == nil)
 		return;
 	ink = 2*(bg>>16 & 0xFF) + 5*(bg>>8 & 0xFF) + (bg & 0xFF) > 8*128 ? black : white;
 	back->clipr = clip;
-	memimagestring(back, Pt(c.x - memsubfontwidth(lockfont, s).x/2, c.y + 2*Dotgap), ink, ZP, lockfont, s);
+	bigstring(Pt(c.x - k*memsubfontwidth(lockfont, s).x/2, c.y + 2*Dotgap*k), ink, lockfont, s, k);
 	back->clipr = back->r;
 }
 
@@ -3800,12 +4001,12 @@ lockdraw(Rectangle r)
 	for(i = 0; i < nout; i++){
 		m = outrect(&outs[i]);
 		c = divpt(addpt(m.min, m.max), 2);
-		if(!rectclip(&m, insetrect(Rpt(c, c), -Maxdots*Dotgap/2 - Dotgap))
+		if(!rectclip(&m, insetrect(Rpt(c, c), -(Maxdots*Dotgap/2 + Dotgap)*timesof(&outs[i])))
 		|| !rectclip(&m, r) || !rectclip(&m, back->r))
 			continue;
 		gpu = ongpu;	/* as in gpumenu */
 		ongpu = 0;
-		lockbox(c, m);
+		lockbox(c, m, timesof(&outs[i]));
 		ongpu = gpu;
 		if(!gpu)
 			continue;
@@ -4306,6 +4507,8 @@ core_request(const char *req)
 		out = reply("!empty request");
 	else if(strcmp(f[0], "lock") == 0)
 		out = nf == 2 ? lockreq(f[1]) : reply("%d", lk.on);
+	else if(strcmp(f[0], "idle") == 0 && nf == 1)
+		out = idle();
 	else if(strcmp(f[0], "list") == 0){
 		fmtstrinit(&fmt);
 		for(i = 0; i < nwin; i++)
@@ -4360,6 +4563,18 @@ core_request(const char *req)
 		if(backend->relayout)
 			backend->relayout();
 		out = reply("");
+	}else if(strcmp(f[0], "scale") == 0 && nf == 1){
+		fmtstrinit(&fmt);
+		for(i = 0; i < nout; i++)
+			fmtprint(&fmt, "%s %.6g\n", outs[i].name, (double)scaleof(&outs[i])/One);
+		out = fmtstrflush(&fmt);
+	}else if(strcmp(f[0], "scale") == 0 && nf%2 == 1){
+		for(i = 1; i < nf; i += 2){
+			free(out);
+			out = setscale(f[i], f[i+1]);
+			if(out[0])
+				break;
+		}
 	}else if(strcmp(f[0], "info") == 0)
 		out = reply("%11d %11d %11d %11d %11d ", back->r.min.x, back->r.min.y,
 			back->r.max.x, back->r.max.y, cur ? cur->id : 0);
@@ -4462,6 +4677,7 @@ core_init(const char *drawname)
 
 	if(draw_listen(drawname) < 0)
 		return -1;
+	active();
 	black = col(DBlack);
 	white = col(DWhite);
 	red = col(DRed);

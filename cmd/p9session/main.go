@@ -1,10 +1,11 @@
 // P9session keeps the programs of a p9wm desktop running, and locks and ends
 // it. Its files are p9wm's /wm/session (cmd/p9wm/services.go):
 //
-//	ctl        lock | logout | restart NAME | stop NAME | start NAME
+//	ctl        lock | logout | idle MINUTES | restart NAME | stop NAME | start NAME
 //	state      locked or unlocked
 //	event      read: the state, then each change of it
 //	programs   what it runs, a line each: NAME running|stopped|ended PID
+//	idle       after how many minutes without input it locks; 0: never
 //
 //	p9msg -w session/ctl lock
 //
@@ -16,6 +17,11 @@
 // Each COMMAND, and each line of ~/.config/p9wm/session/run, is a shell
 // command, whose name is its first word's last part. One that fails is
 // started again; one that exits with 0 is done. They end with p9wm.
+//
+// It locks when nobody has touched anything for a while, unless a window
+// shows what is watched, like a film (/wm/idle), and before the machine
+// sleeps (sleep.go). The minutes are in ~/.config/p9wm/session/idle; 10
+// without it.
 //
 // It is p9wm that locks the screen (cmd/p9wm/lock.go), so nothing that
 // happens to p9session, or to what it runs, unlocks it.
@@ -55,6 +61,8 @@ type session struct {
 	mu     sync.Mutex
 	locked bool
 	ending bool
+	idle   time.Duration // before it locks; 0: never
+	reidle chan struct{} // idle changed, or it was unlocked
 	progs  []*program
 	left   sync.WaitGroup
 }
@@ -74,6 +82,7 @@ func (s *session) told(line string) {
 		defer s.mu.Unlock()
 		s.locked = line == "locked 1"
 		s.events.Send(s.state())
+		s.poke()
 	case strings.HasPrefix(line, "nolock "): // the lock key: nobody else to tell
 		go s.complain(strings.TrimPrefix(line, "nolock "))
 	}
@@ -91,6 +100,16 @@ func (s *session) ctl(m string) error {
 	switch {
 	case len(f) == 1 && f[0] == "lock":
 		return s.wm.Ctl("lock")
+	case len(f) == 2 && f[0] == "idle":
+		d, err := minutes(f[1])
+		if err != nil {
+			return err
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.idle = d
+		s.poke()
+		return nil
 	case len(f) == 1 && f[0] == "logout":
 		// p9run looks for it, to end the login too
 		os.WriteFile(filepath.Join(wmsrv.SrvDir(), "logout"), nil, 0600)
@@ -113,7 +132,7 @@ func (s *session) ctl(m string) error {
 		}
 		return nil
 	}
-	return errors.New("want lock, logout, or start, stop or restart and a program")
+	return errors.New("want lock, logout, idle and minutes, or start, stop or restart and a program")
 }
 
 func (s *session) programs() (string, error) {
@@ -237,7 +256,7 @@ func (s *session) own() {
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("p9session: ")
-	s := &session{}
+	s := &session{idle: defaultIdle, reidle: make(chan struct{}, 1)}
 	w, err := wmsrv.Dial(s.told)
 	if err != nil {
 		log.Fatalf("no p9wm here: %v", err)
@@ -250,6 +269,11 @@ func main() {
 		s.add(c)
 	}
 	s.own()
+	if err := s.ownIdle(); err != nil {
+		log.Printf("idle: %v; it stays %v", err, s.idle)
+	}
+	go s.watchIdle()
+	go beforeSleep(s.lockForSleep)
 
 	files := func() []srv9p.Node {
 		return []srv9p.Node{
@@ -267,6 +291,11 @@ func main() {
 	}
 	full := srv9p.NewDir("/", 0555, append(files(),
 		&srv9p.TextFile{Name: "ctl", Perm: 0200, Put: s.ctl},
+		&srv9p.TextFile{Name: "idle", Perm: 0400, Get: func() (string, error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return fmt.Sprintln(s.idle.Minutes()), nil
+		}},
 		&srv9p.TextFile{Name: "programs", Perm: 0400, Get: s.programs})...)
 	s.left.Add(len(s.progs))
 	for _, p := range s.progs {

@@ -19,6 +19,8 @@ g viewporter "$wp/stable/viewporter/viewporter.xml"
 syncobj="$wp/staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml"
 if [ -f "$syncobj" ]; then g syncobj "$syncobj"; P9WL_CFLAGS="$P9WL_CFLAGS -DSYNCOBJ"; fi
 g xdg-decoration "$wp/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
+g idle-inhibit "$wp/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml"
+g fractional-scale "$wp/staging/fractional-scale/fractional-scale-v1.xml"
 g xdg-activation "$wp/staging/xdg-activation/xdg-activation-v1.xml"
 g layer-shell "$wlr/unstable/wlr-layer-shell-unstable-v1.xml"
 $CC -std=gnu11 -O2 -g -Wall -Wno-parentheses $P9WL_CFLAGS -I"$gen" -o "$out" "$src"/*.c "$gen"/*.c \

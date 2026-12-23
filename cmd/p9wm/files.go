@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -912,6 +913,7 @@ func openShm(s *session, _ uint8) (*devHandle, error) {
 	// with s.mu held:
 	var last, told uint32 // our last show; the last one a read told of
 	first := true
+	var awake atomic.Bool
 	h := &devHandle{}
 	command := func(line string) error {
 		f := strings.Fields(line)
@@ -955,6 +957,10 @@ func openShm(s *session, _ uint8) (*devHandle, error) {
 			s.shmOwner = h
 			s.mu.Unlock()
 			return nil
+		case f[0] == "awake" && len(f) == 2: // a film: until 0, or h closes
+			awake.Store(f[1] != "0")
+			_, err := req("awake " + f[1])
+			return err
 		case f[0] == "show" && (len(f) == 1 || len(f) == 2 || len(f) == 5):
 			r, err := req(strings.Join(f, " "))
 			if err != nil {
@@ -967,7 +973,7 @@ func openShm(s *session, _ uint8) (*devHandle, error) {
 			s.mu.Unlock()
 			return nil
 		}
-		return errors.New("bad shm message (want: buf pid fd width height stride, show [minx miny maxx maxy], dmabuf slot pid ..., or show slot)")
+		return errors.New("bad shm message (want: buf pid fd width height stride, show [minx miny maxx maxy], dmabuf slot pid ..., show slot, or awake 0|1)")
 	}
 	*h = devHandle{
 		write: func(p []byte) error {
@@ -1018,6 +1024,9 @@ func openShm(s *session, _ uint8) (*devHandle, error) {
 			s.mu.Unlock()
 			if mine {
 				req("drop")
+			}
+			if awake.Load() {
+				req("awake 0")
 			}
 		},
 	}

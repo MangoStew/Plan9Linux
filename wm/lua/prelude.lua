@@ -53,6 +53,14 @@ function wm.arrange(t)
 	return wm.req(s)
 end
 
+-- How large things are on a monitor: wm.scale{ ["eDP-1"] = 1.5 }. Sizes and
+-- places stay pixels; programs draw larger.
+function wm.scale(t)
+	local s = "scale"
+	for name, k in pairs(t) do s = s .. string.format(" %s %.4f", name, k) end
+	return wm.req(s)
+end
+
 function wm.unfocus() return wm.ctl("unfocus") end
 
 function wm.current()

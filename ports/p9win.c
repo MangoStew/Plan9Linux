@@ -760,6 +760,13 @@ p9win_full(P9win *w, int on)
 }
 
 void
+p9win_awake(P9win *w, int on)
+{
+	if(w->shm >= 0)		/* an older p9wm refuses it */
+		writeall(w->shm, on ? "awake 1" : "awake 0", 7);
+}
+
+void
 p9win_hide(P9win *w, int on)
 {
 	ctl(w, on ? "hide" : "unhide");

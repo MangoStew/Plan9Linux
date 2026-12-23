@@ -152,6 +152,7 @@ mpv)
 	check "its title"                 label probe
 	check "draws: the picture"        waitfor '[ $(px 400 300) = ffffff ]'
 	check "draws: black beside it"    waitfor '[ $(px 110 300) = 000000 ]'
+	check "while it plays: not idle"  waitfor "[ \"\$(p9msg -r idle)\" = '0 $N' ]"
 	c key aé; c press 0xF016; k 0xF011; c release 0xF016; c press 0xF017; k 0x62; c release 0xF017
 	check "keys"                      t "has key-a && has key-e-acute && has key-shift-left && has key-ctrl-b"
 	c mouse 204 254 0; c mouse 204 254 1; c mouse 204 254 0; c mouse 204 254 8; c mouse 204 254 0
@@ -169,6 +170,10 @@ mpv)
 	[ -n "$SHOT" ] && c dump $SHOT
 	echo delete | $W write win/$N/ctl
 	check "ends with its window"      waitfor "[ \$(wins) = 0 ] && ! pgrep -f 'input-conf=$T/keys'"
+	run "p9way $m --no-config --no-osc --vo=wlshm av://lavfi:color=c=white:size=100x100:rate=25 >>$L 2>&1"
+	check "under p9way: draws"        waitfor '[ $(px 400 300) = ffffff ]'
+	check "there too: not idle"       waitfor "[ \"\$(p9msg -r idle)\" = '0 $N' ]"
+	echo delete | $W write win/$N/ctl; gone
 	run "$m --no-config --untimed --frames=600 av://lavfi:testsrc2=size=1920x1080:rate=600 >>$L 2>&1"
 	waitfor '[ $(wins) = 1 ]'; s=$(date +%s%N); gone; e=$(date +%s%N)
 	echo "     1920x1080 scaled into 592x392: $((600000000000/(e-s))) frames a second"

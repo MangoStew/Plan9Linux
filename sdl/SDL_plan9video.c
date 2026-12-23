@@ -712,6 +712,17 @@ static void PLAN9_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window)
     window->internal = NULL;
 }
 
+// p9wm ends it when the shm file closes, so it can't outlive the program
+static bool PLAN9_SuspendScreenSaver(SDL_VideoDevice *_this)
+{
+    SDL_Window *w = _this->windows;
+
+    if (w && w->internal && w->internal->shm >= 0) {
+        P9_Write(w->internal->shm, _this->suspend_screensaver ? "awake 1" : "awake 0", 7);
+    }
+    return true;
+}
+
 static bool PLAN9_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_PropertiesID props)
 {
     int w, h;
@@ -747,6 +758,9 @@ static bool PLAN9_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_P
     if (!P9_Size(&w, &h)) {
         PLAN9_DestroyWindow(_this, window);
         return false;
+    }
+    if (_this->suspend_screensaver) { // SDL asked before there was a window
+        P9_Write(d->shm, "awake 1", 7);
     }
     window->x = window->y = 0;
 #ifdef SDL_VIDEO_OPENGL_EGL
@@ -1401,6 +1415,7 @@ static SDL_VideoDevice *PLAN9_CreateDevice(void)
     d->HideWindow = PLAN9_HideWindow;
     d->RaiseWindow = PLAN9_RaiseWindow;
     d->SetWindowFullscreen = PLAN9_SetWindowFullscreen;
+    d->SuspendScreenSaver = PLAN9_SuspendScreenSaver;
     d->CreateWindowFramebuffer = PLAN9_CreateWindowFramebuffer;
     d->UpdateWindowFramebuffer = PLAN9_UpdateWindowFramebuffer;
     d->DestroyWindowFramebuffer = PLAN9_DestroyWindowFramebuffer;

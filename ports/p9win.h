@@ -80,6 +80,7 @@ int	p9win_vsync(P9win*);
 
 void	p9win_title(P9win*, const char*);
 void	p9win_full(P9win*, int on);
+void	p9win_awake(P9win*, int on);	/* a film is on: the screen isn't to lock */
 void	p9win_hide(P9win*, int on);
 void	p9win_raise(P9win*);	/* and give it the keyboard */
 void	p9win_warp(P9win*, int x, int y);

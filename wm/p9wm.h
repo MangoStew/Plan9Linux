@@ -207,6 +207,7 @@ void core_extfree(int b);
 enum { Partn = 9 };	/* a part: buffer x y w h, and of the buffer, in 1/256: x y w h */
 void core_exttree(int s, int w, int h, int n, const int *part);	/* n times Partn */
 void core_extfull(int s, int on);
+void core_extawake(int s, int on);
 void core_extdamage(int s, int x0, int y0, int x1, int y1);
 void core_exttitle(int s, const char *title);
 void core_extdel(int s);
