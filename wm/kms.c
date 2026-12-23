@@ -1270,6 +1270,7 @@ inputevents(void)
 	struct libinput_event_pointer *p;
 	struct libinput_event_keyboard *kb;
 	struct libinput_event_switch *sw;
+	struct libinput_device *dev;
 	uint32_t t;
 	int b;
 	double v;
@@ -1277,6 +1278,12 @@ inputevents(void)
 	libinput_dispatch(k.li);
 	while((e = libinput_get_event(k.li)) != NULL){
 		switch(libinput_event_get_type(e)){
+		case LIBINPUT_EVENT_DEVICE_ADDED:
+			/* a touchpad: a tap clicks; two fingers button 3, three button 2 */
+			dev = libinput_event_get_device(e);
+			if(libinput_device_config_tap_get_finger_count(dev) > 0)
+				libinput_device_config_tap_set_enabled(dev, LIBINPUT_CONFIG_TAP_ENABLED);
+			break;
 		case LIBINPUT_EVENT_KEYBOARD_KEY:
 			kb = libinput_event_get_keyboard_event(e);
 			key(libinput_event_keyboard_get_key(kb),

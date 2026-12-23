@@ -126,6 +126,8 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 - [ ] 5h. Devices for real (needs you): =cat /n/dev/cam/frame=, =/n/dev/audio=,
    a disk. Missing: v4l2loopback and pipe-source on the importing side tried
    out, H.264, X screens.
+- [ ] 5k. Touchpads: a tap clicks (=wm/kms.c=). Untried: it needs a real touchpad,
+   on tty2 or a laptop (needs you). One finger button 1, two 3, three 2.
 - [ ] 5i. XFCE on tty2 (needs you): =contrib/xfce/start=; menus, taskbar, pager, title bars,
    ctl-alt-l, log out. Missing: =doc/PORTING.org=, "XFCE on p9wm".
 - [ ] 6. p9d at login for gunter (glenda's session already starts it): a Guix
