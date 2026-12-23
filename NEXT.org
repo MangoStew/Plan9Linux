@@ -1,9 +1,9 @@
 #+TITLE: Next
 #+OPTIONS: ^:{}
 
-What is being worked on, and what to know to work on it. Design:
+What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Design:
 =README.md=, =doc/DESIGN.org=, =doc/RENDER.org=, =doc/POLICY.org=. Installing:
-=doc/INSTALL.org=. History and findings: =spikes/RESULTS.org=. Tick items off; write findings there.
+=doc/INSTALL.org=. History and findings: =doc/RESULTS.org=. Tick items off; write findings there.
 
 * State (2026-12-22)
 
@@ -19,14 +19,14 @@ What is being worked on, and what to know to work on it. Design:
 | p9wl: Wayland programs under =p9wm -wl=; foot and wmenu in dwl; labels start with "p9wl" | done headless and nested; on tty2 icecat got no clicks: fixed headless only, tty2 untried |
 | p9mcp: an MCP server so Claude can see and drive p9wm | done; =.mcp.json= registers it |
 | =p9 import=, =p9d -listen= (dp9ik, TLS-PSK, exports): =/net=, =/wm=, files | done Linux to Linux, between two machines too (step 18); 9front untried |
-| =/wm/shm= (pictures in shared memory), SDL 3 and SDL 2 programs on it (=sdl/=), OpenGL without a copy in memory (read-back without a GPU) | done headless; tty2 untried |
+| =/wm/shm= (pictures in shared memory), SDL 3 and SDL 2 programs on it (=contrib/sdl/=), OpenGL without a copy in memory (read-back without a GPU) | done headless; tty2 untried |
 | GPU: compositing with GLES into scanout buffers, p9wl dmabufs without a copy, explicit sync, fullscreen buffers straight to the display; falls back to the CPU (=-gpu auto/on/off=) | done headless, and on the KMS code with faked commits (steps 11, 12); tty2 untried |
 | Wayland programs on =/wm= files: guide (=doc/PORTING.org=), mpv and kitty ports, =p9way= for the rest (foot, emacs), =/wm/clone= | done headless; tty2 untried |
-| Effects (=wm.style=), the ember window manager, =p9msg=, and =rice/= with a Quickshell shell; =rice.scm= packages it as =p9rice=, which glenda's tty2 session runs, with gunter's Guix Home programs and configs (=p9.scm=) | done headless (=spikes/step15-ember.sh=, and =p9rice -ns= with an empty home); tty2 untried |
-| Services: other programs' trees as =/wm/NAME= (=cmd/p9wm/services.go=, =wmsrv/=): =p9settings= (colours, wallpaper), =p9notify= (=/wm/notify=); the rice shows both | done headless (=spikes/step19-services.sh=, =step20-notify.sh=); settings on a kernel mount too; tty2 has run p9settings, looks unconfirmed; p9notify untried there |
-| Screen lock in p9wm's core, password by PAM (=auth/p9auth.c=, =cmd/p9wm/lock.go=); =p9session= (=/wm/session=): lock, log out, keeps programs running; =p9run= restarts a p9wm that dies locked | headless only (=spikes/step22-lock.sh=), tty2 untried; a right password through the real =login= service untried |
-| XFCE 4.20, unmodified, on p9wm: panel, desktop, taskbar, pager, settings, notifications, log out (=doc/PORTING.org=, "XFCE on p9wm") | headless only (=spikes/step23-xfce.sh=), tty2 untried |
-| Scales: =/wm/scale=, =wm.scale= in init.lua, a number per monitor, fractions too; Wayland programs draw at it, Plan 9's by their display's dpi, menus and lock screen too | headless only (=spikes/step24-daily.sh=, icecat by hand), tty2 untried |
+| Effects (=wm.style=), the ember window manager, =p9msg=, and =contrib/rice/= with a Quickshell shell; =rice.scm= packages it as =p9rice=, which glenda's tty2 session runs, with gunter's Guix Home programs and configs (=p9.scm=) | done headless (=test/step15-ember.sh=, and =p9rice -ns= with an empty home); tty2 untried |
+| Services: other programs' trees as =/wm/NAME= (=cmd/p9wm/services.go=, =wmsrv/=): =p9settings= (colours, wallpaper), =p9notify= (=/wm/notify=); the rice shows both | done headless (=test/step19-services.sh=, =step20-notify.sh=); settings on a kernel mount too; tty2 has run p9settings, looks unconfirmed; p9notify untried there |
+| Screen lock in p9wm's core, password by PAM (=auth/p9auth.c=, =cmd/p9wm/lock.go=); =p9session= (=/wm/session=): lock, log out, keeps programs running; =p9run= restarts a p9wm that dies locked | headless only (=test/step22-lock.sh=), tty2 untried; a right password through the real =login= service untried |
+| XFCE 4.20, unmodified, on p9wm: panel, desktop, taskbar, pager, settings, notifications, log out (=doc/PORTING.org=, "XFCE on p9wm") | headless only (=test/step23-xfce.sh=), tty2 untried |
+| Scales: =/wm/scale=, =wm.scale= in init.lua, a number per monitor, fractions too; Wayland programs draw at it, Plan 9's by their display's dpi, menus and lock screen too | headless only (=test/step24-daily.sh=, icecat by hand), tty2 untried |
 | Locks when idle (=/wm/idle=, =session/idle=, 10 minutes) unless a film is on, and before suspend (logind's delay inhibitor, =cmd/p9session/sleep.go=) | headless only (step 24; the sleep signal against a pretend logind, a real one gave the inhibitor); a real suspend untried |
 | X programs (=-wl=, through xwayland-satellite, started when first used) | done headless; tty2 untried |
 | =rcpu=, =rexport=, imports that reconnect | done Linux to Linux, between two machines too (step 18); 9front untried |
@@ -39,7 +39,7 @@ What is being worked on, and what to know to work on it. Design:
    super-shift-q quit; button 3 on the background: New, Delete, layouts.
 - [ ] 2. =/wm= under glenda on tty2: the user got "file does not exist" /
    "permission denied" reading =winid= and writing =label= (2026-12-21).
-   Not reproduced as gunter: =spikes/step5-wsys.sh= passes 18/18 with the
+   Not reproduced as gunter: =test/step5-wsys.sh= passes 18/18 with the
    real mount, and so do typed commands in 9term. Need the exact output.
    glenda's session runs =p9run -ns= (no setuid programs, so no sudo).
 - [X] 3. Modifier + button bindings: =wm.bind("super-button1", fn)=; dwl has
@@ -53,7 +53,7 @@ What is being worked on, and what to know to work on it. Design:
    Headless only, tty2 untried.
   - [X] 9front's own programs in p9wm windows, over 9P from a virtual
    machine: rio, acme, sam, mothra, page, colors, ktrans. What it took is in
-   =spikes/RESULTS.org=, "9front in a virtual machine". Headless only, tty2
+   =doc/RESULTS.org=, "9front in a virtual machine". Headless only, tty2
    untried; no script does it (it needs 9front's ISO).
 - [ ] 4. Nested window by hand: typing, repeat, Alt compose, wheel, cursors,
    clipboard both ways (Wayland input is untested by scripts).
@@ -80,7 +80,7 @@ What is being worked on, and what to know to work on it. Design:
 - [ ] 5b''. Plan 9 programs started from wmenu or foot don't open where plan9port
    is setup-wm.sh's: p9wm could give Wayland programs =wsysid=p9wm/new=
    (RESULTS.org, "on a plain Alpine").
-- [X] 5c. Import/export between two real machines (=spikes/step18-two.sh=).
+- [X] 5c. Import/export between two real machines (=test/step18-two.sh=).
   - [ ] With p9mountd on both (step 18 skips one check without it).
   - [ ] With 9front (needs you, or a VM): =rimport linuxbox /net= from 9front; =p9 import 9frontbox /=;
    =rcpu= and =rexport= both ways: 9front's scripts are as of 2023, and its
@@ -96,7 +96,7 @@ What is being worked on, and what to know to work on it. Design:
    Missing: overlay planes; NVIDIA untried; devdraw drawing on the GPU (doc/RENDER.org says
    why not); nested reads the GPU's picture back.
 - [ ] 5f. Ports on tty2 (needs you): =p9way foot=, =p9way emacs=, mpv and kitty
-   from =ports/guix.scm=; then over an import between two machines. Missing:
+   from =contrib/ports/guix.scm=; then over an import between two machines. Missing:
    menus taller than their window. =ctl key= with more than
    about 80 characters at once loses some (the 256-rune ring, =p9p-devdraw.h=).
 - [ ] 5g. X on tty2 (needs you). xwayland-satellite notes: xdg_wm_base 2 (menus aren't
@@ -104,7 +104,7 @@ What is being worked on, and what to know to work on it. Design:
 - [ ] 5h. Devices for real (needs you): =cat /n/dev/cam/frame=, =/n/dev/audio=,
    a disk. Missing: v4l2loopback and pipe-source on the importing side tried
    out, H.264, X screens.
-- [ ] 5i. XFCE on tty2 (needs you): =xfce/start=; menus, taskbar, pager, title bars,
+- [ ] 5i. XFCE on tty2 (needs you): =contrib/xfce/start=; menus, taskbar, pager, title bars,
    ctl-alt-l, log out. Missing: =doc/PORTING.org=, "XFCE on p9wm".
 - [ ] 6. p9d at login for gunter (glenda's session already starts it): a Guix
    Home service.
@@ -118,7 +118,7 @@ What is being worked on, and what to know to work on it. Design:
 
 1. Each window as files: done (3a).
 2. import/export between computers: done Linux to Linux (5c).
-3. Pixels for modern programs: done headless (=/wm/shm=, =sdl/=; 5d).
+3. Pixels for modern programs: done headless (=/wm/shm=, =contrib/sdl/=; 5d).
 4. GPU: done but for tty2 (5e).
 5. *Next: daily use*: Xwayland (done, 5g), bars, scaling, screen lock.
 
@@ -160,7 +160,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 - Policy: =-init file= or =$P9WM_INIT= (=none=: no policy);
   =p9wm -module dwl= prints a built-in module.
 
-| =spikes/= | Covers | Checks |
+| =test/= | Covers | Checks |
 |---+---+---|
 | =step3-p9wm.sh= | stage 1 under rio | 33 |
 | =step4-policy.sh= | policy and events | 41 |
@@ -185,56 +185,6 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step23-xfce.sh= | XFCE's programs on p9wm | 27 |
 | =step24-daily.sh= | scales, on the CPU and the GPU; idle and its lock | 46 |
 
-* Code map
-
-- =cmd/p9wm/main.go=: flags, the 9P tree (=ctl=, =snarf=, =event=,
-  =win/N/{ctl,label}=), starting programs (=sh -c "exec CMD"= with
-  =wsysid=p9wm/N=, own process group, SIGHUP on close), NAMESPACE. Attach
-  name N: window N's view (=winView=); =-ns= mounts it on =/wm=.
-- =cmd/p9wm/wctl.go=: rio's =wctl= messages and file, =wdir=, =kbdin=, =kbdtap=
-  (the core's half: =tapkey= in =wm/core.c=).
-- =wm/warp.c=: draw(3)'s =w= (scaled and rotated pictures), as in 9front.
-- =cmd/p9wm/files.go=: a window's devices, over a devdraw connection of
-  their own (=devdraw.go=); sessions, and who gets the window back.
-- =dev/remote=, p9d's =serve= op (=cmd/p9d/ctl.go=): p9d re-serves another
-  program's socket, since p9mountd mounts only what p9d serves; =p9 mount=
-  asks for it when the service isn't p9d's (=viaP9d=).
-- =cmd/p9d/net.go=: both ends of import: dialing, the listener, the
-  exports file. =internal/dp9ik= (p9any, tickets, keys file) over
-  =internal/ed448pak= (its key exchange); =internal/tlspsk= over
-  =internal/ccpoly=. =dev/export=: a directory that can't be left (unlike
-  =dev/ufs=), and =ReadOnly=. =cmd/p9/import.go=: the command.
-- =cmd/p9d/cpu.go=: what rcpu's and rexport's scripts ask for (=internal/rcscript=
-  reads them); =cmd/p9/rcpu.go=: the sending side, which serves our tree.
-  =dev/remote= =Link=: reconnecting. =dev/{media,proc,sd}=: the devices.
-- =cmd/p9wm/xwayland.go=: holds the X sockets, starts xwayland-satellite.
-- =wm/wm.go=, =wm.h=: Go API (Run, Request, Event); embeds =wm/lua/*.lua=.
-- =wm/loop.c=: the core thread's poll loop; requests in by eventfd, event
-  lines out; picks the backend; runs the policy between rounds.
-- =wm/core.c=: windows, compositing (pixman), menu, gestures, requests.
-- =wm/lua.c=, =policy.h=: Lua host; =wm/lua/{prelude,rio,dwl}.lua=.
-- =wm/ext.c=: the socket to p9wl (=$NAMESPACE/p9wm.wl=) and its messages;
-  =core.c= "p9wl's surfaces" shows them (=Ext=: window or overlay).
-- =xfce/=, =wm/lua/xfwm.lua=, =p9wl/desktop.c=: XFCE; see =doc/PORTING.org=.
-- =p9wl/p9wl.c=: the Wayland server. =cmd/p9wm/wayland.go= keeps it
-  running, gives programs WAYLAND_DISPLAY, runs =wm.spawn= commands.
-- =sdl/SDL_plan9video.c=: SDL's driver; =sdl/patch.sh= puts it in an SDL 3
-  tree, =sdl/guix.scm= builds that and sdl2-compat on it.
-- =ports/p9win.c=: a window by its files, for C programs; =p9gl.c=: OpenGL in
-  one. =p9way.c=: p9wm's side of p9wl's socket on top of p9win, so changes to
-  the messages in =wm/ext.c= concern it too. =mpv/=, =kitty/=: back ends and
-  =patch.sh=; =ports/guix.scm= builds them. =cmd/p9wm/clone.go=: =/wm/clone=.
-- =cmd/p9mcp=: the MCP server, a client of the =/wm= files.
-- =wm/draw.c=, =sock.c=, =p9p-*=: devdraw server; plan9port's devdraw
-  vendored (MIT), single-threaded, replies queued per client.
-- =wm/gpu.c=: GBM, EGL, GLES 3: textures, targets, drawing. =core.c='s =fill=,
-  =blitpix=, =blittex= go there or to pixman (=ongpu=); =core_paint= draws into
-  a KMS buffer, other backends read the picture back (=paintback=).
-  p9wl's "Trees" (p9wl.c) and =Buf= / =Part= (core.c): dmabufs and who has them.
-- Backends: =headless.c=, =nested.c= (tag =nested=; Wayland, xdg-shell
-  files generated by build.sh), =kms.c= (libseat, atomic KMS; per output:
-  GPU or dumb buffers, damage, flips; udev hotplug; libinput, xkbcommon).
-
 * tty2 setup
 
 =~/.config/guix/p9.scm=, loaded by =config.scm=: user glenda, auto-login
@@ -244,48 +194,3 @@ on tty2; =/etc/profile.d/p9-glenda.sh= runs the session (=p9rice -ns=, from =ric
 =~glenda/.local/state/p9/{p9wm,p9d}.log= (group-readable for gunter).
 Ctrl-Alt-Backspace quits to a shell; =sh $P9_SESSION= restarts. rio
 instead of dwl: glenda's =~/.config/p9wm/init.lua= with =require "rio"=.
-
-* Pitfalls
-
-- plan9port headers rename libc names (listen, bind, ...) and clash with
-  =Menu=, =font=, =menuhit=: socket code lives in =sock.c=; core names
-  are =winraise=, =Menumode=, =menufont=, =itemat=. Link =-lmux=.
-- cgo rejects =-fsigned-char=.
-- wayland-scanner output must go to a temp file before the =//go:build
-  nested= line is prepended (writing to /dev/stdout truncated it).
-- Guix: homes are made after activation (session hook goes in
-  =/etc/profile.d=); =herd= for system services needs sudo; the =lua=
-  variable isn't 5.4, use =lua-5.4=.
-- No DISPLAY on a VT: p9wm sets NAMESPACE ($XDG_RUNTIME_DIR/ns) itself.
-- 9term sometimes segfaults at startup (about 1 in 40 on a loaded machine;
-  also seen: exit status 255): a plan9port bug, a signal handled in a new thread before libthread has
-  set it up. The window closes; p9wm logs it. It can fail step 3: run that
-  again, without a build alongside. Fix: patch plan9port (block signals
-  around pthread_create).
-- plan9port's rectclip passes empty rectangles; pixman reads negative
-  sizes as huge. =fill= / =blit= drop them (the tty2 crash).
-- =wctl= is rio's: a second read waits for a change, so =cat /wm/wctl= never
-  ends. Read it once (=dd count=1=), or read =win/N/ctl=.
-- v9fs: read a record's exact size from files that are also written, and
-  open twice to read and write at once (RESULTS.org, step 10).
-- =$= has two keys in newer keymaps, one above 255, which X programs never see:
-  p9wl types with the others (=onrune=).
-- A program from =&= or nohup ignores signals, and so do its children: p9d
-  catches them for rcpu's sake.
-- An import waits for the far machine at each step, so count the round trips
-  (=p9d -v=), not the bytes: =dev/remote= clunks its own fids without waiting
-  (=Forget=) and passes on a walk's qid (=srv9p.Qider=).
-- rcpu: a read of a device of ours (=/mnt/term/wm/mouse=) that is given up there
-  stays here until something comes.
-
-* Decisions
-
-- 2026-12-21: dwl is the default policy; rio stays built in.
-- 2026-12-21: policy language is Lua 5.4, embedded (not a separate
-  process on /wm/event): gestures need answers within one mouse event.
-- 2026-12-21: licence is MIT or public domain; reuse permissive open-source
-  code only (plan9port, pixman, wayland, xkbcommon, libdrm, libseat,
-  libinput, Lua: MIT; eudev's libudev LGPL, linked dynamically).
-- 2026-12-21: devdraw reuses plan9port's own code, vendored in =wm/p9p-*=.
-- 2026-12-21: p9wm is the priority, ahead of import and export.
-- 2026-12-21: develop nested in the Wayland desktop first, KMS after.

@@ -125,7 +125,7 @@ var plan9Errno = map[syscall.Errno]string{
 // errString renders err for the client. Linux v9fs maps error strings to
 // errnos by table: it knows Plan 9's file errors and the capitalised
 // strerror texts, but not 9front's network errors (they become errno 526,
-// ESERVERFAULT; see spikes/RESULTS.org). So kernel connections get the
+// ESERVERFAULT; see doc/RESULTS.org). So kernel connections get the
 // strerror text and everyone else the Plan 9 text.
 func errString(err error, kernel bool) string {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

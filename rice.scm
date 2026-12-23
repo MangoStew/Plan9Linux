@@ -1,4 +1,4 @@
-;; The rice (rice/), for someone with nothing of it in their home: p9rice
+;; The rice (contrib/rice/), for someone with nothing of it in their home: p9rice
 ;; starts p9run with it, and brings Quickshell, fonts, wallpaper and palette.
 ;;   guix build -f rice.scm
 ;; In a system config (load it, then):
@@ -33,7 +33,7 @@
                               (copy-file from to)
                               to)
                             ""))))
-            (copy-recursively #$(local-file (string-append %rice-dir "/rice") "rice"
+            (copy-recursively #$(local-file (string-append %rice-dir "/contrib/rice") "rice"
                                             #:recursive? #t)
                               rice)
             (delete-file (string-append rice "/start")) ;for a checkout

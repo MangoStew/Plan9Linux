@@ -15,7 +15,7 @@
 // A program in a window of its own namespace (p9wm -ns) has send and urgent
 // only: the others' notifications aren't its business.
 //
-// Programs that notify by D-Bus don't come here: rice/shell shows both.
+// Programs that notify by D-Bus don't come here: contrib/rice/shell shows both.
 package main
 
 import (

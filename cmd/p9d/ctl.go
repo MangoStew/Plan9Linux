@@ -285,7 +285,7 @@ func socketpair(name string) (net.Conn, int, error) {
 	}
 	// Close through the *os.File: closing the raw fd instead would leave the
 	// File's finalizer to close that number again later, by then possibly
-	// reused by a member directory (found by spikes/step2-ns.sh).
+	// reused by a member directory (found by test/step2-ns.sh).
 	pf := os.NewFile(uintptr(pair[0]), name)
 	conn, err := net.FileConn(pf) // dups the fd
 	pf.Close()

@@ -1,6 +1,6 @@
 -- xfwm: a window manager for the XFCE desktop, in xfwm4's place: floating
 -- windows, workspaces, and xfwm4's keys. XFCE's own programs do the rest;
--- xfce/ starts them. Its taskbar and pager show and do what is said here
+-- contrib/xfce/ starts them. Its taskbar and pager show and do what is said here
 -- (publish, "ask"). Programs draw their own title bars; a Plan 9 window has
 -- none, so move it by its border or with alt.
 --	alt-tab, alt-shift-tab	next, previous window	alt-f4	close

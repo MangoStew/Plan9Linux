@@ -34,8 +34,9 @@ elsewhere.
 | [PORTING.org](doc/PORTING.org) | making a Wayland program use p9wm's files; the XFCE desktop on p9wm |
 | [DESIGN.org](doc/DESIGN.org) | design of the core: p9d, namespaces, import/export |
 | [RENDER.org](doc/RENDER.org) | design of the renderer |
-| [NEXT.org](NEXT.org) | state, open items, code map |
-| [RESULTS.org](spikes/RESULTS.org) | findings and test results, by step |
+| [NEXT.org](NEXT.org) | state, open items, tests |
+| [HACKING.org](doc/HACKING.org) | code map, pitfalls, decisions |
+| [RESULTS.org](doc/RESULTS.org) | findings and test results, by step |
 
 ## Devices
 
@@ -188,7 +189,7 @@ Attaching to wsys as `new` makes a window: `p9 mount /srv/wsys /wm new`. It
 lasts as long as the mount. Attaching as `none` gives rio's view without a window:
 its `wctl` makes them.
 
-These are rio(4)'s files, checked against rio's source (`spikes/step21-rio.sh`).
+These are rio(4)'s files, checked against rio's source (`test/step21-rio.sh`).
 What differs: `wsys/` is there, and `win/` too, with `ctl` for `wctl`, which can be
 read to its end; `mouse` and `winname` count from the window's corner, not the
 screen's; `text` needs a 9term; `wctl`'s `scroll`, `noscroll` and `set` do nothing;
@@ -237,7 +238,7 @@ without touching the core. "Being rio" or "being dwl" is a policy choice.
   but restartable; for taskbars, pagers, rule daemons.
 - Shipped: `rio.lua` (floating, button-3 menu), `dwl.lua` (tags, tile,
   monocle), `ember.lua` (workspaces, dwindle, scratchpad; dressed up in
-  `rice/`). With no policy: windows open centred, click to focus.
+  `contrib/rice/`). With no policy: windows open centred, click to focus.
 
 ### Wayland bridge (p9wl)
 
@@ -293,7 +294,7 @@ Through p9wl or Xwayland; native Plan 9 apps have no GPU API.
 - p9wm: Go + cgo. C core (DRM, EGL/GLES, libinput, Lua) on one OS-locked
   thread; Go serves the files (srv9p) and passes ctl strings. Own package.
 - p9wl: C, separate binary (`p9wl/build.sh`). `p9wm -wl` runs it.
-- p9way: runs a Wayland program through `/wm` alone; `ports/` also has mpv and
+- p9way: runs a Wayland program through `/wm` alone; `contrib/ports/` also has mpv and
   kitty as native programs, and the C library they use. See `doc/PORTING.org`.
 
 ## Ideas

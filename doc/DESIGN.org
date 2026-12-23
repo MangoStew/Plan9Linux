@@ -145,7 +145,7 @@ unprivileged user, while the user controls what is shared.
        =setns= into the caller's namespace. That also worked, but a Go
        thread stuck in the caller's namespace corrupted the helper's own
        namespace checks. *p9mountd never enters a caller's namespace.*
-       See =spikes/RESULTS.org=.
+       See =doc/RESULTS.org=.
 - *p9mountd policy* (the security boundary):
   - Accepts only fds whose peer is the calling user's own p9d. It checks
     =SO_PEERCRED= and that the peer's executable is p9d. As a result, the

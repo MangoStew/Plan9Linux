@@ -16,7 +16,7 @@ p9wl:
 
 p9way:
 	mkdir -p bin
-	ports/build.sh bin/p9way
+	contrib/ports/build.sh bin/p9way
 
 p9auth:
 	mkdir -p bin

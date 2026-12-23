@@ -63,7 +63,7 @@
                 (setenv "CGO_LDFLAGS" (string-append "-L" plan9 "/lib"))
                 (invoke "go" "install" "-trimpath" "./cmd/p9wm")
                 (invoke "sh" "p9wl/build.sh" "p9wl/p9wl")
-                (invoke "sh" "ports/build.sh" "ports/p9way")
+                (invoke "sh" "contrib/ports/build.sh" "contrib/ports/p9way")
                 (invoke "sh" "auth/build.sh" "auth/p9auth")
                 (setenv "CGO_ENABLED" "0")))))
         (replace 'check
@@ -80,7 +80,7 @@
                                  (string-append #$output "/bin/" f)))
                       '("p9" "p9d" "p9mountd" "9"))
             (install-file "src/plan9linux/p9wl/p9wl" (string-append #$output "/bin"))
-            (install-file "src/plan9linux/ports/p9way" (string-append #$output "/bin"))
+            (install-file "src/plan9linux/contrib/ports/p9way" (string-append #$output "/bin"))
             (install-file "src/plan9linux/auth/p9auth" (string-append #$output "/bin"))
             ;; p9run: starts p9d and p9wm on a VT (see run.sh)
             (let ((run (string-append #$output "/bin/p9run")))

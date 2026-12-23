@@ -1,0 +1,15 @@
+#!/bin/sh
+# Run p9wm with the rice.
+#   contrib/rice/start		on a VT: the whole screen
+#   contrib/rice/start -size 1600x900	in a desktop: a window (nested), to try it
+here=$(cd "$(dirname "$0")" && pwd)
+case $(tty) in
+/dev/tty[0-9]*)
+	exec "$here/../../run.sh" -init "$here/init.lua" "$@";;	# builds this checkout first
+esac
+T=$(mktemp -d "${TMPDIR:-/tmp}/rice.XXXXXX")
+trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/ns" "$T/srv"
+cd "$here/../.." || exit 1
+NAMESPACE=$T/ns P9SRV=$T/srv PATH="$PWD/bin:$PATH" \
+	./dev.sh bin/p9wm -b nested -gpu on -wl -size 1600x900 -init "$here/init.lua" "$@"

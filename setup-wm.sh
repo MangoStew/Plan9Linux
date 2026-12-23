@@ -365,7 +365,7 @@ build() {
 	CGO_ENABLED=1 CGO_CFLAGS="-I$p9build/include -O2" CGO_LDFLAGS="-L$p9build/lib" \
 		GOTOOLCHAIN=local "$go" build -trimpath -o out/ ./cmd/p9wm
 	sh p9wl/build.sh out/p9wl
-	sh ports/build.sh out/p9way
+	sh contrib/ports/build.sh out/p9way
 	rm -f out/p9auth
 	if wants lock; then
 		sh auth/build.sh out/p9auth || die "no screen lock: it needs PAM's development files. Or leave out the part lock"
@@ -382,11 +382,11 @@ install_files() {	# under $destdir
 	rm -rf "$destdir$share"
 	! wants lock || put 755 out/p9auth "$destdir$bin/p9auth"
 	if wants xfce; then
-		for f in init.lua session.sh; do put 644 xfce/$f "$destdir$share/xfce/$f"; done
+		for f in init.lua session.sh; do put 644 contrib/xfce/$f "$destdir$share/xfce/$f"; done
 		command_file p9xfce "p9run with the XFCE desktop" "" xfce
 	fi
 	if wants rice; then
-		for f in rice/init.lua rice/shell.sh rice/shell/*; do put 644 "$f" "$destdir$share/$f"; done
+		for f in contrib/rice/init.lua contrib/rice/shell.sh contrib/rice/shell/*; do put 644 "$f" "$destdir$share/${f#contrib/}"; done
 		command_file p9rice "p9run with the honeycomb rice" \
 			'[ -n "$DBUS_SESSION_BUS_ADDRESS" ] || bus="dbus-run-session --"' rice
 	fi
@@ -485,7 +485,7 @@ root_stage() {	# run this script's root part
 # ---- main ----
 
 if on_guix && [ -z "$destdir" ] && [ $mode != build ]; then
-	die "on Guix System the package has it all: ./install.sh --wm, or rice.scm and xfce/guix.scm for the desktops"
+	die "on Guix System the package has it all: ./install.sh --wm, or rice.scm and contrib/xfce/guix.scm for the desktops"
 fi
 check_machine
 

@@ -5,7 +5,7 @@
 // Request (fdmsg): {"label": "...", "spec": "..."} plus one fd, a unix
 // socket connected to a p9d server. Reply: {} plus a detached mount fd
 // (fsmount) that the caller attaches with move_mount; or {"err": "..."}.
-// The daemon never enters a caller's namespace (see spikes/RESULTS.org).
+// The daemon never enters a caller's namespace (see doc/RESULTS.org).
 //
 // Policy (every condition must hold):
 //   - the caller is not root; it is in a mount and user namespace other than

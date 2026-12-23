@@ -91,7 +91,7 @@ func TestUnionFromFds(t *testing.T) {
 	}
 	// Let finalizers run before using the unions: a smoke check for fds
 	// closed twice (fd reuse order decides whether it bites; the
-	// end-to-end script spikes/step2-ns.sh is what caught the real bug).
+	// end-to-end script test/step2-ns.sh is what caught the real bug).
 	runtime.GC()
 	runtime.GC()
 	time.Sleep(20 * time.Millisecond) // finalizers run asynchronously

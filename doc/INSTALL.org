@@ -150,14 +150,14 @@ without Wayland. They need an SDL with our driver, but no rebuilding: SDL
 loads another copy of itself when told to. On Guix:
 
 #+begin_src sh
-for d in $(guix build -f sdl/guix.scm | grep -v -e -debug); do
+for d in $(guix build -f contrib/sdl/guix.scm | grep -v -e -debug); do
 	[ -e $d/lib/libSDL3.so.0 ] && export SDL3_DYNAMIC_API=$d/lib/libSDL3.so.0
 	[ -e $d/lib/libSDL2-2.0.so.0 ] && export SDL_DYNAMIC_API=$d/lib/libSDL2-2.0.so.0
 done
 chocolate-doom          # it takes over the window it is started in
 #+end_src
 
-Elsewhere: unpack SDL 3.4's source, run =sdl/patch.sh= on it, build it as its
+Elsewhere: unpack SDL 3.4's source, run =contrib/sdl/patch.sh= on it, build it as its
 own INSTALL.md says and set =SDL3_DYNAMIC_API= to the library; for SDL 2
 programs build sdl2-compat too. Outside p9wm the same library uses Wayland or
 X as usual.
@@ -166,7 +166,7 @@ X as usual.
 
 =p9way foot= runs a Wayland program through the files of the window it is
 started in (=p9wm -ns=). mpv and kitty have ports that need no p9way:
-=guix build -f ports/guix.scm=. See =PORTING.org=.
+=guix build -f contrib/ports/guix.scm=. See =PORTING.org=.
 
 * By hand on other distributions
 
@@ -451,7 +451,7 @@ In the source directory, with =PLAN9= and =PKG_CONFIG_PATH= set as above:
 export CGO_ENABLED=1 CGO_CFLAGS="-I$PLAN9/include -O2" CGO_LDFLAGS="-L$PLAN9/lib"
 go build -trimpath -o out/ ./cmd/p9wm
 sh p9wl/build.sh out/p9wl
-sh ports/build.sh out/p9way
+sh contrib/ports/build.sh out/p9way
 sed "s|@PLAN9@|$PLAN9|; s|@FOOT@|/usr|; s|@WLBIN@|/usr/bin|" etc/p9run >out/p9run
 
 sudo install -m 755 out/p9wm out/p9wl out/p9way out/p9run /usr/local/bin/

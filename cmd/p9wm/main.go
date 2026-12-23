@@ -325,7 +325,7 @@ func start(id int, cmd, dir string) error {
 	if *ns {
 		c.Env = append(c.Env, "wmpass="+newPass(id))
 	}
-	if *ns { // SDL programs use /wm if their SDL can (sdl/), whatever the desktop chose
+	if *ns { // SDL programs use /wm if their SDL can (contrib/sdl/), whatever the desktop chose
 		for _, k := range []string{"SDL_VIDEO_DRIVER", "SDL_VIDEODRIVER"} {
 			if v := os.Getenv(k); v != "" && !strings.HasPrefix(v, "plan9") {
 				c.Env = append(c.Env, k+"=plan9,"+v)

@@ -1,9 +1,9 @@
 # Plan9Linux
 
 Plan 9 for Linux: 9P servers, namespaces, and `p9wm`, a window system whose
-interface is files. Read `NEXT.org` first: state, open items, test list, code
-map, pitfalls, decisions. Design is in `README.md`, `doc/DESIGN.org`, `doc/RENDER.org`,
-`doc/POLICY.org`; findings are in `spikes/RESULTS.org`.
+interface is files. Read `NEXT.org` first (state, open items, test list), then
+`doc/HACKING.org` (code map, pitfalls, decisions). Design is in `README.md`, `doc/DESIGN.org`, `doc/RENDER.org`,
+`doc/POLICY.org`; findings are in `doc/RESULTS.org`.
 
 ## Build
 
@@ -33,8 +33,8 @@ at a change to p9wm yourself, instead of asking the user what is on screen.
 
 ## Test
 
-1. **Headless**, by you: the `spikes/step*.sh` that cover the change
-   (`./dev.sh spikes/step4-policy.sh`); `NEXT.org` lists them all. Some need
+1. **Headless**, by you: the `test/step*.sh` that cover the change
+   (`./dev.sh test/step4-policy.sh`); `NEXT.org` lists them all. Some need
    p9mountd; the top of each script says how to run it.
 2. **On tty2**, by the user: the real test. Headless doesn't cover real
    display output, input devices, VT switching or monitors, so anything
@@ -53,6 +53,6 @@ write it so in `NEXT.org`.
 
 ## Conventions
 
-- Tick off items in `NEXT.org`; write findings in `spikes/RESULTS.org`.
+- Tick off items in `NEXT.org`; write findings in `doc/RESULTS.org`.
 - Licence is MIT or public domain: reuse permissively licensed code only.
 - `sudo`, `herd` and `guix system reconfigure` are for the user to run.
