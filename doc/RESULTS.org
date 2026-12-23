@@ -965,3 +965,8 @@ Costs are of one core of two; 60 Hz animations in a private headless p9wm at
   =shm= hear it too. The place in that record isn't clamped to the window, as all others are: leaving at the
   top left looked like being at 0 0.
 - A window can go while its script is drawing in it. That write isn't an error then; =event= ends, and says so.
+
+** Drags move the window (2026-12-23; headless only, tty2 untried)
+
+- Only an outline moved until the button was up, as in rio: =live= was off, and neither warren nor XFCE's policy
+  turned it on. It is on in p9wm itself now, for resizing too; ~wm.style{ live = false }~ brings the outline back.

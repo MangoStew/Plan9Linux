@@ -139,7 +139,7 @@ enum {
 	Bordering,	/* the button held, edges follow */
 };
 
-/* The look: requests "style NAME VALUE...". As it is here it is rio's; the
+/* The look: requests "style NAME VALUE...". As it is here it is rio's, but for live; the
  * rest needs the GPU, and without one only border and the colours count. */
 static struct {
 	int border;
@@ -152,7 +152,7 @@ static struct {
 	int blur;		/* behind what shows through: 0 to Maxblur */
 	int anim;		/* ms that moves take; 0: none */
 	int live;		/* drags move the window, not an outline */
-} style = { .border = Borderwidth, .opacity = {1, 1} };
+} style = { .border = Borderwidth, .opacity = {1, 1}, .live = 1 };
 
 enum { Aopen = 1, Amove, Ashow, Ahide };
 static uint fxnow;		/* the time this frame shows */

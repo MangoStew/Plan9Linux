@@ -58,6 +58,8 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
   - mark in foot, button 2 in another; drag a file or a link from one window to another.
    Missing: pinches (zwp_pointer_gestures), a touchscreen, the volume keys while it is locked, sideways
    scrolling for Plan 9 windows, workspaces that follow the fingers.
+- [ ] 1g. Drags move and resize the window itself, not an outline, on tty2 (needs you): super-button1,
+   super-button3, between two monitors as well. Headless only, tty2 untried.
 - [ ] 1a. Missing, for package =panel= or p9ui: D-Bus's notifications (mako shows
    them), a volume in the bar, calendar, stats, icons in the launcher.
    To try on tty2 (needs you): warren's bar and its map, on by default.

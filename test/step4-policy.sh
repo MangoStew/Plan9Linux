@@ -75,7 +75,9 @@ check "warren: close"                 waitfor "[ \$($W ls win | wc -l) = 2 ]"
 key 0x31 $SUPER				# super-1
 check "warren: view workspace 1"      waitfor "[ \$(field 1 6) = visible ] && [ \$(field 3 6) = visible ]"
 A=1 B=3					# A on the left
-c mouse 100 100 1 $SUPER; c mouse 150 160 1 $SUPER; c mouse 150 160 0
+c mouse 100 100 1 $SUPER; c mouse 150 160 1 $SUPER
+check "warren: a dragged window follows" waitfor "[ \"\$(rect $A)\" = '62 72 485 648' ]"
+c mouse 150 160 0
 check "warren: super-button1 moves"   waitfor "[ \"\$(rect $A)\" = '62 72 485 648' ]"
 check "warren: moved window floats"   t "[ \"\$(rect $B)\" = '12 12 788 588' ] && [ \$(field $A 5) = current ]"
 c mouse 450 590 4 $SUPER; c mouse 350 490 4; c mouse 350 490 0	# super released early

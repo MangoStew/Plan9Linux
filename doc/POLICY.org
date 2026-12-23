@@ -58,7 +58,7 @@ On a weak GPU: ~wm.style{ blur = 0, shadow = 0, alpha = false }~.
 | ~alpha = false~ | programs' own transparency shows |
 | ~blur = 0~ | 1 to 5: behind windows, bars and menus that show it |
 | ~anim = 0~ | ms for windows to open, close, move, come and go |
-| ~live = false~ | drags move the window, not an outline |
+| ~live = true~ | drags move and resize the window itself; =false=: an outline, as rio does |
 
 =wm.slide(dx, dy)=: windows hidden and shown from now on move by that; 0, 0:
 they just fade.
