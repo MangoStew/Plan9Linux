@@ -10,7 +10,7 @@ import (
 	"os"
 	"strings"
 
-	"plan9linux/internal/ed448pak"
+	"plan9linux/9p/internal/ed448pak"
 )
 
 // Key is a user's key in an authentication domain.
@@ -97,7 +97,7 @@ func ReadKeys(path string) ([]*Key, error) {
 	return keys, sc.Err()
 }
 
-// fields splits a line at blanks; 'it”s' quotes, as in rc.
+// fields splits a line at blanks, but for what is in quotes, as in rc.
 func fields(s string) ([]string, error) {
 	var out []string
 	var w strings.Builder

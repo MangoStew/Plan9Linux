@@ -1,4 +1,4 @@
--- The XFCE desktop: the policy (wm/lua/xfwm.lua), and XFCE's session, once.
+-- The XFCE desktop: the policy (gui/p9wm/wm/lua/xfwm.lua), and XFCE's session, once.
 local here = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or "."
 local xfwm = require "xfwm"
 

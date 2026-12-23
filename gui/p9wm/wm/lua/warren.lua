@@ -7,6 +7,7 @@
 -- Keys (mod is super; warren.mod):
 --	mod-return	terminal	mod-shift-c	close the window
 --	mod-p	launcher	mod-s	scratchpad: a terminal that comes and goes
+--	mod-shift-p	lock, log out, shut down
 --	mod-j, mod-k	focus next/previous	mod-arrows	focus that way
 --	mod-shift-j, -k	move it along the order	mod-shift-arrows	swap that way
 --	mod-shift-return	to the front	mod-h, mod-l	first split smaller/larger
@@ -16,6 +17,7 @@
 --	mod-shift-space	float or tile the window	mod-e	fullscreen
 --	mod-minus, mod-equal	gaps smaller/larger
 --	mod-comma, mod-period	focus the monitor left/right (shift: send)
+--	volume and brightness keys; three fingers left/right: next/previous workspace
 --	mod-shift-l	lock	mod-shift-r	reload	mod-shift-q	quit
 -- mod-button1 moves, mod-button3 resizes (they float it), mod-button2 tiles.
 --
@@ -37,6 +39,8 @@ local warren = {
 	menu = nil,		-- a command or a function; nil: p9menu, in our colours
 	font = "sans",		-- the bar's and the launcher's
 	bar = true,		-- by p9panel, floating; or your arguments for it, or false
+	osd = true,		-- by p9ui: notifications, and the volume as it changes; or false
+	notify = true,		-- start p9notify, if nobody has
 	-- A burrow under the pines. The blue only says "you are here". The
 	-- windows', the menus' and the bar's; what wm.style is told in init.lua wins.
 	colors = {
@@ -251,6 +255,17 @@ local function startbar()
 			or "-size 0x32 -margin 10,14,0,14 -radius 16 -pad 8 -bg " .. warren.colors.bg:gsub("^#", ""):sub(1, 6) .. "d0"
 		wm.spawn(string.format("p9panel -tell bar -do -font %s -fg %s -bg %s %s", quoted(warren.font), warren.colors.fg, warren.colors.bg, more))
 	end
+end
+
+local function theme()
+	local c = warren.colors
+	return string.format("theme.bg=%sd8 theme.fg=%s theme.dim=%s theme.border=%s theme.accent=%s theme.ink=%s theme.urgent=%s theme.font=%s",
+		c.bg:gsub("^#", ""):sub(1, 6), c.fg, c.dim, c.border, c.accent, ink(c.accent), c.urgent, quoted(warren.font))
+end
+
+local function startosd()
+	wm.tell("osd quit")
+	if warren.osd then wm.spawn("p9ui :osd " .. theme()) end
 end
 
 local function raisefloating()
@@ -489,6 +504,12 @@ function warren.launcher()
 		quoted(selmon), quoted(warren.font), quoted(term()), c.bg:gsub("^#", ""):sub(1, 6), c.fg, c.dim, c.border, c.accent, ink(c.accent)))
 end
 
+-- The power menu: a script of p9ui's (p9ui :power), in our colours.
+function warren.powermenu()
+	wm.tell("power quit")	-- one that is open
+	wm.spawn("p9ui :power " .. theme())
+end
+
 function warren.scratchpad()
 	if not scratch then
 		wantscratch = true
@@ -507,6 +528,10 @@ function warren.scratchpad()
 	wm.slide(0, 0)
 end
 
+-- volume or brightness, up or down; volume or mic, mute. warren.osd does it, and
+-- shows it.
+function warren.level(what, way) wm.tell("level " .. what .. " " .. (way or "up")) end
+
 -- What bars may ask: do NAME [ARG]
 
 local commands = {
@@ -516,6 +541,8 @@ local commands = {
 	close = warren.close, terminal = warren.terminal, scratchpad = warren.scratchpad,
 	full = warren.full, float = function() warren.togglefloating() end,
 	gap = function(n) warren.setgap((tonumber(n) or warren.gap) - warren.gap) end,
+	volume = function(way) warren.level("volume", way) end,
+	brightness = function(way) warren.level("brightness", way) end,
 	reload = function() wm.reload() end, quit = function() wm.quit() end,
 	bar = function() bar(true) end,
 	wallpaper = function(f)
@@ -656,6 +683,7 @@ function warren.keys()
 	local function bind(k, fn) wm.bind(warren.mod .. "-" .. k, fn) end
 	bind("return", warren.terminal)
 	bind("p", warren.launcher)
+	bind("shift-p", warren.powermenu)
 	bind("s", warren.scratchpad)
 	bind("shift-c", warren.close)
 	bind("j", function() warren.focusnext(1) end)
@@ -692,6 +720,13 @@ function warren.keys()
 	bind("button1", function(b) warren.drag(b, wm.move) end)
 	bind("button2", function(b) if win[b.id] then warren.togglefloating(b.id) end end)
 	bind("button3", function(b) warren.drag(b, wm.edge) end)
+	for key, l in pairs{ volumeup = { "volume", "up" }, volumedown = { "volume", "down" }, mute = { "volume", "mute" },
+		micmute = { "mic", "mute" }, brightnessup = { "brightness", "up" }, brightnessdown = { "brightness", "down" } } do
+		wm.bind(key, function() warren.level(l[1], l[2]) end)
+	end
+	-- as if the workspaces lay side by side; none before the first
+	wm.bind("swipe3-left", function() warren.view(mon(selmon).ws + 1) end)
+	wm.bind("swipe3-right", function() warren.view(mon(selmon).ws - 1) end)
 	bind("shift-r", wm.reload)
 	bind("shift-l", wm.lock)
 	bind("shift-q", wm.quit)
@@ -709,6 +744,7 @@ function warren.restyle()
 	if not started then return end
 	look()
 	startbar()
+	startosd()
 end
 
 -- After the settings. Windows that exist (a reload) come back as they were.
@@ -742,6 +778,8 @@ function warren.start()
 	order = was
 	startwall()
 	startbar()
+	if warren.notify then wm.spawn("sh -c 'p9msg -r notify/log >/dev/null 2>&1 || exec p9notify'") end
+	startosd()
 	warren.arrange()
 end
 

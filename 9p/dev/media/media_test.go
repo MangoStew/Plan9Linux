@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 )
 
 func TestLevels(t *testing.T) {

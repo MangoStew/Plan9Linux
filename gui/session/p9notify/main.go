@@ -1,5 +1,5 @@
 // P9notify keeps the notifications of a p9wm desktop. Its files are p9wm's
-// /wm/notify (cmd/p9wm/services.go):
+// /wm/notify (gui/p9wm/services.go):
 //
 //	send     write a notification: a line to head it, then more if need be.
 //	         It goes after a few seconds. Each write is one
@@ -15,8 +15,8 @@
 // A program in a window of its own namespace (p9wm -ns) has send and urgent
 // only: the others' notifications aren't its business.
 //
-// Nothing here shows them yet (NEXT.org), and programs that notify by D-Bus
-// don't come here.
+// "p9ui :osd" shows them; warren starts it. Programs that notify by D-Bus don't
+// come here.
 package main
 
 import (
@@ -34,8 +34,8 @@ import (
 	"time"
 	"unicode"
 
-	"plan9linux/srv9p"
-	"plan9linux/wmsrv"
+	"plan9linux/9p/srv9p"
+	"plan9linux/gui/wmsrv"
 )
 
 const (

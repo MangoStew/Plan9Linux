@@ -1,5 +1,5 @@
 // Package wmsrv is what the services of a p9wm desktop share (p9settings,
-// p9notify, p9session): programs whose files are in p9wm's /wm (cmd/p9wm/services.go).
+// p9notify, p9session): programs whose files are in p9wm's /wm (gui/p9wm/services.go).
 package wmsrv
 
 import (
@@ -12,9 +12,9 @@ import (
 	"strings"
 	"sync"
 
-	"plan9linux/client9p"
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/client9p"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 )
 
 // SrvDir is where p9wm posts wsys.
@@ -112,7 +112,7 @@ func (w *WM) Write(file, m string) error {
 }
 
 // Serve is the service name, until w ends: full is its tree, view what any
-// program may have of it.
+// program may have of it, or nil: nothing.
 func Serve(w *WM, name string, full, view srv9p.Node) error {
 	dir := filepath.Join(SrvDir(), "wm")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -131,7 +131,9 @@ func Serve(w *WM, name string, full, view srv9p.Node) error {
 		case "":
 			return full, nil
 		case "view":
-			return view, nil
+			if view != nil {
+				return view, nil
+			}
 		}
 		return nil, srv9p.ErrPerm
 	}}

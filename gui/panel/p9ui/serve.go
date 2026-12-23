@@ -1,0 +1,582 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+
+	"plan9linux/9p/srv9p"
+	"plan9linux/gui/panel"
+	"plan9linux/gui/wmsrv"
+)
+
+// server is /wm/ui.
+type server struct {
+	*srv9p.StaticDir // clone
+	desk             *panel.Desk
+	art              art
+	mu               sync.Mutex
+	all              map[int]*canvas
+}
+
+func serve() error {
+	lock, err := os.OpenFile(filepath.Join(wmsrv.SrvDir(), "p9ui.lock"), os.O_CREATE|os.O_RDWR|syscall.O_CLOEXEC, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		log.Print("already running")
+		return nil
+	}
+	w, err := wmsrv.Dial(nil)
+	if err != nil {
+		return err
+	}
+	desk, err := panel.Dial(nil)
+	if err != nil {
+		return err
+	}
+	s := &server{desk: desk, all: map[int]*canvas{}}
+	s.StaticDir = srv9p.NewDir("/", 0500, &srv9p.OpenFile{Name: "clone", Perm: 0600, New: s.clone})
+	// panels cover all and take the keyboard: not for any program
+	return wmsrv.Serve(w, "ui", s, nil)
+}
+
+func (s *server) Walk(name string) (srv9p.Node, error) {
+	if n, err := s.StaticDir.Walk(name); err == nil {
+		return n, nil
+	}
+	id, err := strconv.Atoi(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.all[id]; err == nil && c != nil && strconv.Itoa(id) == name {
+		return c.dir, nil
+	}
+	return nil, srv9p.ErrNotFound
+}
+
+func (s *server) List() ([]srv9p.Node, error) {
+	l, err := s.StaticDir.List()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ids []int
+	for id := range s.all {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		l = append(l, s.all[id].dir)
+	}
+	return l, err
+}
+
+// canvas is one panel, and what is drawn in it.
+type canvas struct {
+	s   *server
+	id  int
+	dir srv9p.Node
+	ev  events
+
+	mu    sync.Mutex // for all below, and p's methods
+	p     *panel.Panel
+	k     float64  // the monitor's scale: pixels to a unit
+	set   []string // the settings, in units, the last of each kind
+	text  string   // the picture
+	ops   []op
+	at    pt // the pointer, in units
+	in    bool
+	over  string // the region it is in
+	held  int    // buttons
+	grab  string // the region they were pressed in
+	begun bool   // that was in here
+}
+
+func (s *server) clone(context.Context, uint8) (srv9p.Handle, error) {
+	p, err := s.desk.Panel("size 1 1")
+	if err != nil {
+		return nil, err
+	}
+	c := &canvas{s: s, id: p.ID, p: p, k: 1, ev: events{wake: make(chan struct{})}}
+	if err := c.scale(""); err != nil {
+		p.Close()
+		return nil, err
+	}
+	c.dir = srv9p.NewDir(strconv.Itoa(c.id), 0500,
+		&srv9p.TextFile{Name: "ctl", Perm: 0600, Get: c.state, Put: c.ctl},
+		&srv9p.OpenFile{Name: "draw", Perm: 0600, New: c.openDraw},
+		&srv9p.OpenFile{Name: "event", Perm: 0400, New: func(context.Context, uint8) (srv9p.Handle, error) {
+			return eventHandle{&c.ev}, nil
+		}})
+	s.mu.Lock()
+	s.all[c.id] = c
+	s.mu.Unlock()
+	go c.run()
+	return &cloneHandle{c: c}, nil
+}
+
+type cloneHandle struct{ c *canvas }
+
+func (h *cloneHandle) Read(_ context.Context, b []byte, off int64) (int, error) {
+	s := strconv.Itoa(h.c.id) + "\n"
+	if off >= int64(len(s)) {
+		return 0, nil
+	}
+	return copy(b, s[off:]), nil
+}
+
+func (h *cloneHandle) Write(_ context.Context, b []byte, _ int64) (int, error) {
+	if err := h.c.ctl(string(b)); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+func (h *cloneHandle) Close() error {
+	c := h.c
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.p.Close() // ends run
+	return nil
+}
+
+// scale finds the scale of the monitor called name; "" is the panel's own.
+func (c *canvas) scale(name string) error {
+	outs, err := c.s.desk.Outputs()
+	if err != nil {
+		return err
+	}
+	var at image.Point
+	if name == "" {
+		s, err := c.s.desk.Read(fmt.Sprintf("panel/%d/ctl", c.id))
+		if err != nil {
+			return err
+		}
+		fmt.Sscan(s, &at.X, &at.Y)
+	}
+	for _, o := range outs {
+		if o.Name == name || name == "" && at.In(o.Rect) {
+			c.k = o.Scale
+			return nil
+		}
+	}
+	return nil // it isn't there now: as it was
+}
+
+func (c *canvas) state() (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, err := c.p.Canvas()
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s\nscale %g\n%s", c.size(v), c.k, strings.Join(append(slices.Clone(c.set), ""), "\n")), nil
+}
+
+func (c *canvas) size(v *panel.Canvas) string {
+	return fmt.Sprintf("size %g %g", round(float64(v.W)/c.k), round(float64(v.H)/c.k))
+}
+
+func round(v float64) float64 {
+	r, _ := strconv.ParseFloat(strconv.FormatFloat(v, 'f', 1, 64), 64)
+	return r
+}
+
+// pixels is a setting for p9wm, whose numbers are pixels.
+func (c *canvas) pixels(l string) (string, error) {
+	f := strings.Fields(l)
+	switch f[0] {
+	case "size", "margin", "reserve", "input":
+		for i, s := range f[1:] {
+			if s == "all" || s == "none" || s == "-1" && f[0] == "reserve" {
+				continue
+			}
+			v, err := number(s)
+			if err != nil {
+				return "", err
+			}
+			n := int(v*c.k + 0.5)
+			if v < 0 {
+				n = -int(-v*c.k + 0.5)
+			}
+			f[i+1] = strconv.Itoa(n)
+		}
+	case "layer", "anchor", "output", "keyboard":
+	default:
+		return "", fmt.Errorf("no setting %q", f[0])
+	}
+	return strings.Join(f, " "), nil
+}
+
+func (c *canvas) ctl(m string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch m = strings.TrimSpace(m); m {
+	case "":
+		return nil
+	case "hide", "show", "delete":
+		return c.p.Set(m)
+	}
+	set, k := slices.Clone(c.set), c.k
+	fail := func(err error) error { c.k = k; return err }
+	for l := range strings.Lines(m) {
+		f := strings.Fields(l)
+		if len(f) == 0 {
+			continue
+		}
+		set = slices.DeleteFunc(set, func(o string) bool { return strings.Fields(o)[0] == f[0] })
+		set = append(set, strings.Join(f, " "))
+		if f[0] == "output" && len(f) == 2 {
+			if err := c.scale(f[1]); err != nil {
+				return fail(err)
+			}
+		}
+	}
+	px := make([]string, len(set))
+	for i, l := range set {
+		var err error
+		if px[i], err = c.pixels(l); err != nil {
+			return fail(err)
+		}
+	}
+	if err := c.p.Set(px...); err != nil {
+		return fail(err)
+	}
+	c.set = set
+	// drawn before there was a size, or for another
+	return c.show()
+}
+
+// show draws the picture. With mu held.
+func (c *canvas) show() error {
+	if c.text == "" {
+		return nil
+	}
+	v, err := c.p.Canvas()
+	if err != nil {
+		return err
+	}
+	return errors.Join(c.s.art.paint(v, c.ops, c.k), c.p.Show())
+}
+
+// run turns the panel's events into ours, until it is gone.
+func (c *canvas) run() {
+	for e := range c.p.Events {
+		c.mu.Lock()
+		switch e.Kind {
+		case panel.Resize:
+			v, err := c.p.Canvas()
+			if err == nil {
+				if s := c.size(v); s != "size 1 1" || c.text != "" {
+					c.ev.send(s)
+				}
+				err = c.show()
+			}
+			if err != nil {
+				log.Print(c.id, ": ", err)
+			}
+		case panel.Key:
+			c.ev.send("key " + keyName(e.Rune))
+		case panel.Mouse:
+			c.mouse(e)
+		}
+		c.mu.Unlock()
+	}
+	c.s.mu.Lock()
+	delete(c.s.all, c.id)
+	c.s.mu.Unlock()
+	c.ev.end()
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func (c *canvas) mouse(e panel.Event) {
+	v, err := c.p.Canvas()
+	if err != nil {
+		return
+	}
+	at := pt{round(float64(e.At.X) / c.k), round(float64(e.At.Y) / c.k)}
+	moved := at != c.at
+	c.at, c.in = at, e.At.In(v.Bounds())
+	where := fmt.Sprintf("%g %g", at.x, at.y)
+	switch {
+	case e.Buttons == 8 || e.Buttons == 16:
+		way := "up"
+		if e.Buttons == 16 {
+			way = "down"
+		}
+		c.ev.send("wheel " + orNone(under(c.ops, at.x, at.y)) + " " + way)
+		return
+	case e.Buttons&7 != 0 && c.held == 0:
+		c.held, c.begun = e.Buttons&7, c.in
+		if !c.in {
+			c.ev.send("away")
+			break
+		}
+		c.hover()
+		c.grab = c.over
+		c.ev.send(fmt.Sprintf("press %s %s %d", orNone(c.grab), where, button(c.held)))
+	case e.Buttons&7 != 0:
+		if moved && c.begun {
+			c.ev.send(fmt.Sprintf("drag %s %s %d", orNone(c.grab), where, button(c.held)))
+		}
+	case c.held != 0:
+		b, begun := button(c.held), c.begun
+		c.held, c.begun = 0, false
+		if begun {
+			c.ev.send(fmt.Sprintf("release %s %s %d", orNone(c.grab), where, b))
+			if c.in && under(c.ops, at.x, at.y) == c.grab {
+				c.ev.send(fmt.Sprintf("click %s %s %d", orNone(c.grab), where, b))
+			}
+		}
+	}
+	c.hover()
+}
+
+func button(b int) int {
+	switch {
+	case b&1 != 0:
+		return 1
+	case b&2 != 0:
+		return 2
+	}
+	return 3
+}
+
+// hover tells which region the pointer is in, if that is another: it moved,
+// or the picture is new.
+func (c *canvas) hover() {
+	if c.held != 0 {
+		return
+	}
+	now := ""
+	if c.in {
+		now = under(c.ops, c.at.x, c.at.y)
+	}
+	if now == c.over {
+		return
+	}
+	if c.over != "" {
+		c.ev.send("leave " + c.over)
+	}
+	if now != "" {
+		c.ev.send("enter " + now)
+	}
+	c.over = now
+}
+
+// drawHandle is an open draw. What is written is a picture when it closes,
+// or at a line "show"; a bad line is the write's error, and there is no
+// picture then.
+type drawHandle struct {
+	c    *canvas
+	mu   sync.Mutex
+	old  string // to read
+	part []byte // of a line
+	text strings.Builder
+	ops  []op
+	bad  bool
+}
+
+func (c *canvas) openDraw(context.Context, uint8) (srv9p.Handle, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return &drawHandle{c: c, old: c.text}, nil
+}
+
+// IsStream: where in the file a write is doesn't matter.
+func (h *drawHandle) IsStream() {}
+
+func (h *drawHandle) Read(_ context.Context, b []byte, _ int64) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := copy(b, h.old)
+	h.old = h.old[n:]
+	return n, nil
+}
+
+func (h *drawHandle) Write(_ context.Context, b []byte, _ int64) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.part = append(h.part, b...)
+	for {
+		i := bytes.IndexByte(h.part, '\n')
+		if i < 0 {
+			break
+		}
+		l := string(h.part[:i])
+		h.part = h.part[i+1:]
+		if err := h.line(l); err != nil {
+			h.reset()
+			h.bad = true
+			return 0, err
+		}
+	}
+	if len(h.part) > 1<<20 {
+		h.reset()
+		h.bad = true
+		return 0, errors.New("line too long")
+	}
+	return len(b), nil
+}
+
+func (h *drawHandle) reset() {
+	h.part, h.ops, h.bad = nil, nil, false
+	h.text.Reset()
+}
+
+func (h *drawHandle) line(l string) error {
+	l = strings.TrimSpace(l)
+	switch {
+	case l == "" || l[0] == '#':
+		return nil
+	case l == "show":
+		return h.show()
+	}
+	o, err := parseOp(l)
+	if err != nil {
+		return err
+	}
+	if len(h.ops) >= maxOps {
+		return errors.New("too many commands")
+	}
+	h.ops = append(h.ops, o)
+	h.text.WriteString(l + "\n")
+	return nil
+}
+
+func (h *drawHandle) show() error {
+	c := h.c
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.text, c.ops = h.text.String(), h.ops
+	if c.text == "" {
+		c.text = "\n" // nothing, and that is to be seen
+	}
+	h.ops = nil
+	h.text.Reset()
+	err := c.show()
+	c.hover()
+	return err
+}
+
+func (h *drawHandle) Close() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.bad {
+		return nil
+	}
+	err := h.line(string(h.part))
+	if err == nil && len(h.ops) > 0 {
+		err = h.show()
+	}
+	if err != nil { // 9P has no way to say it
+		log.Printf("%d: draw: %v", h.c.id, err)
+	}
+	return nil
+}
+
+// events are a canvas's, from its start on: each goes to one reader, a line a
+// read, so that a shell's read takes one and leaves the others.
+type events struct {
+	mu    sync.Mutex
+	lines []string
+	wake  chan struct{} // closed, and another made, when there is more
+	ended bool
+}
+
+func (e *events) send(l string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if n := len(e.lines); n > 0 { // only the last size, or place, matters
+		w, _, _ := strings.Cut(l, " ")
+		if last, _, _ := strings.Cut(e.lines[n-1], " "); w == last && (w == "size" || w == "drag") {
+			e.lines = e.lines[:n-1]
+		}
+	}
+	if len(e.lines) >= 1000 {
+		e.lines = e.lines[1:]
+	}
+	e.lines = append(e.lines, l+"\n")
+	close(e.wake)
+	e.wake = make(chan struct{})
+}
+
+func (e *events) end() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.ended = true
+	close(e.wake)
+	e.wake = make(chan struct{})
+}
+
+type eventHandle struct{ e *events }
+
+func (h eventHandle) IsStream() {}
+
+func (h eventHandle) Read(ctx context.Context, b []byte, _ int64) (int, error) {
+	if len(b) == 0 {
+		return 0, nil
+	}
+	e := h.e
+	for {
+		e.mu.Lock()
+		if len(e.lines) > 0 {
+			n := copy(b, e.lines[0])
+			if e.lines[0] = e.lines[0][n:]; e.lines[0] == "" {
+				e.lines = e.lines[1:]
+			}
+			e.mu.Unlock()
+			return n, nil
+		}
+		ended, wake := e.ended, e.wake
+		e.mu.Unlock()
+		if ended {
+			return 0, nil
+		}
+		select {
+		case <-wake:
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	}
+}
+
+func (h eventHandle) Write(context.Context, []byte, int64) (int, error) { return 0, srv9p.ErrPerm }
+func (h eventHandle) Close() error                                      { return nil }
+
+var keyNames = map[rune]string{
+	0x1B: "escape", '\n': "return", '\r': "return", '\t': "tab", '\b': "backspace", ' ': "space", 0x7F: "delete",
+	0xF00D: "home", 0xF00E: "up", 0xF00F: "pageup", 0xF011: "left", 0xF012: "right", 0xF013: "pagedown",
+	0xF014: "insert", 0xF018: "end", 0xF800: "down", 0x80: "down",
+}
+
+func keyName(r rune) string {
+	if s := keyNames[r]; s != "" {
+		return s
+	}
+	switch {
+	case r >= 1 && r <= 26:
+		return "ctrl-" + string('a'+r-1)
+	case r > 0xF000 && r <= 0xF00C:
+		return fmt.Sprintf("f%d", r-0xF000)
+	case r < ' ' || r >= 0xE000 && r <= 0xF8FF:
+		return fmt.Sprintf("0x%X", r)
+	}
+	return string(r)
+}

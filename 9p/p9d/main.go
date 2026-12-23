@@ -5,8 +5,9 @@
 //	mount /srv/net /net
 //
 // Devices: net (#I: tcp, udp, cs, dns), dev (sound, camera, screen), proc
-// (#p, this user's processes), sd (disks). <srv>/p9d is the control
-// socket the namespace tools use to build union directories (ctl.go).
+// (#p, this user's processes), sd (disks), res (cores, load, memory).
+// <srv>/p9d is the control socket the namespace tools use to build union
+// directories (ctl.go).
 //
 // p9d is also the network's end of things (net.go): it imports trees from
 // other machines (p9 import) and, with -listen, exports some of ours.
@@ -20,11 +21,12 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"plan9linux/dev/ipnet"
-	"plan9linux/dev/media"
-	"plan9linux/dev/proc"
-	"plan9linux/dev/sd"
-	"plan9linux/srv9p"
+	"plan9linux/9p/dev/ipnet"
+	"plan9linux/9p/dev/media"
+	"plan9linux/9p/dev/proc"
+	"plan9linux/9p/dev/res"
+	"plan9linux/9p/dev/sd"
+	"plan9linux/9p/srv9p"
 )
 
 func defaultSrv() string {
@@ -69,6 +71,7 @@ func main() {
 		"dev":  media.New(*srvDir),
 		"proc": proc.New(),
 		"sd":   sd.New(),
+		"res":  res.New(),
 	}
 	errc := make(chan error)
 	for name, root := range devices {

@@ -68,7 +68,7 @@ build_tools() {
 	step "Building p9, p9d, p9mountd"
 	mkdir -p out
 	[ -z "$reinstall" ] || rm -f out/p9 out/p9d out/p9mountd
-	CGO_ENABLED=0 GOTOOLCHAIN=local "$go" build -trimpath -o out/ ./cmd/p9 ./cmd/p9d ./cmd/p9mountd
+	CGO_ENABLED=0 GOTOOLCHAIN=local "$go" build -trimpath -o out/ ./9p/p9 ./9p/p9d ./9p/p9mountd
 }
 
 # ---- root: files ----
@@ -87,12 +87,21 @@ install_files() {	# under $destdir
 	for l in $links; do ln -sf ../p9 "$destdir$bin/9/$l"; done
 }
 
+has_rc_target() {	# dinit on eweOS: early boot is done, / is writable. Not all have it
+	for d in /etc /run /usr/local/lib /lib /usr/lib; do
+		[ ! -f $d/dinit.d/rc.target ] || return 0
+	done
+	return 1
+}
+
 service_files() {	# under $destdir
 	case $init in
 	systemd) put_etc 644 etc/p9mountd.service "$destdir/etc/systemd/system/p9mountd.service";;
 	openrc) put_etc 755 etc/p9mountd.openrc "$destdir/etc/init.d/p9mountd";;
 	sysv) put_etc 755 etc/p9mountd.sysv "$destdir/etc/init.d/p9mountd";;
-	dinit) put_etc 644 etc/p9mountd.dinit "$destdir/etc/dinit.d/p9mountd";;
+	dinit)
+		put_etc 644 etc/p9mountd.dinit "$destdir/etc/dinit.d/p9mountd"
+		! has_rc_target || echo "depends-on = rc.target" >>"$destdir/etc/dinit.d/p9mountd";;
 	runit) runit_dirs; put_etc 755 etc/p9mountd.runit "$destdir$sv/p9mountd/run";;
 	esac
 }

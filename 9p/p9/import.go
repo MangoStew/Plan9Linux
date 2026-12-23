@@ -6,7 +6,7 @@ import (
 	"strings"
 	"syscall"
 
-	"plan9linux/internal/mountapi"
+	"plan9linux/9p/internal/mountapi"
 )
 
 const (

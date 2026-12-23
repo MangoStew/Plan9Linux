@@ -8,19 +8,19 @@ all:
 
 # p9, p9d and p9mountd: static, no C compiler needed
 tools:
-	CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/p9 ./cmd/p9d ./cmd/p9mountd
+	CGO_ENABLED=0 go build -trimpath -o bin/ ./9p/p9 ./9p/p9d ./9p/p9mountd
 
 p9wl:
 	mkdir -p bin
-	p9wl/build.sh bin/p9wl
+	gui/p9wl/build.sh bin/p9wl
 
 p9way:
 	mkdir -p bin
-	contrib/ports/build.sh bin/p9way
+	gui/ports/build.sh bin/p9way
 
 p9auth:
 	mkdir -p bin
-	auth/build.sh bin/p9auth
+	gui/session/p9auth/build.sh bin/p9auth
 
 test:
 	CGO_ENABLED=0 go test ./...

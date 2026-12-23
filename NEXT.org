@@ -19,32 +19,46 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 | p9wl: Wayland programs under =p9wm -wl=; foot in warren; labels start with "p9wl" | done headless and nested; on tty2 icecat got no clicks: fixed headless only, tty2 untried |
 | p9mcp: an MCP server so Claude can see and drive p9wm | done; =.mcp.json= registers it |
 | =p9 import=, =p9d -listen= (dp9ik, TLS-PSK, exports): =/net=, =/wm=, files | done Linux to Linux, between two machines too (step 18); 9front untried |
-| =/wm/shm= (pictures in shared memory), SDL 3 and SDL 2 programs on it (=contrib/sdl/=), OpenGL without a copy in memory (read-back without a GPU) | done headless; tty2 untried |
+| =/wm/shm= (pictures in shared memory), SDL 3 and SDL 2 programs on it (=gui/ports/sdl/=), OpenGL without a copy in memory (read-back without a GPU) | done headless; tty2 untried |
 | GPU: compositing with GLES into scanout buffers, p9wl dmabufs without a copy, explicit sync, fullscreen buffers straight to the display; falls back to the CPU (=-gpu auto/on/off=) | done headless, and on the KMS code with faked commits (steps 11, 12); tty2 untried |
 | Wayland programs on =/wm= files: guide (=doc/PORTING.org=), mpv and kitty ports, =p9way= for the rest (foot, emacs), =/wm/clone= | done headless; tty2 untried |
-| Effects (=wm.style=), the warren window manager, =p9msg=, and =contrib/rice/= (a look, on warren's bar and wallpaper); =rice.scm= packages it as =p9rice=, which glenda's tty2 session runs, with gunter's Guix Home programs and configs (=p9.scm=) | done headless (=test/step15-warren.sh=, and =p9rice -ns= with an empty home); tty2 untried |
-| Services: other programs' trees as =/wm/NAME= (=cmd/p9wm/services.go=, =wmsrv/=): =p9settings= (colours, wallpaper), =p9notify= (=/wm/notify=); the rice follows the settings; nothing shows notifications since Quickshell went | done headless (=test/step19-services.sh=, =step20-notify.sh=); settings on a kernel mount too; tty2 has run p9settings, looks unconfirmed; p9notify untried there |
-| Screen lock in p9wm's core, password by PAM (=auth/p9auth.c=, =cmd/p9wm/lock.go=); =p9session= (=/wm/session=): lock, log out, keeps programs running; =p9run= restarts a p9wm that dies locked | the user says the lock works on a laptop's own screen (2026-12-23); glenda's tty2 untried; a right password through the real =login= service untried |
+| Effects (=wm.style=), the warren window manager, =p9msg=, and =gui/desktops/rice/= (a look, on warren's bar and wallpaper); =rice.scm= packages it as =p9rice=, which glenda's tty2 session runs, with gunter's Guix Home programs and configs (=p9.scm=) | done headless (=test/step15-warren.sh=, and =p9rice -ns= with an empty home); tty2 untried |
+| Services: other programs' trees as =/wm/NAME= (=gui/p9wm/services.go=, =wmsrv/=): =p9settings= (colours, wallpaper), =p9notify= (=/wm/notify=); the rice follows the settings; nothing shows notifications yet | done headless (=test/step19-services.sh=, =step20-notify.sh=); settings on a kernel mount too; tty2 has run p9settings, looks unconfirmed; p9notify untried there |
+| Screen lock in p9wm's core, password by PAM (=gui/session/p9auth/p9auth.c=, =gui/p9wm/lock.go=); =p9session= (=/wm/session=): lock, log out, keeps programs running; =p9run= restarts a p9wm that dies locked | the user says the lock works on a laptop's own screen (2026-12-23); glenda's tty2 untried; a right password through the real =login= service untried |
 | XFCE 4.20, unmodified, on p9wm: panel, desktop, taskbar, pager, settings, notifications, log out (=doc/PORTING.org=, "XFCE on p9wm") | headless only (=test/step23-xfce.sh=), tty2 untried |
 | Scales: =/wm/scale=, =wm.scale= in init.lua, a number per monitor, fractions too; Wayland programs draw at it, Plan 9's by their display's dpi, menus and lock screen too | done; the user confirmed it on a laptop's own screen (2026-12-23, doc/RESULTS.org, "A weak laptop"); two monitors untried |
-| Locks when idle (=/wm/idle=, =session/idle=, 10 minutes) unless a film is on, and before suspend (logind's delay inhibitor, =cmd/p9session/sleep.go=) | headless only (step 24; the sleep signal against a pretend logind, a real one gave the inhibitor); without a logind when the lid closes (faked in step 24) and on waking up (=wake.go=, tried in a VM); a real lid and suspend untried |
+| Locks when idle (=/wm/idle=, =session/idle=, 10 minutes) unless a film is on, and before suspend (logind's delay inhibitor, =gui/session/p9session/sleep.go=) | headless only (step 24; the sleep signal against a pretend logind, a real one gave the inhibitor); without a logind when the lid closes (faked in step 24) and on waking up (=wake.go=, tried in a VM); a real lid and suspend untried |
 | X programs (=-wl=, through xwayland-satellite, started when first used) | done headless; tty2 untried |
 | =rcpu=, =rexport=, imports that reconnect | done Linux to Linux, between two machines too (step 18); 9front untried |
 | =/srv/res= (cores, load, memory, GPUs, disks) and =rcpu -h any=, the least busy machine | done on one machine (step 26); between real ones untried; no display involved |
+| =p9desk HOST=: another machine's desktop in a window here, with our sound; =p9wm -b win= | headless only, two p9d's on one machine (step 30); tty2, two real machines and real sound untried |
 | Panels: =/wm/panel=, alpha in =shm=, =p9panel=, =panel/= (Go), warren's bar and wallpaper | done headless, CPU and GPU; tty2 untried |
 | Devices: =/srv/{dev,proc,sd}=, =/env= | done; sound, camera and microphone tested only with pretend programs |
 
 * Open
 
 - [ ] 1. Try stage 2 on tty2 (needs you): warren is the default since
-   2026-12-23 (dwl is gone; headless only, tty2 untried without the rice). super-return
+   2026-12-23. super-return
    foot, super-p p9menu (type =9term= or =acme= for Plan 9 ones), super-j/k focus, super-1..9 workspaces,
    super-t/w/m/f layouts, super-shift-q quit; button 3 on the background: a menu.
 - [X] 1b. warren without the rice on tty2: the user says it works (2026-12-23).
+- [ ] 1d. p9ui, Lua for the desktop, on tty2 (needs you): super-shift-p, arrows, return, a click; then a
+   script of yours (=doc/POLICY.org=). Headless only, tty2 untried. Missing: windows (panels only), pixels from
+   memory, gradients, SVG files.
 - [ ] 1c. p9menu, the launcher, on tty2 (needs you): super-p, some letters, return. Headless only, tty2 untried.
-- [ ] 1a. What the rice's Quickshell shell had, on package =panel=: notifications
-   (p9notify's, and D-Bus's), volume, calendar, stats, icons in the launcher. The
-   shell was removed 2026-12-23, last in commit 6ef9de6. Headless only, tty2 untried. warren's bar and its map on tty2 (needs you): it is on by default.
+- [ ] 1e. The laptop's input, on tty2 (needs you). Headless only, tty2 untried; what =kms.c= asks of
+   libinput no script covers. To try:
+  - three fingers left and right: workspaces (too soon, or too late: =wm.input{ touchpad = { swipe = 120 } }=);
+  - two fingers up, down and sideways, in foot and in a browser; =wm.input{ touchpad = { natural = true } }=;
+    a tap is a click (new: nothing had turned it on); =speed=;
+  - the volume, mute, microphone and brightness keys, and what shows (glenda needs a sound server for it);
+  - =p9msg -w notify/send hello=, and a click on it;
+  - mark in foot, button 2 in another; drag a file or a link from one window to another.
+   Missing: pinches (zwp_pointer_gestures), a touchscreen, the volume keys while it is locked, sideways
+   scrolling for Plan 9 windows, workspaces that follow the fingers.
+- [ ] 1a. Missing, for package =panel= or p9ui: D-Bus's notifications (mako shows
+   them), a volume in the bar, calendar, stats, icons in the launcher.
+   To try on tty2 (needs you): warren's bar and its map, on by default.
 - [ ] 2. =/wm= under glenda on tty2: the user got "file does not exist" /
    "permission denied" reading =winid= and writing =label= (2026-12-21).
    Not reproduced as gunter: =test/step5-wsys.sh= passes 18/18 with the
@@ -54,8 +68,8 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    super-drag (1 move, 3 resize, 2 float/tile) and floating windows.
    By hand on tty2, with item 1.
 - [X] 3a. kbd (keys down and up), a window by attaching (=new=),
-   text (a 9term's) and cons writes too (=cmd/p9wm/text.go=).
-  - [X] rio(4)'s files as in rio's source: =cmd/p9wm/wctl.go=, step 21;
+   text (a 9term's) and cons writes too (=gui/p9wm/text.go=).
+  - [X] rio(4)'s files as in rio's source: =gui/p9wm/wctl.go=, step 21;
    what still differs is in README.md, "A window as files".
   - [X] 9front's additions: =kbdtap=, attach =none=, nested raw and hold.
    Headless only, tty2 untried.
@@ -77,12 +91,13 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    =p9way=, kitty, mpv and SDL by window files don't know the scale;
    borders and gaps stay as many pixels.
 - [ ] 5b. p9wl, missing: frame callbacks from
-   the real vblank (a 16 ms timer now), drag and drop, primary selection,
-   cursor-shape, input regions of overlays,
+   the real vblank (a 16 ms timer now), cursor-shape, input regions of overlays,
    synchronized subsurfaces, popup repositioning at screen edges.
 - [ ] 5j. From the clean-up of 2026-12-23 (=doc/RESULTS.org=, "Step 25"), headless
    only, tty2 untried: switch VT with ctrl-alt-Fn and type at once on return
    (no compose sequence should begin). Seen and left:
+  - step 12, "gpu: gone: client's GPU buffer" failed once with five tests at a time (2026-12-23), then
+    passed 5 times of 5, as it did without that day's changes; not explained;
   - frame callbacks go at 60 Hz to hidden windows too: p9wl isn't told that a
     window is hidden (a new message, p9way needs it as well);
   - a monitor too many: =modeset= gives up the GPU before the monitor;
@@ -97,7 +112,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    waking up (needs you: the lid, on the laptop). Left: the screen isn't switched off when idle; XFCE's
    session doesn't run p9session, so it has no idle lock; D-Bus
    notifications in =/wm/notify/log=; a nicer lock screen.
-- [X] 5b''. Plan 9 programs started from wmenu or foot get a p9wm window of
+- [X] 5b''. Plan 9 programs started from foot or another Wayland program get a p9wm window of
    their own (=wsysid=p9wm/new=). Headless only (step 7), tty2 untried.
 - [X] 5c. Import/export between two real machines (=test/step18-two.sh=).
   - [ ] With p9mountd on both (step 18 skips one check without it).
@@ -107,6 +122,11 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 - [ ] 5c'. Sharing processors: =rcpu -h any= between real machines (needs you:
    =/res= and =cpu= lines there, =~/.config/p9/cpus= here). Missing: limits
    (cgroups) on what a user's commands take, a =/dev/gpu= for computing.
+- [ ] 5c''. =p9desk= (needs you): between two real machines; on tty2 (super keys,
+   super-escape, dragging, a resize); real sound and microphone. Missing, in this order:
+   compressed pictures; a session that goes on when the connection ends, to attach
+   to again; what is already on that machine's screen; sound of programs that speak PipeWire only;
+   the scale of the monitor here.
 - [ ] 5d. SDL on tty2 (needs you): doc/INSTALL.org "SDL programs"; mouse-look and
    vsync there, a game with OpenGL. acme now moves the pointer: see if it is
    right. Missing: more than one window, focus, Vulkan; SDL over an import.
@@ -118,7 +138,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    Missing: overlay planes; NVIDIA untried; devdraw drawing on the GPU (doc/RENDER.org says
    why not); nested reads the GPU's picture back.
 - [ ] 5f. Ports on tty2 (needs you): =p9way foot=, =p9way emacs=, mpv and kitty
-   from =contrib/ports/guix.scm=; then over an import between two machines. Missing:
+   from =gui/ports/guix.scm=; then over an import between two machines. Missing:
    menus taller than their window. =ctl key= with more than
    about 80 characters at once loses some (the 256-rune ring, =p9p-devdraw.h=).
 - [ ] 5g. X on tty2 (needs you). xwayland-satellite notes: xdg_wm_base 2 (menus aren't
@@ -126,7 +146,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 - [ ] 5h. Devices for real (needs you): =cat /n/dev/cam/frame=, =/n/dev/audio=,
    a disk. Missing: v4l2loopback and pipe-source on the importing side tried
    out, H.264, X screens.
-- [ ] 5i. XFCE on tty2 (needs you): =contrib/xfce/start=; menus, taskbar, pager, title bars,
+- [ ] 5i. XFCE on tty2 (needs you): =gui/desktops/xfce/start=; menus, taskbar, pager, title bars,
    ctl-alt-l, log out. Missing: =doc/PORTING.org=, "XFCE on p9wm".
 - [ ] 6. p9d at login for gunter (glenda's session already starts it): a Guix
    Home service.
@@ -140,9 +160,9 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 
 1. Each window as files: done (3a).
 2. import/export between computers: done Linux to Linux (5c).
-3. Pixels for modern programs: done headless (=/wm/shm=, =contrib/sdl/=; 5d).
+3. Pixels for modern programs: done headless (=/wm/shm=, =gui/ports/sdl/=; 5d).
 4. GPU: done but for tty2 (5e).
-5. *Next: daily use*: Xwayland (done, 5g), bars, scaling, screen lock.
+5. *Now: daily use*: Xwayland (5g), bars, scaling, screen lock: done but for tty2.
 
 * Then (stages as first numbered)
 
@@ -166,7 +186,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
   make or bmake. gcc or clang, glibc or musl; clang and musl headless only,
   tty2 untried.
 - Run this checkout on tty2: =./run.sh= in the desktop builds the package
-  and prints the command to type there (=etc/p9run=, linked in
+  and prints the command to type there (=gui/session/p9run=, linked in
   =/var/guix/profiles/per-user/gunter/p9=). Flags go to p9wm: with =-ns=,
   glenda gets =/wm= through the installed p9mountd, no sudo needed.
 - Run nested in the desktop: =./dev.sh bin/p9wm=. Headless:
@@ -184,11 +204,13 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 
 | =test/= | Covers | Checks |
 |---+---+---|
+| =step1-net.sh= | =/net= on a kernel mount; needs p9mountd | 12, 14 with =-i= |
+| =step2-ns.sh= | rfork, bind, mount, unmount, ns, newns; needs p9mountd | 20 |
 | =step3-p9wm.sh= | stage 1 under rio | 33 |
 | =step4-policy.sh= | policy and events | 44 |
 | =step5-wsys.sh= | window views, =-ns=; see its top for p9mountd | 18 with p9mountd, 13 without |
 | =step6-outputs.sh= | monitors, faked with =ctl outputs A 800x600 B 1000x700= | 32 |
-| =step7-wayland.sh= | real foot and wmenu, bars | 51 |
+| =step7-wayland.sh= | real foot; a menu and bars | 51 |
 | =step8-files.sh= | window files; run as step 5 | 55 with p9mountd |
 | =step9-import.sh= | import/export between two p9d; run as step 5. =P9D= from =guix build -f guix-tools.scm= if the installed one is older | 17 |
 | =step10-sdl.sh= | SDL, OpenGL, chocolate-doom; run as step 5 | 33, on the GPU 35 |
@@ -199,17 +221,20 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step15-warren.sh= | warren and the effects; needs a GPU or llvmpipe | 50 |
 | =step16-remote.sh= | rcpu, rexport, reconnecting, devices, =/env=; run as step 9 | 38 |
 | =step17-x.sh= | X programs, a window's text; see its top | 19 |
-| =step21-rio.sh= | a window's files against rio(4), raw 9P | 66 |
 | =step18-two.sh= | step 9 and 16's main parts between two machines, by ssh to =FAR=user@host=; see its top | 30, without p9mountd there |
 | =step19-services.sh= | services in =/wm=, and p9settings | 23 |
 | =step20-notify.sh= | p9notify | 14 |
+| =step21-rio.sh= | a window's files against rio(4), raw 9P | 66 |
 | =step22-lock.sh= | the lock, p9auth, p9session, p9run's restarts | 29 |
 | =step23-xfce.sh= | XFCE's programs on p9wm | 27 |
 | =step24-daily.sh= | scales, on the CPU and the GPU; idle and its lock | 49 |
 | =step25-rude.sh= | Wayland and devdraw clients that break the rules | 11 |
-| =step28-menu.sh= | p9menu, the launcher, by itself and warren's | 18 |
-| =step27-panel.sh= | panels, p9panel, warren's bar; the second half needs a GPU or llvmpipe | 85 |
 | =step26-any.sh= | =/srv/res=, =rcpu -h any=, =make -j= with it; run as step 9 | 11, without p9mountd 9 |
+| =step30-desk.sh= | =p9wm -b win=, p9desk: picture, input, keys, snarf, sound, its end; run as step 9 | 34 |
+| =step27-panel.sh= | panels, p9panel, warren's bar; the second half needs a GPU or llvmpipe | 87 |
+| =step28-menu.sh= | p9menu, the launcher, by itself and warren's | 18 |
+| =step29-ui.sh= | p9ui: its files from the shell, scripts, the power menu | 43 |
+| =step31-input.sh= | scrolling, swipes, =/wm/input=, volume keys, notifications on the screen, primary selection, drag and drop | 59 |
 
 * tty2 setup
 

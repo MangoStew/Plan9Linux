@@ -1,7 +1,7 @@
 /*
  * p9wl: Wayland clients in p9wm. A Wayland server without a display: each
  * toplevel is a p9wm window, layer-shell surfaces and popups are overlays,
- * and p9wm sends the input. The messages are described in wm/ext.c.
+ * and p9wm sends the input. The messages are described in gui/p9wm/wm/ext.c.
  *
  *	p9wl SOCKET	connect to p9wm there; prints the display name
  *			(WAYLAND_DISPLAY) on stdout, exits when p9wm does
@@ -24,8 +24,7 @@
  *
  * What taskbars, pagers and the like ask for is in desktop.c.
  *
- * Not here yet: drag and drop, primary selection,
- * synchronized subsurfaces (their commits show at once).
+ * Not here yet: synchronized subsurfaces (their commits show at once).
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -59,6 +58,7 @@
 #include "xdg-output.h"
 #include "idle-inhibit.h"
 #include "fractional-scale.h"
+#include "primary-selection.h"
 #ifdef SYNCOBJ
 #include "syncobj.h"
 #endif
@@ -69,8 +69,9 @@
 #define NEW(p) ((p) = xcalloc(sizeof *(p)))
 
 enum { Maxmsg = 65536 + 64, Maxsel = 65535 };
+enum { Maxmime = 256 };	/* that a source offers; the rest is lost */
 enum { One = 120 };	/* a scale of 1, as wp_fractional_scale counts */
-enum { None, Sub, Toplevel, Popup, Layer, Cursorrole };
+enum { None, Sub, Toplevel, Popup, Layer, Cursorrole, Icon };
 
 /* A client's drm_syncobj, and a point on it to signal. */
 typedef struct Timeline Timeline;
@@ -215,12 +216,17 @@ struct Source {
 	struct wl_resource *res;
 	char *mime;			/* the text type it offers, if any */
 	int rank;
+	char **mimes;			/* all it offers */
+	int nmime;
+	uint32_t actions;		/* a drag's: what may be done with it */
+	struct wl_list offers;		/* resources, of a drag or the primary selection */
+	int dropped;			/* and the taker hasn't said that it is done */
 };
 
 struct wl_display *dpy;
 static struct wl_event_loop *loop;
 static int sock;
-static struct wl_list surfs, dbufs, pointers, keyboards, datadevs, inhibitors;
+static struct wl_list surfs, dbufs, pointers, keyboards, datadevs, primdevs, inhibitors;
 static int nextid = 1;
 Out *outs[Maxout];
 int nout;
@@ -243,6 +249,15 @@ static unsigned char pressed[768];	/* as xstate knows */
 
 static Source *selsrc;			/* a client's selection */
 static char *snarf;
+static Source *primsrc;			/* the primary selection: the last text marked */
+static struct {
+	int on;
+	struct wl_client *c;
+	Source *src;			/* NULL: it is c's own business */
+	Surf *icon, *over;		/* what it looks like; the surface it is on, */
+	int accepted;			/* which wants it, */
+	uint32_t action;		/* to do this with it */
+} drag;
 static char *selbuf;			/* being read from selsrc */
 static int nsel;
 static struct wl_event_source *selev;
@@ -922,6 +937,9 @@ sendmods(void)
 }
 
 static void sendselection(struct wl_client*, struct wl_resource*);
+static void sendprimary(struct wl_client*, struct wl_resource*);
+static void dragto(Surf*, double, double, uint32_t);
+static void enddrag(void);
 static void tellscale(Surf*);
 static void rescaled(Surf*);
 static void conftop(Surf*);
@@ -953,8 +971,10 @@ setkfocus(Surf *s)
 	ndown = 0;
 	kfocus = s;
 	if(s){
-		if(old == NULL || clientof(old) != clientof(s))
+		if(old == NULL || clientof(old) != clientof(s)){
 			sendselection(clientof(s), NULL);
+			sendprimary(clientof(s), NULL);
+		}
 		wl_resource_for_each(k, &keyboards)
 			if(wl_resource_get_client(k) == clientof(s))
 				kbdenter(k);
@@ -1181,6 +1201,8 @@ onmouse(Surf *s, int mx, int my, int b, uint32_t ms)
 	int i, ch, ox, oy, k;
 
 	if(s == NULL){
+		if(drag.on)
+			dragto(NULL, 0, 0, ms);
 		setmsub(NULL, 0, 0);
 		buttons = 0;
 		return;
@@ -1189,6 +1211,12 @@ onmouse(Surf *s, int mx, int my, int b, uint32_t ms)
 	k = kof(s);
 	x = (double)(mx + px(g.x0, k))*One/k;
 	y = (double)(my + px(g.y0, k))*One/k;
+	if(drag.on){
+		t = pick(s, x, y, &sx, &sy);
+		dragto(t, sx, sy, ms);
+		buttons = b & 7;
+		return;
+	}
 	if((buttons & 7) && msub && rootof(msub) == s){	/* a grab: stay on it */
 		t = msub;
 		origin(t, &ox, &oy);
@@ -1220,6 +1248,44 @@ onmouse(Surf *s, int mx, int my, int b, uint32_t ms)
 		ptrframe(p);
 	}
 	buttons = b & 7;
+}
+
+/* The pointer scrolls by dx dy, in 1/256 as wl_fixed_t is: where it is, so
+ * a mouse message came before. */
+static void
+onscroll(Surf *s, int dx, int dy, int source, uint32_t ms)
+{
+	static int moving[2], part[2];	/* by wl_pointer's axis: down, right */
+	struct wl_resource *p;
+	int a, v, stop, d[2] = { dy, dx }, n[2] = { 0, 0 };
+
+	stop = dx == 0 && dy == 0;
+	if(source == WL_POINTER_AXIS_SOURCE_WHEEL)	/* whole notches, for those that count them */
+		for(a = 0; a < 2; a++){
+			part[a] += d[a];
+			n[a] = part[a]/(15*256);
+			part[a] -= n[a]*15*256;
+		}
+	if(s && msub && rootof(msub) == s)
+		wl_resource_for_each(p, &pointers){
+			if(wl_resource_get_client(p) != clientof(msub))
+				continue;
+			v = wl_resource_get_version(p);
+			if(v >= WL_POINTER_AXIS_SOURCE_SINCE_VERSION)
+				wl_pointer_send_axis_source(p, source);
+			for(a = 0; a < 2; a++){
+				if(stop && moving[a] && v >= WL_POINTER_AXIS_STOP_SINCE_VERSION)
+					wl_pointer_send_axis_stop(p, ms, a);
+				if(d[a] == 0)
+					continue;
+				if(n[a] && v >= WL_POINTER_AXIS_DISCRETE_SINCE_VERSION)
+					wl_pointer_send_axis_discrete(p, a, n[a]);
+				wl_pointer_send_axis(p, ms, a, d[a]);
+			}
+			ptrframe(p);
+		}
+	for(a = 0; a < 2; a++)
+		moving[a] = !stop && (moving[a] || d[a]) && source != WL_POINTER_AXIS_SOURCE_WHEEL;
 }
 
 /* ---- roles ---- */
@@ -1345,7 +1411,7 @@ tellover(Surf *s)
 	b = s->role == Layer ? layerbox(s) : pxbox((Box){s->ox, s->oy, s->ox + s->ow, s->oy + s->oh}, kof(s));
 	tell("over %d %d %d %d %d %d %d %d", s->id, b.x0, b.y0, b.x1-b.x0, b.y1-b.y0,
 		s->role == Layer ? (int)s->kbd : s->grab, s->pparent ? s->pparent->id : 0,
-		s->role == Layer && s->under);
+		s->role == Icon ? 2 : s->role == Layer && s->under);
 }
 
 /* Place a layer surface in b, part of a monitor: from its corner, in a
@@ -1467,7 +1533,8 @@ rolecommit(Surf *s)
 	/* the role stays when its objects are gone (SDL hides a window so) */
 	if(s->role == Toplevel && (s->top == NULL || s->xdg == NULL)
 	|| s->role == Popup && (s->pop == NULL || s->xdg == NULL)
-	|| s->role == Layer && s->layer == NULL)
+	|| s->role == Layer && s->layer == NULL
+	|| s->role == Icon && s != drag.icon)
 		return;
 	switch(s->role){
 	case Toplevel:
@@ -1491,9 +1558,12 @@ rolecommit(Surf *s)
 		break;
 	case Popup:
 	case Layer:
+	case Icon:
 		if(!hascontent(s)){
 			if(s->mapped)
 				unmap(s);
+			if(s->role == Icon)
+				return;
 			if(!s->configured && s->role == Layer)
 				conflayer(s);
 			else if(!s->configured){
@@ -1589,14 +1659,29 @@ bufgone(struct wl_listener *l, void *data)
 	setbuf_(s, NULL);
 }
 
+/* Only what is dragged moves so. */
+static void
+s_offset(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y)
+{
+	Surf *s = wl_resource_get_user_data(r);
+
+	(void)c;
+	if(s->role != Icon || x == 0 && y == 0)
+		return;
+	s->ox = clampadd(s->ox, x);
+	s->oy = clampadd(s->oy, y);
+	if(s->mapped)
+		tellover(s);
+}
+
 static void
 s_attach(struct wl_client *c, struct wl_resource *r, struct wl_resource *b, int32_t x, int32_t y)
 {
 	Surf *s = wl_resource_get_user_data(r);
 
-	(void)c; (void)x; (void)y;
 	setbuf_(s, b);
 	s->attached = 1;
+	s_offset(c, r, x, y);
 }
 
 static void
@@ -2008,12 +2093,6 @@ s_scale(struct wl_client *c, struct wl_resource *r, int32_t v)
 		s->pbs = v;
 }
 
-static void
-s_offset(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y)
-{
-	(void)c; (void)r; (void)x; (void)y;
-}
-
 static const struct wl_surface_interface surface_impl = {
 	.destroy = destroyreq, .attach = s_attach, .damage = s_damage, .frame = s_frame,
 	.set_opaque_region = s_opaque, .set_input_region = s_input, .commit = s_commit,
@@ -2054,6 +2133,10 @@ surfgone(struct wl_resource *r)
 		setmsub(NULL, 0, 0);
 	if(cursurf == r)
 		cursurf = NULL;
+	if(drag.over == s)
+		dragto(NULL, 0, 0, 0);
+	if(drag.icon == s)
+		drag.icon = NULL;
 	unparent(s);
 	wl_list_for_each_safe(k, t, &s->kids, klink){
 		wl_list_remove(&k->klink);
@@ -2811,7 +2894,7 @@ seat_kbd(struct wl_client *c, struct wl_resource *r, uint32_t id)
 	if(kmfd >= 0)
 		wl_keyboard_send_keymap(k, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, kmfd, kmsize);
 	if(wl_resource_get_version(k) >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION)
-		wl_keyboard_send_repeat_info(k, 30, 500);	/* as wm/kms.c */
+		wl_keyboard_send_repeat_info(k, 30, 500);	/* as gui/p9wm/wm/kms.c */
 	if(kfocus && clientof(kfocus) == c){
 		kbdenter(k);
 		sendmods();
@@ -2941,6 +3024,11 @@ src_offer(struct wl_client *c, struct wl_resource *r, const char *mime)
 	int i;
 
 	(void)c;
+	if(s->nmime == Maxmime)
+		return;
+	s->mimes = realloc(s->mimes, (s->nmime+1)*sizeof s->mimes[0]);
+	if(s->mimes == NULL || (s->mimes[s->nmime++] = strdup(mime)) == NULL)
+		exit(1);
 	for(i = 0; i < nelem(textmime); i++)
 		if(strcmp(mime, textmime[i]) == 0 && (s->mime == NULL || i < s->rank)){
 			free(s->mime);
@@ -2949,26 +3037,279 @@ src_offer(struct wl_client *c, struct wl_resource *r, const char *mime)
 		}
 }
 
-static void src_actions(struct wl_client *c, struct wl_resource *r, uint32_t a) { (void)c; (void)r; (void)a; }
+static void
+src_actions(struct wl_client *c, struct wl_resource *r, uint32_t a)
+{
+	(void)c;
+	((Source*)wl_resource_get_user_data(r))->actions = a;
+}
+
 static const struct wl_data_source_interface src_impl = { src_offer, destroyreq, src_actions };
+
+/* s's offers aren't good any more. */
+static void
+orphan(Source *s)
+{
+	struct wl_resource *o, *n;
+
+	wl_resource_for_each_safe(o, n, &s->offers){
+		wl_resource_set_user_data(o, NULL);
+		unlinkres(o);
+		wl_list_init(wl_resource_get_link(o));
+	}
+}
 
 static void
 srcgone(struct wl_resource *r)
 {
 	Source *s = wl_resource_get_user_data(r);
+	int i;
 
 	if(selsrc == s)
 		selsrc = NULL;
+	if(drag.src == s){
+		drag.src = NULL;
+		enddrag();
+	}
+	orphan(s);
+	if(primsrc == s){
+		primsrc = NULL;
+		if(kfocus)
+			sendprimary(clientof(kfocus), NULL);
+	}
+	for(i = 0; i < s->nmime; i++)
+		free(s->mimes[i]);
+	free(s->mimes);
 	free(s->mime);
 	free(s);
+}
+
+static Source*
+newsource(struct wl_client *c, const struct wl_interface *i, int v, uint32_t id, const void *impl)
+{
+	Source *s;
+
+	NEW(s);
+	wl_list_init(&s->offers);
+	s->res = mkres(c, i, v, id, impl, s, srcgone);
+	if(s->res == NULL){
+		free(s);
+		return NULL;
+	}
+	return s;
+}
+
+/* ---- drag and drop ----
+ * p9wm says what surface the pointer is on, and when the buttons are up. The
+ * data goes from one program to the other by a pipe: we only pass it on. */
+
+static void
+doff_accept(struct wl_client *c, struct wl_resource *r, uint32_t n, const char *mime)
+{
+	Source *s = wl_resource_get_user_data(r);
+
+	(void)c; (void)n;
+	if(s == NULL || drag.src != s)
+		return;
+	drag.accepted = mime != NULL;
+	wl_data_source_send_target(s->res, mime);
+}
+
+static void
+doff_receive(struct wl_client *c, struct wl_resource *r, const char *mime, int32_t fd)
+{
+	Source *s = wl_resource_get_user_data(r);
+
+	(void)c;
+	if(s)
+		wl_data_source_send_send(s->res, mime, fd);
+	close(fd);
+}
+
+static void
+doff_finish(struct wl_client *c, struct wl_resource *r)
+{
+	Source *s = wl_resource_get_user_data(r);
+
+	(void)c;
+	if(s == NULL || !s->dropped)
+		return;
+	s->dropped = 0;
+	if(wl_resource_get_version(s->res) >= WL_DATA_SOURCE_DND_FINISHED_SINCE_VERSION)
+		wl_data_source_send_dnd_finished(s->res);
+}
+
+/* The taker says what it could do; the giver has said it already. */
+static void
+doff_actions(struct wl_client *c, struct wl_resource *r, uint32_t can, uint32_t likes)
+{
+	Source *s = wl_resource_get_user_data(r);
+	uint32_t a;
+
+	(void)c;
+	if(s == NULL || drag.src != s)
+		return;
+	a = can & s->actions;
+	if(a & likes)
+		a &= likes;
+	a &= -a;		/* one of them: copy, before move, before ask */
+	if(a == drag.action)
+		return;
+	drag.action = a;
+	wl_data_offer_send_action(r, a);
+	if(wl_resource_get_version(s->res) >= WL_DATA_SOURCE_ACTION_SINCE_VERSION)
+		wl_data_source_send_action(s->res, a);
+}
+
+static const struct wl_data_offer_interface dragoffer_impl = {
+	doff_accept, doff_receive, destroyreq, doff_finish, doff_actions
+};
+
+static void
+doffgone(struct wl_resource *r)
+{
+	Source *s = wl_resource_get_user_data(r);
+
+	unlinkres(r);
+	if(s && s->dropped && wl_resource_get_version(r) >= WL_DATA_OFFER_FINISH_SINCE_VERSION){
+		s->dropped = 0;		/* it didn't finish */
+		wl_data_source_send_cancelled(s->res);
+	}
+}
+
+static struct wl_resource*
+dragoffer(struct wl_resource *dev, Source *s)
+{
+	struct wl_resource *o;
+	int i;
+
+	o = mkres(wl_resource_get_client(dev), &wl_data_offer_interface, wl_resource_get_version(dev), 0,
+		&dragoffer_impl, s, doffgone);
+	if(o == NULL)
+		return NULL;
+	wl_list_insert(&s->offers, wl_resource_get_link(o));
+	wl_data_device_send_data_offer(dev, o);
+	for(i = 0; i < s->nmime; i++)
+		wl_data_offer_send_offer(o, s->mimes[i]);
+	if(wl_resource_get_version(o) >= WL_DATA_OFFER_SOURCE_ACTIONS_SINCE_VERSION)
+		wl_data_offer_send_source_actions(o, s->actions);
+	return o;
+}
+
+/* It is on t now, or nowhere, at x y of it. */
+static void
+dragto(Surf *t, double x, double y, uint32_t ms)
+{
+	struct wl_resource *d;
+	uint32_t n;
+
+	if(!drag.on)
+		return;
+	if(t && drag.src == NULL && clientof(t) != drag.c)
+		t = NULL;
+	if(t == drag.over){
+		if(t)
+			wl_resource_for_each(d, &datadevs)
+				if(wl_resource_get_client(d) == clientof(t))
+					wl_data_device_send_motion(d, ms, wl_fixed_from_double(x), wl_fixed_from_double(y));
+		return;
+	}
+	if(drag.over){
+		wl_resource_for_each(d, &datadevs)
+			if(wl_resource_get_client(d) == clientof(drag.over))
+				wl_data_device_send_leave(d);
+		if(drag.src){
+			orphan(drag.src);
+			wl_data_source_send_target(drag.src->res, NULL);
+		}
+	}
+	drag.over = t;
+	drag.accepted = 0;
+	drag.action = 0;
+	if(t == NULL)
+		return;
+	n = wl_display_next_serial(dpy);
+	wl_resource_for_each(d, &datadevs)
+		if(wl_resource_get_client(d) == clientof(t))
+			wl_data_device_send_enter(d, n, t->res, wl_fixed_from_double(x), wl_fixed_from_double(y),
+				drag.src ? dragoffer(d, drag.src) : NULL);
+}
+
+static void
+enddrag(void)
+{
+	Surf *i;
+
+	dragto(NULL, 0, 0, 0);
+	i = drag.icon;
+	memset(&drag, 0, sizeof drag);
+	if(i)
+		unmap(i);
+}
+
+static void
+drop(int ok)
+{
+	struct wl_resource *d, *o;
+	Source *s;
+
+	if(!drag.on)
+		return;
+	s = drag.src;
+	ok = ok && drag.over;
+	if(ok && s){
+		ok = drag.accepted;
+		wl_resource_for_each(o, &s->offers)
+			if(wl_resource_get_version(o) >= WL_DATA_OFFER_ACTION_SINCE_VERSION && drag.action == 0)
+				ok = 0;
+	}
+	if(ok){
+		wl_resource_for_each(d, &datadevs)
+			if(wl_resource_get_client(d) == clientof(drag.over)){
+				wl_data_device_send_drop(d);
+				break;
+			}
+		drag.over = NULL;	/* it keeps the offer */
+		if(s){
+			s->dropped = 1;
+			if(wl_resource_get_version(s->res) >= WL_DATA_SOURCE_DND_DROP_PERFORMED_SINCE_VERSION)
+				wl_data_source_send_dnd_drop_performed(s->res);
+		}
+	}else if(s)
+		wl_data_source_send_cancelled(s->res);
+	enddrag();
 }
 
 static void
 dd_drag(struct wl_client *c, struct wl_resource *r, struct wl_resource *src, struct wl_resource *o, struct wl_resource *i, uint32_t n)
 {
-	(void)c; (void)r; (void)o; (void)i; (void)n;
-	if(src)
-		wl_data_source_send_cancelled(src);
+	Surf *s;
+
+	(void)o; (void)n;
+	if(drag.on || (buttons & 7) == 0 || msub == NULL || clientof(msub) != c){
+		if(src)
+			wl_data_source_send_cancelled(src);
+		return;
+	}
+	s = i ? wl_resource_get_user_data(i) : NULL;
+	if(s && takerole(s, Icon, r, WL_DATA_DEVICE_ERROR_ROLE) < 0)
+		return;
+	setmsub(NULL, 0, 0);	/* no more mouse for anybody */
+	drag.on = 1;
+	drag.c = c;
+	drag.src = src ? wl_resource_get_user_data(src) : NULL;
+	if(drag.src && wl_resource_get_version(src) < WL_DATA_SOURCE_SET_ACTIONS_SINCE_VERSION)
+		drag.src->actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+	drag.icon = s;
+	if(s){
+		s->ox = s->oy = 0;
+		s->mapped = 0;
+		if(hascontent(s)){	/* it was drawn before */
+			rolecommit(s);
+			composeall(s);
+		}
+	}
+	tell("drag");
 }
 
 static void
@@ -2989,12 +3330,7 @@ static const struct wl_data_device_interface dd_impl = { dd_drag, dd_sel, destro
 static void
 ddm_source(struct wl_client *c, struct wl_resource *r, uint32_t id)
 {
-	Source *s;
-
-	NEW(s);
-	s->res = mkres(c, &wl_data_source_interface, wl_resource_get_version(r), id, &src_impl, s, srcgone);
-	if(s->res == NULL)
-		free(s);
+	newsource(c, &wl_data_source_interface, wl_resource_get_version(r), id, &src_impl);
 }
 
 static void
@@ -3012,6 +3348,91 @@ ddm_dev(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resou
 }
 
 static const struct wl_data_device_manager_interface ddm_impl = { ddm_source, ddm_dev };
+
+/* ---- the primary selection: what is marked, for button 2 to paste ----
+ * It is between Wayland programs, and gone with the one it is from; Plan 9
+ * ones have only the snarf buffer. */
+
+static void
+poff_receive(struct wl_client *c, struct wl_resource *r, const char *mime, int32_t fd)
+{
+	Source *s = wl_resource_get_user_data(r);
+
+	(void)c;
+	if(s)
+		zwp_primary_selection_source_v1_send_send(s->res, mime, fd);
+	close(fd);
+}
+
+static const struct zwp_primary_selection_offer_v1_interface primoffer_impl = { poff_receive, destroyreq };
+
+static void
+sendprimary(struct wl_client *c, struct wl_resource *dev)
+{
+	struct wl_resource *d, *o;
+	int i;
+
+	wl_resource_for_each(d, &primdevs){
+		if(wl_resource_get_client(d) != c || dev && d != dev)
+			continue;
+		if(primsrc == NULL){
+			zwp_primary_selection_device_v1_send_selection(d, NULL);
+			continue;
+		}
+		o = mkres(c, &zwp_primary_selection_offer_v1_interface, 1, 0, &primoffer_impl, primsrc, unlinkres);
+		if(o == NULL)
+			return;
+		wl_list_insert(&primsrc->offers, wl_resource_get_link(o));
+		zwp_primary_selection_device_v1_send_data_offer(d, o);
+		for(i = 0; i < primsrc->nmime; i++)
+			zwp_primary_selection_offer_v1_send_offer(o, primsrc->mimes[i]);
+		zwp_primary_selection_device_v1_send_selection(d, o);
+	}
+}
+
+static const struct zwp_primary_selection_source_v1_interface primsrc_impl = { src_offer, destroyreq };
+
+static void
+pd_sel(struct wl_client *c, struct wl_resource *r, struct wl_resource *src, uint32_t n)
+{
+	Source *s = src ? wl_resource_get_user_data(src) : NULL;
+
+	(void)c; (void)r; (void)n;
+	if(primsrc == s)
+		return;
+	if(primsrc){
+		orphan(primsrc);
+		zwp_primary_selection_source_v1_send_cancelled(primsrc->res);
+	}
+	primsrc = s;
+	if(kfocus)
+		sendprimary(clientof(kfocus), NULL);
+}
+
+static const struct zwp_primary_selection_device_v1_interface primdev_impl = { pd_sel, destroyreq };
+
+static void
+pm_source(struct wl_client *c, struct wl_resource *r, uint32_t id)
+{
+	(void)r;
+	newsource(c, &zwp_primary_selection_source_v1_interface, 1, id, &primsrc_impl);
+}
+
+static void
+pm_dev(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *seat)
+{
+	struct wl_resource *d;
+
+	(void)r; (void)seat;
+	d = mkres(c, &zwp_primary_selection_device_v1_interface, 1, id, &primdev_impl, NULL, unlinkres);
+	if(d == NULL)
+		return;
+	wl_list_insert(&primdevs, wl_resource_get_link(d));
+	if(kfocus && clientof(kfocus) == c)
+		sendprimary(c, d);
+}
+
+static const struct zwp_primary_selection_device_manager_v1_interface primmgr_impl = { pm_source, pm_dev, destroyreq };
 
 /* ---- scales ---- */
 
@@ -3675,6 +4096,7 @@ static const Global globals[] = {
 	{ &wl_compositor_interface, 6, &compositor_impl },
 	{ &wl_subcompositor_interface, 1, &subcomp_impl },
 	{ &wl_data_device_manager_interface, 3, &ddm_impl },
+	{ &zwp_primary_selection_device_manager_v1_interface, 1, &primmgr_impl },
 	{ &wl_seat_interface, 5, &seat_impl },
 	{ &xdg_wm_base_interface, 2, &wmbase_impl },
 	{ &zxdg_decoration_manager_v1_interface, 1, &decomgr_impl },
@@ -3748,6 +4170,8 @@ run(char *m, int fd)
 		return;
 	if(sscanf(m, "mouse %d %d %d %d %u", &id, &a, &b, &c, &ms) == 5)
 		onmouse(id ? surfid(id) : NULL, a, b, c, ms);
+	else if(sscanf(m, "scroll %d %d %d %d %u", &id, &a, &b, &c, &ms) == 5 && c >= 0 && c <= 2)
+		onscroll(surfid(id), a, b, c, ms);
 	else if(sscanf(m, "key %d %d %d", &a, &b, &c) == 3)
 		onkey(a, b, c);
 	else if(strcmp(m, "release") == 0){
@@ -3789,7 +4213,9 @@ run(char *m, int fd)
 		s = surfid(id);
 		if(s && s->top)
 			xdg_toplevel_send_close(s->top);
-	}else if(strcmp(m, "outside") == 0){
+	}else if(sscanf(m, "drop %d", &a) == 1)
+		drop(a);
+	else if(strcmp(m, "outside") == 0){
 		wl_list_for_each_safe(s, t, &surfs, link)
 			if(s->pop && s->grab && s->mapped)
 				xdg_popup_send_popup_done(s->pop);
@@ -3974,6 +4400,7 @@ main(int argc, char **argv)
 	wl_list_init(&pointers);
 	wl_list_init(&keyboards);
 	wl_list_init(&datadevs);
+	wl_list_init(&primdevs);
 	wl_list_init(&inhibitors);
 	xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	setkeymap(NULL);

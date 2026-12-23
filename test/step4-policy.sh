@@ -107,8 +107,8 @@ key 0x65 $SUPER
 check "warren: super-e again tiles"   waitfor "[ \"\$(rect $A)\" = '12 12 788 588' ] && grep -qx 'full $A 0' $T/ev"
 stop
 
-# ---- an init.lua that fails, as one that still wants dwl ----
-echo 'require("dwl").keys()' >"$T/cfg/p9wm/init.lua"
+# ---- an init.lua that fails, as one that wants a module that isn't there ----
+echo 'require("nosuch").keys()' >"$T/cfg/p9wm/init.lua"
 start
 check "a broken init.lua: warren"     t "grep -q 'using the built-in warren' $T/log"
 c new

@@ -23,7 +23,7 @@ import (
 	"syscall"
 	"time"
 
-	"plan9linux/proto"
+	"plan9linux/9p/proto"
 )
 
 type Node interface {
@@ -235,6 +235,7 @@ type fid struct {
 	mu     sync.Mutex
 	path   []Node // path[0] is the attach root; the fid names path[len-1]
 	open   bool
+	gone   bool // clunked: an open that was on its way is refused
 	omode  uint8
 	h      Handle
 	dirOff uint64   // next expected offset in a directory read
@@ -388,7 +389,9 @@ func (c *conn) abortAll() {
 		f.mu.Lock()
 		if f.h != nil {
 			f.h.Close()
+			f.h = nil
 		}
+		f.gone = true
 		f.mu.Unlock()
 	}
 }
@@ -574,6 +577,9 @@ func (c *conn) open(ctx context.Context, f *proto.Fcall) (*proto.Fcall, error) {
 	}
 	fd.mu.Lock()
 	defer fd.mu.Unlock()
+	if fd.gone {
+		return nil, ErrBadFid
+	}
 	if fd.open {
 		return nil, ErrOpen
 	}
@@ -606,6 +612,9 @@ func (c *conn) create(f *proto.Fcall) (*proto.Fcall, error) {
 	}
 	fd.mu.Lock()
 	defer fd.mu.Unlock()
+	if fd.gone {
+		return nil, ErrBadFid
+	}
 	if fd.open {
 		return nil, ErrOpen
 	}
@@ -747,6 +756,7 @@ func (c *conn) clunk(f *proto.Fcall, remove bool) (*proto.Fcall, error) {
 	defer c.detach(fd.root) // after the unlock
 	fd.mu.Lock()
 	defer fd.mu.Unlock()
+	fd.gone = true
 	if fd.h != nil {
 		fd.h.Close()
 		fd.h = nil

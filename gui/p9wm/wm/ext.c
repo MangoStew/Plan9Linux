@@ -11,7 +11,14 @@
  *					parent; kbd 1: it takes the keyboard,
  *					2: when it is clicked; under 1: below all
  *					windows, and it gets no input (a
- *					wallpaper), but after "desk"
+ *					wallpaper), but after "desk"; under 2:
+ *					above all, x y from the pointer, which it
+ *					follows, and it gets no input (what is
+ *					being dragged)
+ *	drag				a program drags something: until the buttons
+ *					are up the mouse goes to the surface that is
+ *					under it, not to where they went down. Ends
+ *					with a drop
  *	use N x0 y0 x1 y1		what bars leave of monitor N
  *	buf S w h stride  +memfd	S's pixels (ARGB, sealed against shrinking)
  *	dmg S x0 y0 x1 y1		they changed there, or the tree's did
@@ -63,6 +70,11 @@
  *	release				all keys went up (another VT is in front)
  *	rune r mods			a key injected through /wm/ctl
  *	mouse S x y buttons msec	S 0: the pointer left
+ *	scroll S dx dy source msec	in 1/256 of wl_pointer's units, of which a
+ *					wheel's notch is 15; source as there; 0 0:
+ *					the fingers are off. A wheel may come as
+ *					mouse's buttons 8 and 16 too
+ *	drop ok				a drag's buttons are up; ok 0: it is called off
  *	outside				a press outside all overlays
  *	close S
  *	snarf text
@@ -154,7 +166,7 @@ vsend(int fd, const char *fmt, va_list arg)
 		memcpy(CMSG_DATA(&c.h), &fd, sizeof(int));
 	}
 	if(sendmsg(cfd, &m, MSG_DONTWAIT|MSG_NOSIGNAL) < 0){
-		if(errno == EAGAIN && strncmp(buf, "mouse", 5) == 0)
+		if(errno == EAGAIN && (strncmp(buf, "mouse", 5) == 0 || strncmp(buf, "scroll", 6) == 0))
 			return;		/* it is behind: the next one will do */
 		fprintf(stderr, "p9wm: p9wl: %s; hanging up\n", strerror(errno));
 		shutdown(cfd, SHUT_RDWR);	/* ext_dispatch cleans up */
@@ -306,7 +318,9 @@ run(char *m, int *fds, int nfd)
 			core_extcursor(p, a, b, c, d);
 			munmap(p, len);
 		}
-	}else if(strcmp(m, "cursor") == 0)
+	}else if(strcmp(m, "drag") == 0)
+		core_extdrag();
+	else if(strcmp(m, "cursor") == 0)
 		core_extcursor(NULL, -1, 0, 0, 0);
 	else if(strncmp(m, "snarf ", 6) == 0)
 		core_extsnarf(m+6);

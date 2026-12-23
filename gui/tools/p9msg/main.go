@@ -18,9 +18,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"plan9linux/client9p"
-	"plan9linux/proto"
-	"plan9linux/wmsrv"
+	"plan9linux/9p/client9p"
+	"plan9linux/9p/proto"
+	"plan9linux/gui/wmsrv"
 )
 
 func main() {

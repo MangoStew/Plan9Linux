@@ -4,7 +4,7 @@ import (
 	"net"
 	"testing"
 
-	"plan9linux/proto"
+	"plan9linux/9p/proto"
 )
 
 func dialTest(t *testing.T) func(*proto.Fcall) *proto.Fcall {

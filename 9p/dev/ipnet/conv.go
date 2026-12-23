@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"plan9linux/srv9p"
+	"plan9linux/9p/srv9p"
 )
 
 // Proto is one protocol directory (tcp, udp) and its conversations.

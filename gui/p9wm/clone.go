@@ -6,7 +6,7 @@ import (
 	"context"
 	"fmt"
 
-	"plan9linux/srv9p"
+	"plan9linux/9p/srv9p"
 )
 
 // clone, as in /net: opening it makes a window and reading it gives the

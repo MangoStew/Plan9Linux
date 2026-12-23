@@ -359,32 +359,32 @@ build() {
 	mkdir -p out
 	[ -z "$reinstall" ] || (cd out && rm -f $wm_programs)
 	CGO_ENABLED=0 GOTOOLCHAIN=local "$go" build -trimpath -o out/ \
-		./cmd/p9msg ./cmd/p9panel ./cmd/p9menu ./cmd/p9session ./cmd/p9settings ./cmd/p9notify ./cmd/p9mcp
+		./gui/tools/p9msg ./gui/panel/p9panel ./gui/panel/p9menu ./gui/panel/p9ui ./gui/session/p9session ./gui/session/p9desk ./gui/session/p9settings ./gui/session/p9notify ./gui/tools/p9mcp
 	CGO_ENABLED=1 CGO_CFLAGS="-I$p9build/include -O2" CGO_LDFLAGS="-L$p9build/lib" \
-		GOTOOLCHAIN=local "$go" build -trimpath -o out/ ./cmd/p9wm
-	sh p9wl/build.sh out/p9wl
-	sh contrib/ports/build.sh out/p9way
+		GOTOOLCHAIN=local "$go" build -trimpath -o out/ ./gui/p9wm
+	sh gui/p9wl/build.sh out/p9wl
+	sh gui/ports/build.sh out/p9way
 	rm -f out/p9auth
 	if wants lock; then
-		sh auth/build.sh out/p9auth || die "no screen lock: it needs PAM's development files. Or leave out the part lock"
+		sh gui/session/p9auth/build.sh out/p9auth || die "no screen lock: it needs PAM's development files. Or leave out the part lock"
 	fi
-	sed "s|@PLAN9@|$plan9|; s|@FOOT@|/usr|; s|@WLBIN@|/usr/bin|" etc/p9run >out/p9run
+	sed "s|@PLAN9@|$plan9|; s|@FOOT@|/usr|; s|@WLBIN@|/usr/bin|" gui/session/p9run >out/p9run
 }
 
 # ---- root ----
 
 install_files() {	# under $destdir
 	step "Installing in $destdir$bin"
-	for f in p9wm p9wl p9way p9run p9msg p9panel p9menu p9session p9settings p9notify p9mcp; do put 755 out/$f "$destdir$bin/$f"; done
+	for f in p9wm p9wl p9way p9run p9msg p9panel p9menu p9ui p9desk p9session p9settings p9notify p9mcp; do put 755 out/$f "$destdir$bin/$f"; done
 	rm -f "$destdir$bin/p9auth" "$destdir$bin/p9xfce" "$destdir$bin/p9rice"
 	rm -rf "$destdir$share"
 	! wants lock || put 755 out/p9auth "$destdir$bin/p9auth"
 	if wants xfce; then
-		for f in init.lua session.sh; do put 644 contrib/xfce/$f "$destdir$share/xfce/$f"; done
+		for f in init.lua session.sh; do put 644 gui/desktops/xfce/$f "$destdir$share/xfce/$f"; done
 		command_file p9xfce "p9run with the XFCE desktop" "" xfce
 	fi
 	if wants rice; then
-		put 644 contrib/rice/init.lua "$destdir$share/rice/init.lua"
+		put 644 gui/desktops/rice/init.lua "$destdir$share/rice/init.lua"
 		command_file p9rice "p9run with the honeycomb rice" \
 			'[ -n "$DBUS_SESSION_BUS_ADDRESS" ] || ! command -v dbus-run-session >/dev/null || bus="dbus-run-session --"' rice
 	fi
@@ -484,7 +484,7 @@ root_stage() {	# run this script's root part
 # ---- main ----
 
 if on_guix && [ -z "$destdir" ] && [ $mode != build ]; then
-	die "on Guix System the package has it all: ./install.sh --wm, or rice.scm and contrib/xfce/guix.scm for the desktops"
+	die "on Guix System the package has it all: ./install.sh --wm, or rice.scm and gui/desktops/xfce/guix.scm for the desktops"
 fi
 check_machine
 
@@ -502,12 +502,12 @@ if [ $mode = install ] && [ -z "$destdir" ]; then
 fi
 
 if [ -n "$prebuilt" ]; then
-	for f in p9wm p9wl p9way p9run p9msg p9panel p9menu p9session p9settings p9notify p9mcp; do
+	for f in p9wm p9wl p9way p9run p9msg p9panel p9menu p9ui p9desk p9session p9settings p9notify p9mcp; do
 		[ -x out/$f ] || [ $f = p9run ] || die "--prebuilt: no out/$f"
 	done
 	[ -x out/p9auth ] || ! wants lock || die "--prebuilt: no out/p9auth; build it, or leave out the part lock"
 	find_plan9 || die "--prebuilt: no plan9port here; set PLAN9 or build without --prebuilt"
-	sed "s|@PLAN9@|$plan9|; s|@FOOT@|/usr|; s|@WLBIN@|/usr/bin|" etc/p9run >out/p9run
+	sed "s|@PLAN9@|$plan9|; s|@FOOT@|/usr|; s|@WLBIN@|/usr/bin|" gui/session/p9run >out/p9run
 else build
 fi
 if [ $mode = build ]; then say "Built in out/"; exit; fi

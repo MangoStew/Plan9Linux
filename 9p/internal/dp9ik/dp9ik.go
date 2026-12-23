@@ -23,8 +23,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"plan9linux/internal/ccpoly"
-	"plan9linux/internal/ed448pak"
+	"plan9linux/9p/internal/ccpoly"
+	"plan9linux/9p/internal/ed448pak"
 )
 
 const (

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"plan9linux/proto"
+	"plan9linux/9p/proto"
 )
 
 type Conn struct {

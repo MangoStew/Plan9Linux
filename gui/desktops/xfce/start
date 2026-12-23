@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build and run p9wm with the XFCE desktop.
-#   contrib/xfce/start		on a VT: the whole screen; in a desktop: says what to type there
-#   contrib/xfce/start -b nested -size 1600x900	in a desktop: a window, to try it
+#   gui/desktops/xfce/start		on a VT: the whole screen; in a desktop: says what to type there
+#   gui/desktops/xfce/start -b nested -size 1600x900	in a desktop: a window, to try it
 here=$(cd "$(dirname "$0")" && pwd)
 link=/var/guix/profiles/per-user/$(id -un)/p9xfce
 guix build -f "$here/guix.scm" -r "$link.new.$$" >/dev/null || exit 1

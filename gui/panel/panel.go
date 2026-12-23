@@ -1,5 +1,5 @@
 // Package panel makes the parts of a p9wm desktop that aren't windows: bars,
-// wallpapers, launchers. It uses p9wm's files (cmd/p9wm/panel.go) and no
+// wallpapers, launchers. It uses p9wm's files (gui/p9wm/panel.go) and no
 // others, so it works over any 9P connection to them: on p9wm's own machine
 // by shared memory, from another by images.
 //
@@ -29,9 +29,9 @@ import (
 	"sync"
 	"syscall"
 
-	"plan9linux/client9p"
-	"plan9linux/proto"
-	"plan9linux/wmsrv"
+	"plan9linux/9p/client9p"
+	"plan9linux/9p/proto"
+	"plan9linux/gui/wmsrv"
 )
 
 // Desk is a connection to p9wm.
@@ -101,6 +101,9 @@ func (d *Desk) Close() error          { return d.c.Close() }
 func (d *Desk) open(name string, mode uint8) (*client9p.Fid, error) {
 	return d.root.OpenPath(context.Background(), name, mode)
 }
+
+// Open opens one of p9wm's files.
+func (d *Desk) Open(name string, mode uint8) (*client9p.Fid, error) { return d.open(name, mode) }
 
 // Read is all of one of p9wm's files.
 func (d *Desk) Read(name string) (string, error) {

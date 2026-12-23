@@ -291,23 +291,42 @@ p_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t t, uint32_t
 	core_mouse(nd.mx, nd.my, nd.buttons, heldmods(), t);
 }
 
+/* What comes until the frame is one movement. */
+static struct {
+	double d[2];		/* by wl_pointer's axis: down, right */
+	int source, any;
+	uint32_t t;
+} ax;
+
 static void
 p_axis(void *data, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v)
 {
-	int b;
-
-	(void)data; (void)p;
-	if(axis != WL_POINTER_AXIS_VERTICAL_SCROLL || v == 0)
+	(void)data;
+	if(axis > 1)
 		return;
-	b = v < 0 ? 8 : 16;	/* Plan 9 buttons 4 (up) and 5 (down) */
-	core_mouse(nd.mx, nd.my, nd.buttons|b, heldmods(), t);
-	core_mouse(nd.mx, nd.my, nd.buttons, heldmods(), t);
+	if(ax.d[axis] == 0)	/* else in notches, by p_axis_discrete */
+		ax.d[axis] = wl_fixed_to_double(v);
+	ax.any = 1;
+	ax.t = t;
+	if(wl_pointer_get_version(p) < WL_POINTER_FRAME_SINCE_VERSION){
+		core_scroll(ax.d[1], ax.d[0], Swheel, t);
+		memset(&ax, 0, sizeof ax);
+	}
 }
 
-static void p_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
-static void p_axis_source(void *d, struct wl_pointer *p, uint32_t s) { (void)d; (void)p; (void)s; }
-static void p_axis_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t a) { (void)d; (void)p; (void)t; (void)a; }
-static void p_axis_discrete(void *d, struct wl_pointer *p, uint32_t a, int32_t v) { (void)d; (void)p; (void)a; (void)v; }
+static void
+p_frame(void *d, struct wl_pointer *p)
+{
+	(void)d; (void)p;
+	if(ax.any)
+		core_scroll(ax.d[1], ax.d[0], ax.source == WL_POINTER_AXIS_SOURCE_FINGER ? Sfinger :
+			ax.source == WL_POINTER_AXIS_SOURCE_CONTINUOUS ? Scontinuous : Swheel, ax.t);
+	memset(&ax, 0, sizeof ax);
+}
+
+static void p_axis_source(void *d, struct wl_pointer *p, uint32_t s) { (void)d; (void)p; ax.source = s; }
+static void p_axis_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t a) { (void)d; (void)p; (void)a; ax.any = 1; ax.t = t; }
+static void p_axis_discrete(void *d, struct wl_pointer *p, uint32_t a, int32_t v) { (void)d; (void)p; if(a < 2) ax.d[a] = 15*v; }
 
 static const struct wl_pointer_listener ptr_listener = {
 	p_enter, p_leave, p_motion, p_button, p_axis,
@@ -378,6 +397,15 @@ torune(xkb_keysym_t k, uint32_t utf)
 	case XKB_KEY_Page_Down: case XKB_KEY_KP_Page_Down: return P9_Kpgdown;
 	case XKB_KEY_Insert: case XKB_KEY_KP_Insert: return P9_Kins;
 	case XKB_KEY_Print: return P9_Kprint;
+	case XKB_KEY_XF86AudioPrev: return P9_Kprev;
+	case XKB_KEY_XF86AudioNext: return P9_Knext;
+	case XKB_KEY_XF86AudioPlay: case XKB_KEY_XF86AudioPause: return P9_Kplay;
+	case XKB_KEY_XF86AudioLowerVolume: return P9_Kvoldn;
+	case XKB_KEY_XF86AudioRaiseVolume: return P9_Kvolup;
+	case XKB_KEY_XF86AudioMute: return P9_Kmute;
+	case XKB_KEY_XF86AudioMicMute: return P9_Kmicmute;
+	case XKB_KEY_XF86MonBrightnessDown: return P9_Kbrtdn;
+	case XKB_KEY_XF86MonBrightnessUp: return P9_Kbrtup;
 	}
 	if(k >= XKB_KEY_F1 && k <= XKB_KEY_F12)
 		return P9_KF | (k - XKB_KEY_F1 + 1);

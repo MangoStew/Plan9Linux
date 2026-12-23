@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"plan9linux/panel"
+	"plan9linux/gui/panel"
 )
 
 // bar draws lines, and knows what is where.

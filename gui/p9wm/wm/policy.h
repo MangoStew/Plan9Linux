@@ -8,6 +8,7 @@ void	policy_start(void);		/* first load; falls back to the built-in warren */
 int	policy_load(char **err);	/* (re)load init.lua; on error the old one stays */
 int	policy_button(int id, char *where, int buttons, int mods, int x, int y);	/* 1: handled */
 int	policy_key(int rune, int base, int mods);	/* 1: swallowed */
+int	policy_swipe(int fingers, char *way, int mods);	/* 1: handled */
 int	policy_place(int dx, int dy, int *x0, int *y0, int *x1, int *y1);	/* 1: placed */
 void	policy_event(char *line);	/* queued; run by policy_pump */
 void	policy_pump(void);

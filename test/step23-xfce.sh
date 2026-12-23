@@ -1,10 +1,10 @@
 #!/bin/sh
-# Step-23 test, headless: the XFCE desktop (contrib/xfce/, wm/lua/xfwm.lua), with
+# Step-23 test, headless: the XFCE desktop (gui/desktops/xfce/, gui/p9wm/wm/lua/xfwm.lua), with
 # XFCE's own unmodified programs, a foot and a Plan 9 window.
 #   ./dev.sh ./build.sh && ./dev.sh test/step23-xfce.sh
-# XFCE comes from Guix (contrib/xfce/programs.scm). SHOTS=DIR keeps pictures.
+# XFCE comes from Guix (gui/desktops/xfce/programs.scm). SHOTS=DIR keeps pictures.
 cd "$(dirname "$0")/.." || exit 1
-XFCE=$(guix shell -m contrib/xfce/programs.scm -- sh -c 'echo $GUIX_ENVIRONMENT') || exit 1
+XFCE=$(guix shell -m gui/desktops/xfce/programs.scm -- sh -c 'echo $GUIX_ENVIRONMENT') || exit 1
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 mkdir -p "$T/ns" "$T/srv" "$T/run" "$T/bin" "$T/home/Desktop"; chmod 700 "$T/run"
 unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS GTK_THEME
@@ -40,7 +40,7 @@ pass=0 fail=0
 check() { d=$1; shift; if out=$("$@" 2>&1); then pass=$((pass+1)); echo "PASS $d"; else fail=$((fail+1)); echo "FAIL $d: $out; $(status 2>&1)"; fi; }
 ALT=4 CTL=2 SUPER=8 F=$((0xF000))
 
-p9wm -b headless -gpu off -size 1280x800 -wl -x=false -init contrib/xfce/init.lua 2>"$T/log" & P=$!
+p9wm -b headless -gpu off -size 1280x800 -wl -x=false -init gui/desktops/xfce/init.lua 2>"$T/log" & P=$!
 waitfor '[ -e $T/run/wayland-0 ]' 100
 c new sleep 600
 waitfor '[ "$(nwin)" -ge 1 ]'

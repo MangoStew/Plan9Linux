@@ -37,12 +37,12 @@ import (
 	"time"
 	"unsafe"
 
-	"plan9linux/client9p"
-	"plan9linux/dev/remote"
-	"plan9linux/internal/rcscript"
-	"plan9linux/internal/tlspsk"
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/client9p"
+	"plan9linux/9p/dev/remote"
+	"plan9linux/9p/internal/rcscript"
+	"plan9linux/9p/internal/tlspsk"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 )
 
 // may reports whether exports gives user the power, and logs it.
@@ -125,13 +125,6 @@ func (n *network) postTree(c *client9p.Conn, name string) (undo func(), err erro
 	return func() { l.Close(); os.Remove(p) }, nil
 }
 
-// waitEnd returns when c is lost. It asks now and then: nobody else may.
-func waitEnd(c *client9p.Conn) {
-	for c.Err() == nil {
-		time.Sleep(200 * time.Millisecond)
-	}
-}
-
 // ---- rexport ----
 
 func (n *network) post(t *tlspsk.Conn, from, user string, s *rcscript.Script) {
@@ -174,7 +167,7 @@ func (n *network) post(t *tlspsk.Conn, from, user string, s *rcscript.Script) {
 			go c.Wait()
 		}
 	}
-	waitEnd(c)
+	<-c.Done()
 	log.Printf("%s: %s: %s: done", from, user, what)
 }
 
@@ -425,16 +418,10 @@ func notes(root *client9p.Fid, fn func(string)) {
 
 // hangup calls fn if the client is lost before over is closed.
 func hangup(c *client9p.Conn, over chan bool, fn func()) {
-	for {
-		select {
-		case <-over:
-			return
-		case <-time.After(200 * time.Millisecond):
-			if c.Err() != nil {
-				fn()
-				return
-			}
-		}
+	select {
+	case <-over:
+	case <-c.Done():
+		fn()
 	}
 }
 

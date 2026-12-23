@@ -3,7 +3,7 @@
 go_version=1.27.5
 go_sum_amd64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 links="rfork newns bind mount import rexport rcpu unmount ns"
-wm_programs="p9wm p9wl p9way p9run p9msg p9panel p9menu p9session p9settings p9notify p9mcp p9auth p9xfce p9rice"
+wm_programs="p9wm p9wl p9way p9run p9msg p9panel p9menu p9ui p9desk p9session p9settings p9notify p9mcp p9auth p9xfce p9rice"
 
 say() { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
@@ -30,6 +30,8 @@ find_init() {
 	if [ -d /run/systemd/system ]; then echo systemd
 	elif [ -d /run/openrc ]; then echo openrc
 	elif [ "$pid1" = dinit ]; then echo dinit
+	elif [ "$pid1" = init ] && [ "$(basename "$(readlink -f /sbin/init)")" = dinit ]; then
+		echo dinit	# eweOS starts it by a link called init
 	elif [ "$pid1" = runit ] || [ -d /run/runit ]; then echo runit
 	elif [ "$pid1" = init ] && [ -d /etc/init.d ]; then echo sysv
 	else echo none

@@ -1,5 +1,5 @@
 ;; Guix package for all of Plan9Linux, built from this checkout: p9wm, p9wl,
-;; p9way, p9mcp, p9msg, p9panel, p9menu and p9run, with links to the tools of guix-tools.scm.
+;; p9way, p9mcp, p9msg, p9panel, p9menu, p9ui, p9desk and p9run, with links to the tools of guix-tools.scm.
 ;;   guix build -f guix.scm          build
 ;;   guix package -f guix.scm        install into your profile
 ;; For /net, mounts and namespaces alone, use guix-tools.scm instead.
@@ -55,17 +55,17 @@
           (lambda* (#:key import-path #:allow-other-keys)
             (with-directory-excursion (string-append "src/" import-path)
               (setenv "CGO_ENABLED" "0")
-              (invoke "go" "install" "-trimpath" "./cmd/p9mcp" "./cmd/p9msg" "./cmd/p9panel" "./cmd/p9menu" "./cmd/p9settings" "./cmd/p9notify" "./cmd/p9session")
+              (invoke "go" "install" "-trimpath" "./gui/tools/p9mcp" "./gui/tools/p9msg" "./gui/panel/p9panel" "./gui/panel/p9menu" "./gui/panel/p9ui" "./gui/session/p9settings" "./gui/session/p9notify" "./gui/session/p9session" "./gui/session/p9desk")
               ;; p9wm: cgo, linking plan9port's libraries; KMS and
               ;; headless backends (nested is for development only).
               (let ((plan9 #$(file-append plan9port "/plan9")))
                 (setenv "CGO_ENABLED" "1")
                 (setenv "CGO_CFLAGS" (string-append "-I" plan9 "/include -O2"))
                 (setenv "CGO_LDFLAGS" (string-append "-L" plan9 "/lib"))
-                (invoke "go" "install" "-trimpath" "./cmd/p9wm")
-                (invoke "sh" "p9wl/build.sh" "p9wl/p9wl")
-                (invoke "sh" "contrib/ports/build.sh" "contrib/ports/p9way")
-                (invoke "sh" "auth/build.sh" "auth/p9auth")
+                (invoke "go" "install" "-trimpath" "./gui/p9wm")
+                (invoke "sh" "gui/p9wl/build.sh" "gui/p9wl/p9wl")
+                (invoke "sh" "gui/ports/build.sh" "gui/ports/p9way")
+                (invoke "sh" "gui/session/p9auth/build.sh" "gui/session/p9auth/p9auth")
                 (setenv "CGO_ENABLED" "0")))))
         (replace 'check
           (lambda* (#:key tests? import-path #:allow-other-keys)
@@ -80,22 +80,25 @@
                         (symlink (string-append #$plan9linux-tools "/bin/" f)
                                  (string-append #$output "/bin/" f)))
                       '("p9" "p9d" "p9mountd" "9"))
-            (install-file "src/plan9linux/p9wl/p9wl" (string-append #$output "/bin"))
-            (install-file "src/plan9linux/contrib/ports/p9way" (string-append #$output "/bin"))
-            (install-file "src/plan9linux/auth/p9auth" (string-append #$output "/bin"))
+            (install-file "src/plan9linux/gui/p9wl/p9wl" (string-append #$output "/bin"))
+            (install-file "src/plan9linux/gui/ports/p9way" (string-append #$output "/bin"))
+            (install-file "src/plan9linux/gui/session/p9auth/p9auth" (string-append #$output "/bin"))
             ;; p9run: starts p9d and p9wm on a VT (see run.sh)
             (let ((run (string-append #$output "/bin/p9run")))
-              (copy-file "src/plan9linux/etc/p9run" run)
+              (copy-file "src/plan9linux/gui/session/p9run" run)
               (substitute* run
                 (("@PLAN9@") #$(file-append plan9port "/plan9"))
                 (("@FOOT@") #$foot)
                 (("@WLBIN@") (string-append #$(file-append foot "/bin") ":"
                                             #$(file-append xwayland-satellite "/bin") ":"
-                                            #$(file-append xorg-server-xwayland "/bin"))))
+                                            #$(file-append xorg-server-xwayland "/bin") ":"
+                                            ;; for the volume and brightness keys (p9ui :osd)
+                                            #$(file-append wireplumber "/bin") ":"
+                                            #$(file-append brightnessctl "/bin"))))
               (chmod run #o555)))))))
   (native-inputs (list pkg-config wayland wayland-protocols wlr-protocols))
   (inputs (list plan9linux-tools plan9port linux-pam pixman lua-5.4 libdrm mesa libseat libinput eudev libxkbcommon
-                wayland foot xwayland-satellite xorg-server-xwayland))
+                wayland foot xwayland-satellite xorg-server-xwayland wireplumber brightnessctl))
   (home-page "https://example.invalid/plan9linux")
   (synopsis "Plan 9 namespaces and file servers on top of Linux")
   (description

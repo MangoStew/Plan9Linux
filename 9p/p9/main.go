@@ -11,7 +11,9 @@
 //	rexport [-u user] [-s name] [-m mtpt] tree host [cmd ...]
 //	                                     give another machine a tree of ours
 //	rcpu [-n] [-u user] [-h host] [-c cmd ...]
-//	                                     run there, our namespace on /mnt/term
+//	                                     run there, our namespace on /mnt/term;
+//	                                     host any: the least busy one of
+//	                                     ~/.config/p9/cpus
 //	env [cmd ...]                        run cmd with the environment in /env
 //	unmount [new] old                    undo a bind or mount
 //	ns                                   print the namespace

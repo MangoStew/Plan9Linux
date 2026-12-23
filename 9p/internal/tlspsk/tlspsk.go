@@ -20,7 +20,7 @@ import (
 	"net"
 	"sync"
 
-	"plan9linux/internal/ccpoly"
+	"plan9linux/9p/internal/ccpoly"
 )
 
 const (

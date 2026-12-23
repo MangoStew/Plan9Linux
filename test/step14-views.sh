@@ -1,6 +1,6 @@
 #!/bin/sh
 # Step-14 test, headless: wsyswin, the view a program has of its own windows
-# only (cmd/p9wm/view.go), tried as a program that wants more would.
+# only (gui/p9wm/view.go), tried as a program that wants more would.
 #   ./dev.sh ./build.sh && ./dev.sh test/step14-views.sh
 # With p9mountd (see step5-wsys.sh), also -ns's real mount:
 #   P9D=/var/guix/profiles/per-user/$USER/p9/bin/p9d sg p9 -c "./dev.sh test/step14-views.sh"

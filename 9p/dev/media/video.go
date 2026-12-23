@@ -20,9 +20,9 @@ import (
 	"sync"
 	"time"
 
-	"plan9linux/client9p"
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/client9p"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 )
 
 type conf struct {
@@ -287,7 +287,7 @@ func camera(ctx context.Context, c conf, emit func([]byte)) error {
 func ffmpeg(ctx context.Context, emit func([]byte), in ...string) error {
 	args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "error"}, in...)
 	cmd := exec.CommandContext(ctx, "ffmpeg", append(args, "-f", "mpjpeg", "-")...)
-	var msg bytes.Buffer
+	var msg head
 	cmd.Stderr = &msg
 	cmd.WaitDelay = time.Second
 	out, err := cmd.StdoutPipe()
@@ -300,13 +300,22 @@ func ffmpeg(ctx context.Context, emit func([]byte), in ...string) error {
 	err = parts(out, emit)
 	cmd.Process.Kill()
 	cmd.Wait()
-	if first, _, _ := strings.Cut(strings.TrimSpace(msg.String()), "\n"); first != "" {
+	if first, _, _ := strings.Cut(strings.TrimSpace(string(msg)), "\n"); first != "" {
 		if i := strings.Index(first, "] "); strings.HasPrefix(first, "[") && i > 0 {
 			first = first[i+2:]
 		}
 		return errors.New(first)
 	}
 	return err
+}
+
+// head keeps the start of what is written: a camera with a loose cable has
+// ffmpeg complain for as long as it runs.
+type head []byte
+
+func (h *head) Write(p []byte) (int, error) {
+	*h = append(*h, p[:min(len(p), 4096-len(*h))]...)
+	return len(p), nil
 }
 
 // parts reads ffmpeg's multipart stream.

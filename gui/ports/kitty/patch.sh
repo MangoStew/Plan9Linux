@@ -1,6 +1,6 @@
 #!/bin/sh
 # Add p9wm windows to an unpacked kitty source tree. Written against 0.48.2.
-#   contrib/ports/kitty/patch.sh kitty-0.48.2
+#   gui/ports/kitty/patch.sh kitty-0.48.2
 # They are a fourth GLFW module, glfw-p9.so, beside x11, wayland and cocoa,
 # used where there are window files if linux_display_server is auto.
 set -eu

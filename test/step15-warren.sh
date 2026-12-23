@@ -100,7 +100,7 @@ X
 px() { p9msg -r screen | python3 -c 'import sys; d = sys.stdin.buffer.read(); o = 60 + 4*(int(sys.argv[2])*800 + int(sys.argv[1])); print(d[o:o+3][::-1].hex())' $1 $2; }
 sessions() { pgrep -f "^p9session p9settings" | while read -r p; do tr '\0' '\n' <"/proc/$p/environ" | grep -qxF "P9SRV=$P9SRV" && echo $p; done | wc -l; }
 mkdir -p "$T/home"
-(export HOME=$T/home RICE_WALLPAPER=$T/red.png; unset XDG_CONFIG_HOME RICE_PALETTE; start off "$PWD/contrib/rice/init.lua"; echo $P >"$T/pid"; wait $P) &
+(export HOME=$T/home RICE_WALLPAPER=$T/red.png; unset XDG_CONFIG_HOME RICE_PALETTE; start off "$PWD/gui/desktops/rice/init.lua"; echo $P >"$T/pid"; wait $P) &
 export NAMESPACE=$T/off/ns P9SRV=$T/off/srv
 check "rice: its wallpaper"      waitfor '[ "$(px 3 300)" = ff0000 ]'
 check "its bar"                  waitfor '[ "$(px 19 24)" = d4a017 ]'

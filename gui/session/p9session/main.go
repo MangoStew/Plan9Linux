@@ -1,5 +1,5 @@
 // P9session keeps the programs of a p9wm desktop running, and locks and ends
-// it. Its files are p9wm's /wm/session (cmd/p9wm/services.go):
+// it. Its files are p9wm's /wm/session (gui/p9wm/services.go):
 //
 //	ctl        lock | logout | idle MINUTES | restart NAME | stop NAME | start NAME
 //	state      locked or unlocked
@@ -23,7 +23,7 @@
 // (sleep.go), and when the lid closes or the machine wakes up (wake.go). The minutes are in ~/.config/p9wm/session/idle; 10
 // without it.
 //
-// It is p9wm that locks the screen (cmd/p9wm/lock.go), so nothing that
+// It is p9wm that locks the screen (gui/p9wm/lock.go), so nothing that
 // happens to p9session, or to what it runs, unlocks it.
 package main
 
@@ -43,8 +43,8 @@ import (
 	"syscall"
 	"time"
 
-	"plan9linux/srv9p"
-	"plan9linux/wmsrv"
+	"plan9linux/9p/srv9p"
+	"plan9linux/gui/wmsrv"
 )
 
 type program struct {

@@ -11,11 +11,11 @@ import (
 	"sync"
 	"time"
 
-	"plan9linux/client9p"
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/client9p"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 
-	"plan9linux/dev/remote"
+	"plan9linux/9p/dev/remote"
 )
 
 // Services: the parts of a desktop that aren't windows (settings, and
@@ -173,7 +173,7 @@ func (v *service) List() ([]srv9p.Node, error) {
 	return l, err
 }
 
-// remoteNode is what dev/remote's nodes can do.
+// remoteNode is what 9p/dev/remote's nodes can do.
 type remoteNode interface {
 	srv9p.Dir
 	srv9p.Opener

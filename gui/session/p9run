@@ -19,15 +19,26 @@ if [ -z "$XDG_RUNTIME_DIR" ]; then
 		exit 1
 	fi
 fi
+if [ "$1" = -env ]; then	# p9desk: only the environment
+	shift
+	exec "$@"
+fi
 export P9SRV="$XDG_RUNTIME_DIR/p9/srv"
 log=$HOME/.local/state/p9
 mkdir -p "$P9SRV" "$log" || exit 1
-if pgrep -u "$(id -u)" -x p9wm >/dev/null; then
+# those of a desktop in someone's window (p9desk) don't count
+ours() {
+	for p in $(pgrep -u "$(id -u)" -x "$1"); do
+		tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null | grep -q '/p9desk\.' || echo "$p"
+	done
+}
+if [ -n "$(ours p9wm)" ]; then
 	echo "p9run: you already have a p9wm running; quit it first (Ctrl-Alt-Backspace)" >&2
 	exit 1
 fi
 # replace a p9d from another build: it may lack what this p9wm needs
-pkill -u "$(id -u)" -x p9d && sleep 0.3
+old=$(ours p9d)
+[ -z "$old" ] || { kill $old; sleep 0.3; }
 p9d -srv "$P9SRV" 2>>"$log/p9d.log" &
 i=0
 until [ -S "$P9SRV/p9d" ] || [ $i = 20 ]; do sleep 0.1; i=$((i+1)); done

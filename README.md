@@ -128,6 +128,24 @@ post        rw      glenda           # may post services in your /srv
   ```
 - 9front's scripts are recognised and done in Go; none is ever run.
 
+### A desktop of another machine
+
+```
+p9desk box                           # its desktop, in a window here
+```
+
+A new p9wm session on box, not what is on its screen. Programs in it are box's and
+use its network; screen, keyboard, mouse, snarf buffer, speakers and microphone
+are yours. The window has all the keys, super too: `super-escape` takes them back,
+and gives them again. Closing the window ends the session.
+
+- box needs p9wm, p9mountd, `p9d -listen` and the `cpu` line above. It is an `rcpu`:
+  box can use your files while it runs.
+- Sound is for programs that speak PulseAudio's protocol (`-sound=false`,
+  `-mic=false`). The microphone is on only while one records.
+- Pictures aren't compressed: fine for text, poor for films.
+- By hand: `p9wm -b win` in a `p9wm -ns` window is a p9wm in that window.
+
 ### Devices as files
 
 p9d posts `/srv/{net,dev,proc,sd,res}`; mount them where you like, or import them:
@@ -216,7 +234,7 @@ Wayland window's.
 | | |
 |---|---|
 | `/srv/wsys` | the whole session, `/wm` as above: window managers; and `panel/`, for bars, wallpapers, launchers (`doc/POLICY.org`) |
-| `/srv/wsyswin` | one program's windows (`cmd/p9wm/view.go`) |
+| `/srv/wsyswin` | one program's windows (`gui/p9wm/view.go`) |
 
 `p9wm -ns` and other machines get the second: no `ctl`, no `screen`, only
 their own windows in `win/` and `event`, `snarf` only while they have the
@@ -224,7 +242,7 @@ focus. For the full tree in a `-ns` terminal: `p9 mount /srv/wsys /wm $winid`.
 This is no sandbox yet: a program that can open `/srv/wsys`, or devdraw's
 socket, still has it all.
 
-`/wm/screen` is the whole screen. `examples/paint.sh` uses only these.
+`/wm/screen` is the whole screen. `gui/examples/paint.sh` uses only these.
 
 ### Mechanism vs policy
 
@@ -238,38 +256,36 @@ without touching the core. "Being rio" or "being warren" is a policy choice.
 | input routing to the focused window | focus model, keys, mouse gestures |
 | /wm and wsys files, events | menus, borders, effects (Mango-style) |
 
-- **Events out**: `/wm/event`, blocking read, one line each: `new N appid
-  title`, `close N`, `focus N`, `title N ...`, `output add|del NAME WxH`,
-  `key ...` (bound keys only).
-- **Commands in**: `/wm/ctl`, `/wm/win/N/ctl` (`move`, `resize`, `stack top`,
-  `hide`, `tag 3`, `focus`, `fullscreen`).
+- **Events out**: `/wm/event`, blocking read, one line each: `new N`,
+  `close N`, `focus N`, `label N TEXT`, `geom N x0 y0 x1 y1`,
+  `output add|change|del NAME WxH x y`, ... (the top of `gui/p9wm/main.go`).
+- **Commands in**: `/wm/ctl`, `/wm/win/N/ctl` (`move`, `resize`, `top`,
+  `bottom`, `current`, `hide`, `unhide`, `delete`).
 - **Lua** (`~/.config/p9wm/init.lua`, default): runs in-process on every
-  event: layouts, rules, keys, hooks.
-  `wm.layout("tile", function(wins, area) ... end)`. Reload with
+  event: layouts, rules, keys, hooks, such as
+  `wm.bind("super-n", function() wm.new() end)`. Reload with
   `echo reload > /wm/ctl`; on error the old config stays.
 - **External programs**, any language, via `/wm/event` + `/wm/ctl`: slower
   but restartable; for taskbars, pagers, rule daemons.
 - Shipped: `rio.lua` (floating, button-3 menu), `warren.lua` (the default: workspaces,
-  dwindle, master, monocle, scratchpad; dressed up in `contrib/rice/`),
+  dwindle, master, monocle, scratchpad; dressed up in `gui/desktops/rice/`),
   `xfwm.lua` (for XFCE). With no policy: windows open centred, click to focus.
 
 ### Wayland bridge (p9wl)
 
-Built so far: `p9wm -wl` starts p9wl; wl_shm clients (foot), layer-shell
-surfaces (wmenu), popups, keyboard, pointer, text clipboard shared with
-snarf. warren: super-return is foot, super-p p9menu, a panel. With a GPU, OpenGL clients' dmabufs are used where they are, with explicit
-sync if they ask for it, and a fullscreen one goes straight to the display.
-No drag and drop yet. The rest is the plan:
+`p9wm -wl` starts it: a C process of its own, so if it dies its programs go
+and the session stays. Each toplevel is a window like any other; popups and
+layer-shell surfaces are overlays. It talks to p9wm by text messages on a
+socket (the top of `gui/p9wm/wm/ext.c`).
 
-- Separate C process, started when needed. Per toplevel it creates a
-  window (`wctl new`) and uses that window's wsys files.
-- **Pixels**: buffer fd sent over the wsys socket (SCM_RIGHTS), "attach
-  buffer to window". GPU: dmabuf becomes a texture, no copy. CPU: wl_shm
-  used in place, dmabuf copied.
-- **Input, size, clipboard**: mouse/kbd → wl_pointer/wl_keyboard (xkb);
-  wctl → xdg_toplevel.configure; snarf ↔ wl_data_device.
-- Needs from the core: child windows (popups), cursor images, scaling,
-  frame timing, layers above/below windows.
+- **Pixels**: wl_shm is copied at the commit into memory shared with p9wm. With
+  a GPU, OpenGL clients' dmabufs are used where they are, with explicit sync if
+  they ask for it, and a fullscreen one goes straight to the display.
+- **Input, size, clipboard**: keyboard and pointer, scales, text shared with
+  snarf.
+- Drag and drop and the primary selection (button 2 pastes) work between Wayland
+  programs; Plan 9 ones have the snarf buffer.
+- Missing: what `NEXT.org` lists (5b).
 
 ### Desktops
 
@@ -279,7 +295,7 @@ Desktop protocols in p9wl map onto `/wm`:
 |---|---|---|
 | wlr-layer-shell | panels, wallpaper | core layers |
 | foreign-toplevel (wlr, ext) | taskbar | `/wm/event`, win ctl |
-| xdg-output, wlr-output-management | display settings | `/wm/ctl output` |
+| xdg-output, wlr-output-management | monitors; their settings (not built) | `/wm/outputs`, `/wm/scale`, `wm.arrange` |
 | xdg-activation | focus on launch | `focus N` |
 | ext-session-lock, ext-idle-notify | lock, screensaver | core lock, idle |
 | wlr-screencopy, ext-image-copy-capture | screenshots | `/wm/screen` |
@@ -304,11 +320,14 @@ Through p9wl or Xwayland; native Plan 9 apps have no GPU API.
 
 ### Build
 
+`9p/` is the 9P half (no graphics), `gui/` the window system; without p9wm you
+need only the first.
+
 - p9d, p9mountd, p9: pure Go, `CGO_ENABLED=0`, static (p9mountd is root).
 - p9wm: Go + cgo. C core (DRM, EGL/GLES, libinput, Lua) on one OS-locked
   thread; Go serves the files (srv9p) and passes ctl strings. Own package.
-- p9wl: C, separate binary (`p9wl/build.sh`). `p9wm -wl` runs it.
-- p9way: runs a Wayland program through `/wm` alone; `contrib/ports/` also has mpv and
+- p9wl: C, separate binary (`gui/p9wl/build.sh`). `p9wm -wl` runs it.
+- p9way: runs a Wayland program through `/wm` alone; `gui/ports/` also has mpv and
   kitty as native programs, and the C library they use. See `doc/PORTING.org`.
 
 ## Ideas
@@ -323,5 +342,5 @@ compositor), 9P in WSL2 / QEMU / Crostini / gVisor.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). `wm/p9p-*` is plan9port's devdraw, modified, also MIT:
-`wm/p9p-LICENSE`.
+MIT, see [LICENSE](LICENSE). `gui/p9wm/wm/p9p-*` is plan9port's devdraw, modified, also MIT:
+`gui/p9wm/wm/p9p-LICENSE`.

@@ -1,6 +1,6 @@
 /*
  * SDL 3 video driver for p9wm windows, part of Plan9Linux. It uses only the
- * window's files ($WM, normally /wm; cmd/p9wm/files.go describes them):
+ * window's files ($WM, normally /wm; gui/p9wm/files.go describes them):
  *
  *	shm	pictures in shared memory, and the pace of the screen
  *	window	pictures as writes, when p9wm is on another machine
@@ -11,7 +11,7 @@
  * read back into the shared memory. The window is the one the program was started in: there is
  * one, and it covers the terminal below until the program ends.
  *
- * contrib/sdl/patch.sh puts this file into an SDL source tree.
+ * gui/ports/sdl/patch.sh puts this file into an SDL source tree.
  */
 #include "SDL_internal.h"
 
@@ -50,7 +50,6 @@
 
 struct SDL_WindowData
 {
-    SDL_Window *window;
     int shm;         // its open file, or -1
     int memfd;
     Uint8 *pixels;   // x8r8g8b8, w * h
@@ -440,6 +439,15 @@ static void P9_Kbd(const P9_Event *e)
 
 /* ---- the window ---- */
 
+static ssize_t P9_ReadShm(int fd, char *b)
+{
+    ssize_t n;
+    do {
+        n = read(fd, b, SHMREC);
+    } while (n < 0 && errno == EINTR);
+    return n;
+}
+
 // The size of the window's picture: the first read of shm.
 static bool P9_Size(int *w, int *h)
 {
@@ -448,7 +456,7 @@ static bool P9_Size(int *w, int *h)
     if (fd < 0) {
         return false;
     }
-    ssize_t n = read(fd, b, SHMREC);
+    ssize_t n = P9_ReadShm(fd, b);
     close(fd);
     if (n <= 0) {
         return SDL_SetError("the window is gone");
@@ -598,7 +606,7 @@ static bool P9_SendShow(SDL_WindowData *d, const char *m)
         if (i > 0 && !P9_Write(d->shm, m, SDL_strlen(m))) {
             return false;
         }
-        if (read(d->shm, b, SHMREC) < 0) {
+        if (P9_ReadShm(d->shm, b) < 0) {
             return SDL_SetError("the window is gone");
         }
     }
@@ -739,7 +747,6 @@ static bool PLAN9_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_P
     if (!d) {
         return false;
     }
-    d->window = window;
     d->memfd = -1;
 #ifdef SDL_VIDEO_OPENGL_EGL
     d->surface = EGL_NO_SURFACE;

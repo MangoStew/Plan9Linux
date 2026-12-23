@@ -1,8 +1,8 @@
 #!/bin/sh
-# Step-8 test, headless: each window's devices as files (cmd/p9wm/files.go):
+# Step-8 test, headless: each window's devices as files (gui/p9wm/files.go):
 # mouse, cons, consctl, kbd, cursor, draw/, window, shm, /wm/screen; attach "new".
 #   ./dev.sh ./build.sh && ./dev.sh test/step8-files.sh
-# With p9mountd (see step5-wsys.sh), also examples/paint.sh on a real /wm:
+# With p9mountd (see step5-wsys.sh), also gui/examples/paint.sh on a real /wm:
 #   P9D=/var/guix/profiles/per-user/$USER/p9/bin/p9d sg p9 -c "./dev.sh test/step8-files.sh"
 cd "$(dirname "$0")/.." || exit 1
 . ./cc.sh
@@ -183,7 +183,7 @@ if [ -w "$P9MOUNTD" ]; then
 	p9 rfork sh -c "p9 mount /srv/wsys /wm new:-r:500:400:708:508 && cat /wm/winid >$T/id && sleep 2" >$T/new.log 2>&1 &
 	check "mount new: a window"      waitfor "[ -s $T/id ] && $W read win/\$((\$(cat $T/id)))/ctl | grep -Eq '^ +500 +400 +708 +508 '"
 	check "mount new: gone with the mount" waitfor "[ \"\$(wins)\" = \"$before\" ]"
-	if $CC -O2 -o $T/plasma examples/plasma.c; then
+	if $CC -O2 -o $T/plasma gui/examples/plasma.c; then
 		c new -r 400 320 608 528 "$T/plasma >$T/pl"
 		N=$($W ls win | sort -n | tail -1)
 		check "mount: plasma runs"       waitfor "[ \"\$($W read win/$N/label)\" = plasma ]"
@@ -200,7 +200,7 @@ if [ -w "$P9MOUNTD" ]; then
 		check "mount: plasma, 300 frames" waitfor "grep '^300 frames' $T/pl"
 		cat $T/pl
 	fi
-	c new -r 400 320 608 528 $PWD/examples/paint.sh
+	c new -r 400 320 608 528 $PWD/gui/examples/paint.sh
 	N=$($W ls win | sort -n | tail -1)
 	check "paint.sh runs"             waitfor "[ \"\$($W read win/$N/label)\" = paint ]"
 	sleep 0.5

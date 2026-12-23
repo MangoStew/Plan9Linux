@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"plan9linux/client9p"
-	"plan9linux/dev/ufs"
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/client9p"
+	"plan9linux/9p/dev/ufs"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 )
 
 // blocker's reads block until flushed; it reports the flush.
@@ -226,5 +226,65 @@ func TestFewRequests(t *testing.T) {
 	}
 	if cn.n[proto.Tstat] != 1 {
 		t.Errorf("open: %v", cn.n)
+	}
+}
+
+// attached is a root that counts the attaches that are over.
+type attached struct {
+	*srv9p.StaticDir
+	over chan bool
+}
+
+func (a *attached) Detach() { a.over <- true }
+
+// The far server is told when an attach is over, not only when we hang up.
+func TestDetach(t *testing.T) {
+	over := make(chan bool, 1)
+	up := serve(t, func(_, _ string) (srv9p.Node, error) {
+		return &attached{srv9p.NewDir("/", 0555), over}, nil
+	})
+	down := serve(t, func(u, a string) (srv9p.Node, error) {
+		f, err := up.Attach(u, a)
+		if err != nil {
+			return nil, err
+		}
+		return New(f), nil
+	})
+	root, err := down.Attach("me", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.Stat(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-over:
+		t.Fatal("over too early")
+	default:
+	}
+	root.Clunk()
+	select {
+	case <-over:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the attach is still there")
+	}
+}
+
+// A lost connection says so by itself, and is closed on our side too.
+func TestDone(t *testing.T) {
+	a, b := net.Pipe()
+	go (&srv9p.Server{Attach: func(_, _ string) (srv9p.Node, error) { return nil, srv9p.ErrPerm }}).ServeConn(a)
+	c, err := client9p.Dial(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	select {
+	case <-c.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("not told")
+	}
+	if _, err := b.Write([]byte{0}); err == nil || c.Err() == nil {
+		t.Fatal("still open")
 	}
 }

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"syscall"
 
-	"plan9linux/srv9p"
+	"plan9linux/9p/srv9p"
 )
 
 var errCsTranslate = &srv9p.Error{Plan9: "cs: can't translate address", Errno: syscall.ENOENT}

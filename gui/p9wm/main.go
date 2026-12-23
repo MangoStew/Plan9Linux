@@ -1,8 +1,9 @@
 //go:build cgo
 
 // Command p9wm is a window system for plan9port programs (9term, acme,
-// sam): CPU rendering on a VT (-b kms), nested in a Wayland desktop
-// (-tags nested) or headless. Its policy (menus, keys, placement, layout)
+// sam): on a VT (-b kms), in a window of another p9wm by its files on /wm
+// (-b win; that p9wm may be another machine's: p9desk), nested in a Wayland
+// desktop (-tags nested) or headless. Its policy (menus, keys, placement, layout)
 // is Lua: ~/.config/p9wm/init.lua, else the built-in warren; rio is built in
 // too (see -module).
 //
@@ -30,7 +31,9 @@
 //	snarf          the snarf buffer (nested: the desktop's clipboard)
 //	win/N/ctl      read: minx miny maxx maxy current|notcurrent visible|hidden
 //	               write: move x y | resize minx miny maxx maxy | top |
-//	                      bottom | current | hide | unhide | show | delete
+//	                      bottom | current | hide | unhide | show | delete |
+//	                      keys 1 (the window gets what is bound here too, until
+//	                      super-escape; again: once more) | keys 0
 //	               or rio(4)'s: resize -dx 300, top -id 3, new -cd /tmp cmd, ...
 //	win/N/label    the window's label
 //	win/N/wdir     its directory: as written, else its first program's
@@ -60,7 +63,7 @@
 // is that window's view; the window goes when the connection (the mount)
 // does. So a program, on this machine or another, needs no p9wm to start it.
 //
-// With -wl, Wayland programs run too: p9wl (p9wl/p9wl.c) is started beside
+// With -wl, Wayland programs run too: p9wl (gui/p9wl/p9wl.c) is started beside
 // p9wm, and each of their windows is a window here like any other. X programs
 // too, through xwayland-satellite (xwayland.go).
 //
@@ -93,10 +96,10 @@ import (
 	"syscall"
 	"time"
 
-	"plan9linux/proto"
-	"plan9linux/srv9p"
-	"plan9linux/wm"
-	"plan9linux/wmsrv"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
+	"plan9linux/gui/p9wm/wm"
+	"plan9linux/gui/wmsrv"
 )
 
 var (
@@ -120,7 +123,7 @@ func namespace() string {
 }
 
 func main() {
-	backend := flag.String("b", defaultBackend(), "backend: kms (own a VT), nested (Wayland window) or headless")
+	backend := flag.String("b", defaultBackend(), "backend: kms (own a VT), win (the p9wm window on /wm; implies -ns), nested (Wayland window) or headless")
 	size := flag.String("size", "1024x768", "screen size (headless; first nested size)")
 	out := flag.String("o", "", "headless: write each frame to this PPM file")
 	srvDir := flag.String("srv", wmsrv.SrvDir(), "directory to post wsys in")
@@ -141,6 +144,9 @@ func main() {
 	}
 	if *init != "" {
 		os.Setenv("P9WM_INIT", *init)
+	}
+	if *backend == "win" {
+		*ns = true // else programs here find the other p9wm's window on /wm, and take it
 	}
 
 	switch *gpu {
@@ -331,7 +337,7 @@ func start(id int, cmd, dir string) error {
 	if *ns {
 		c.Env = append(c.Env, "wmpass="+newPass(id))
 	}
-	if *ns { // SDL programs use /wm if their SDL can (contrib/sdl/), whatever the desktop chose
+	if *ns { // SDL programs use /wm if their SDL can (gui/ports/sdl/), whatever the desktop chose
 		for _, k := range []string{"SDL_VIDEO_DRIVER", "SDL_VIDEODRIVER"} {
 			if v := os.Getenv(k); v != "" && !strings.HasPrefix(v, "plan9") {
 				c.Env = append(c.Env, k+"=plan9,"+v)
@@ -379,6 +385,9 @@ func serve(path string) {
 		&srv9p.TextFile{Name: "scale", Perm: 0644, // a line a monitor: name, and how large things are; write the same
 			Get: func() (string, error) { return wm.Request("scale") },
 			Put: func(m string) error { _, err := wm.Request("scale " + strings.ReplaceAll(m, "\n", " ")); return err }},
+		&srv9p.TextFile{Name: "input", Perm: 0644, // mice and touchpads: "touchpad natural 1", a line each; write the same
+			Get: func() (string, error) { return wm.Request("input") },
+			Put: func(m string) error { _, err := wm.Request("input " + strings.ReplaceAll(m, "\n", " ")); return err }},
 		&srv9p.TextFile{Name: "locked", Perm: 0444,
 			Get: func() (string, error) { return wm.Request("lock") }},
 		&srv9p.TextFile{Name: "idle", Perm: 0444, // milliseconds since the last input; the window that is watched

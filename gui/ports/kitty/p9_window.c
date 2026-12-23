@@ -170,7 +170,7 @@ static void onevents(int fd UNUSED, int events UNUSED, void *data) {
                 break;
             case P9gone:
                 // no more is coming, and poll would say so for ever
-                toggleWatch(&_glfw.p9.eventLoopData, w->p9.watch, 0);
+                removeWatch(&_glfw.p9.eventLoopData, w->p9.watch);
                 _glfwInputWindowCloseRequest(w);
                 break;
         }

@@ -1,6 +1,6 @@
 -- xfwm: a window manager for the XFCE desktop, in xfwm4's place: floating
 -- windows, workspaces, and xfwm4's keys. XFCE's own programs do the rest;
--- contrib/xfce/ starts them. Its taskbar and pager show and do what is said here
+-- gui/desktops/xfce/ starts them. Its taskbar and pager show and do what is said here
 -- (publish, "ask"). Programs draw their own title bars; a Plan 9 window has
 -- none, so move it by its border or with alt.
 --	alt-tab, alt-shift-tab	next, previous window	alt-f4	close
@@ -220,6 +220,8 @@ function xfwm.keys()
 		wm.bind("ctl-alt-" .. k, function() xfwm.view(ws + d) end)
 		wm.bind("ctl-alt-shift-" .. k, function() xfwm.send(ws + d) end)
 	end
+	wm.bind("swipe3-left", function() xfwm.view(ws + 1) end)
+	wm.bind("swipe3-right", function() xfwm.view(ws - 1) end)
 	wm.bind("ctl-alt-d", xfwm.showdesktop)
 	wm.bind("ctl-alt-t", function() wm.spawn(xfwm.term) end)
 	wm.bind("ctl-alt-l", wm.lock)

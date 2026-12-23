@@ -7,10 +7,10 @@ import (
 	"os"
 	"testing"
 
-	"plan9linux/client9p"
-	"plan9linux/dev/ufs"
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/client9p"
+	"plan9linux/9p/dev/ufs"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 )
 
 func TestLink(t *testing.T) {

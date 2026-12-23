@@ -38,9 +38,9 @@ import (
 	"time"
 	"unsafe"
 
-	"plan9linux/internal/fdmsg"
-	"plan9linux/internal/mountapi"
-	"plan9linux/srv9p"
+	"plan9linux/9p/internal/fdmsg"
+	"plan9linux/9p/internal/mountapi"
+	"plan9linux/9p/srv9p"
 )
 
 func init() { runtime.LockOSThread() } // keep the main thread's namespaces untouched

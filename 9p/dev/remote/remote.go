@@ -21,9 +21,9 @@ import (
 	"syscall"
 	"time"
 
-	"plan9linux/client9p"
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/client9p"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 )
 
 // Link is a connection that is made again when it is lost (Dial nil: it
@@ -108,6 +108,17 @@ func (t *tree) fid() (*client9p.Fid, error) {
 	return t.root, nil
 }
 
+// Detach (srv9p.Detacher) gives up the attach, of which n was the root. The
+// other server may do something then: p9wm deletes a window made by it.
+func (n *Node) Detach() {
+	n.tree.mu.Lock()
+	root := n.tree.root
+	n.tree.mu.Unlock()
+	if root != nil {
+		root.Forget()
+	}
+}
+
 // again: what was tried with f failed because its connection was lost, and
 // there can be another (or is, by now).
 func (t *tree) again(f *client9p.Fid) bool {
@@ -133,7 +144,7 @@ func (n *Node) FreshQid() (proto.Qid, bool) {
 	return proto.Qid{}, false
 }
 
-// New returns the tree under an attached fid.
+// New returns the tree under an attached fid, which is its own from then on.
 func New(root *client9p.Fid) *Node { return &Node{tree: &tree{root: root}} }
 
 func (n *Node) child(name string) *Node { return &Node{tree: n.tree, path: n.path + "/" + name} }

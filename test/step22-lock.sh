@@ -33,7 +33,7 @@ wm.bind("super-x", function() wm.tell("bound") end)
 wm.bind("super-shift-l", wm.lock)
 wm.on("new", function() end)
 X
-grep -q 'function wm.on' wm/lua/prelude.lua || sed -i '/wm.on/d' "$T/init.lua"
+grep -q 'function wm.on' gui/p9wm/wm/lua/prelude.lua || sed -i '/wm.on/d' "$T/init.lua"
 chmod +x "$T/auth"
 start() { p9wm -b headless -gpu ${GPU:-off} -size 800x600 -init "$T/init.lua" "$@" 2>>"$T/log" & P=$!; waitfor 'p9msg -r locked'; }
 
@@ -119,11 +119,11 @@ pam=$($PKG_CONFIG --variable=libdir pam)/security
 mkdir "$T/pam"
 printf '#!/bin/sh\n[ "$(%s -d "\\0")" = right ]\n' "$(command -v tr)" >"$T/pwcheck"; chmod +x "$T/pwcheck"
 printf 'auth required %s/pam_exec.so quiet expose_authtok %s/pwcheck\n' "$pam" "$T" >"$T/pam/p9wm"
-$CC -std=gnu11 -Wno-parentheses "-DCONFDIR=\"$T/pam\"" -o "$T/p9auth" auth/p9auth.c -lpam
+$CC -std=gnu11 -Wno-parentheses "-DCONFDIR=\"$T/pam\"" -o "$T/p9auth" gui/session/p9auth/p9auth.c -lpam
 check "p9auth: right and wrong" t "echo right | $T/p9auth && ! echo wrong | $T/p9auth && ! $T/p9auth </dev/null"
 
 # p9run: locked, p9wm is started again; log out is status 3
-b=$T/b; mkdir "$b"; cp etc/p9run "$b/p9run"
+b=$T/b; mkdir "$b"; cp gui/session/p9run "$b/p9run"
 printf '#!/bin/sh\nexit 1\n' >"$b/pgrep"; cp "$b/pgrep" "$b/pkill"; cp "$b/pgrep" "$b/p9d"
 cat >"$b/p9wm" <<X
 #!/bin/sh

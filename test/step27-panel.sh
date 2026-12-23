@@ -1,5 +1,5 @@
 #!/bin/sh
-# Step-27 test, headless: panels (cmd/p9wm/panel.go), transparency, p9panel,
+# Step-27 test, headless: panels (gui/p9wm/panel.go), transparency, p9panel,
 # and warren's bar and wallpaper. Again on the GPU, if there is one or llvmpipe.
 #   ./dev.sh ./build.sh && ./dev.sh test/step27-panel.sh
 cd "$(dirname "$0")/.." || exit 1

@@ -45,7 +45,7 @@ import (
 	"sync"
 	"time"
 
-	"plan9linux/panel"
+	"plan9linux/gui/panel"
 )
 
 // Fog over a forest, by Thomas Griesbeck; CC0.

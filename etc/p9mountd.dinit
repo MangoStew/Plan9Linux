@@ -1,4 +1,6 @@
-# dinit service for p9mountd. Installed by install.sh.
+# dinit service for p9mountd. Installed by install.sh, which adds
+# "depends-on = rc.target" if this machine has that service: without it, dinit
+# may start p9mountd before / is writable and /run is ready.
 type = process
 command = /usr/local/bin/p9mountd -group p9
 logfile = /var/log/p9mountd.log

@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"plan9linux/proto"
-	"plan9linux/srv9p"
-	"plan9linux/wm"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
+	"plan9linux/gui/p9wm/wm"
 )
 
 // The window view, posted as "wsyswin": what a program needs for its own
@@ -256,7 +256,7 @@ func (v *viewConn) wctl(id int, m string) error {
 		return errors.New("empty wctl message")
 	}
 	switch f[0] {
-	case "move", "resize", "top", "bottom", "full", "delete":
+	case "move", "resize", "top", "bottom", "full", "delete", "keys":
 	case "hide", "show":
 		v.mu.Lock()
 		hid := v.hid[id]

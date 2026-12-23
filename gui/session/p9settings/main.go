@@ -1,5 +1,5 @@
 // P9settings keeps the settings of a p9wm desktop. Its files are p9wm's
-// /wm/settings (cmd/p9wm/services.go):
+// /wm/settings (gui/p9wm/services.go):
 //
 //	colors      KEY=RRGGBB lines. Write some to change them, "KEY=" to have
 //	            the theme's again, "reset" for all of the theme's
@@ -32,8 +32,8 @@ import (
 	"strings"
 	"sync"
 
-	"plan9linux/srv9p"
-	"plan9linux/wmsrv"
+	"plan9linux/9p/srv9p"
+	"plan9linux/gui/wmsrv"
 )
 
 func main() {

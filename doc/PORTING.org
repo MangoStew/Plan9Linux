@@ -4,7 +4,7 @@
 How to make a Wayland program use its p9wm window directly: by the files in
 =/wm= (=p9wm -ns=), with no Wayland anywhere. What it gains: it works over
 the network (=p9 import=), scripts can see and drive it, and it needs no
-display library. The files are described in =cmd/p9wm/files.go=.
+display library. The files are described in =gui/p9wm/files.go=.
 
 * Choose the cheapest way
 
@@ -12,20 +12,20 @@ display library. The files are described in =cmd/p9wm/files.go=.
 |---+---+---|
 | uses SDL 2 or 3 | nothing: our SDL driver (=INSTALL.org=, "SDL programs") | none |
 | must run today, or is GTK, Qt or tied to Wayland throughout | =p9way program= | none |
-| has an output or platform layer with several back ends (mpv, GLFW, a game engine) | add a back end with =contrib/ports/p9win.c= | 300 to 600 lines |
+| has an output or platform layer with several back ends (mpv, GLFW, a game engine) | add a back end with =gui/ports/p9win.c= | 300 to 600 lines |
 | is yours, or small | write to =p9win=, or to the files | small |
 
 What we did, as examples:
 
 | Program | How | Why |
 |---+---+---|
-| mpv | =contrib/ports/mpv/vo_p9.c=, an output like its X11 one | one struct of functions to fill in |
-| kitty | =contrib/ports/kitty/p9_window.c=, a fourth module beside x11, wayland, cocoa | its GLFW has a fixed list of platform functions |
+| mpv | =gui/ports/mpv/vo_p9.c=, an output like its X11 one | one struct of functions to fill in |
+| kitty | =gui/ports/kitty/p9_window.c=, a fourth module beside x11, wayland, cocoa | its GLFW has a fixed list of platform functions |
 | foot | =p9way foot= | Wayland is its design: about 15,000 lines use it |
 | emacs (pgtk) | =p9way emacs= | GTK draws and handles input; that would be a GDK back end |
 
-=guix build -f contrib/ports/guix.scm= builds mpv and kitty. Elsewhere, run
-=contrib/ports/mpv/patch.sh= or =contrib/ports/kitty/patch.sh= on the unpacked source and
+=guix build -f gui/ports/guix.scm= builds mpv and kitty. Elsewhere, run
+=gui/ports/mpv/patch.sh= or =gui/ports/kitty/patch.sh= on the unpacked source and
 build as usual. Outside p9wm both work as they always did.
 
 * p9way: unmodified programs
@@ -102,7 +102,7 @@ for(;;){
 }
 #+end_src
 
-Copy =contrib/ports/p9win.[ch]= into the program (libc and pthreads, MIT). For
+Copy =gui/ports/p9win.[ch]= into the program (libc and pthreads, MIT). For
 OpenGL add =p9gl.[ch]=: contexts drawn off screen by the GPU, and a "swap
 buffers" that gives p9wm the frame where it is, in GPU memory. Where p9wm has
 no GPU or is another machine, it reads the frame back (=P9GL=readback=: always).
@@ -147,7 +147,7 @@ Without p9win, these are the traps of a kernel 9P mount:
 6. Put it in =test/step13-ports.sh=.
 
 Keep the change to the program's own files a few lines, made by a script that
-stops if it doesn't find them (=contrib/ports/patch-lib.sh=), and the rest in new files.
+stops if it doesn't find them (=gui/ports/patch-lib.sh=), and the rest in new files.
 
 * Limits
 
@@ -166,17 +166,17 @@ unmodified on p9wm, which takes the place of xfwm4 (or of xfwl4, XFCE's own
 Wayland compositor).
 
 #+begin_example
-contrib/xfce/start                               # builds, and says what to type on tty2
-contrib/xfce/start -b nested -size 1600x900      # a window in a desktop, to try it
+gui/desktops/xfce/start                               # builds, and says what to type on tty2
+gui/desktops/xfce/start -b nested -size 1600x900      # a window in a desktop, to try it
 #+end_example
 
 | Part |  |
 |---+---|
-| =wm/lua/xfwm.lua= | the window manager, a policy like warren: floating windows, workspaces, xfwm4's keys (listed at its top) |
-| =contrib/xfce/init.lua=, =session.sh= | the policy with XFCE's colours; starts =xfce4-session= |
-| =contrib/xfce/programs.scm=, =guix.scm=, =start= | which XFCE programs; the command =p9xfce= with them; build and run |
-| =p9wl/desktop.c= | what XFCE needs of Wayland: =xdg-output=, =wlr-foreign-toplevel-management= (taskbar), =ext-workspace= (pager) |
-| =wm/core.c=, =wm/ext.c= | requests =desk= and =task=, event =ask= (=doc/POLICY.org=, "A desktop") |
+| =gui/p9wm/wm/lua/xfwm.lua= | the window manager, a policy like warren: floating windows, workspaces, xfwm4's keys (listed at its top) |
+| =gui/desktops/xfce/init.lua=, =session.sh= | the policy with XFCE's colours; starts =xfce4-session= |
+| =gui/desktops/xfce/programs.scm=, =guix.scm=, =start= | which XFCE programs; the command =p9xfce= with them; build and run |
+| =gui/p9wl/desktop.c= | what XFCE needs of Wayland: =xdg-output=, =wlr-foreign-toplevel-management= (taskbar), =ext-workspace= (pager) |
+| =gui/p9wm/wm/core.c=, =gui/p9wm/wm/ext.c= | requests =desk= and =task=, event =ask= (=doc/POLICY.org=, "A desktop") |
 | =test/step23-xfce.sh= | the test |
 
 XFCE is GPL: its programs are run, nothing is copied from them.

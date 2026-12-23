@@ -14,15 +14,11 @@
 (define plan9linux-tools
   (let* ((dir (dirname (current-filename)))
          ;; Only these, so that work on p9wm doesn't rebuild the root daemon.
-         (wanted '("/go.mod" "/client9p" "/cmd" "/cmd/p9" "/cmd/p9d"
-                   "/cmd/p9mountd" "/dev" "/internal" "/proto" "/srv9p"))
          (select? (lambda (file stat)
                     (let ((rel (string-drop file (string-length dir))))
-                      (or (member rel wanted)
-                          (and (string-suffix? ".go" rel)
-                               (member (dirname rel) wanted))
-                          (string-prefix? "/dev/" rel)
-                          (string-prefix? "/internal/" rel))))))
+                      (or (member rel '("/go.mod" "/9p"))
+                          (and (string-prefix? "/9p/" rel)
+                               (not (string-prefix? "/9p/examples" rel))))))))
     (package
       (name "plan9linux-tools")
       (version "0.0.1")
@@ -41,7 +37,7 @@
               (lambda* (#:key import-path #:allow-other-keys)
                 (with-directory-excursion (string-append "src/" import-path)
                   (setenv "CGO_ENABLED" "0")
-                  (invoke "go" "install" "-trimpath" "./cmd/..."))))
+                  (invoke "go" "install" "-trimpath" "./9p/..."))))
             (replace 'check
               (lambda* (#:key tests? import-path #:allow-other-keys)
                 (when tests?

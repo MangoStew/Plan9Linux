@@ -74,7 +74,9 @@ struct Ext {
 	int	sentk, sento;	/* the scale, and the monitor */
 	Rectangle	r;	/* overlay: on screen, or in its parent */
 	int	parent, kbd;	/* overlay; kbd 1: takes the keyboard, 2: if clicked */
-	int	under;		/* overlay: below the windows; input if desktop */
+	int	under;		/* overlay: 1 below the windows; input if desktop. 2:
+				 * it follows the pointer, on top; no input */
+	Point	off;		/* 2: its corner, from there */
 	int	awake;		/* it is watched: not idle while it shows */
 };
 
@@ -110,6 +112,7 @@ struct Win {
 	int	nconn;
 	Ext	*ext;
 	int	full;		/* fullscreen: content is a monitor's */
+	int	allkeys;	/* its program wants our bindings' keys too; -1: not now, says the user */
 	int	anim;		/* how it is moving on the screen (Aopen...), */
 	uint	anim0;		/* since when, */
 	Rectangle from;		/* from where, */
@@ -124,6 +127,7 @@ enum {
 	Idle,
 	Overgrab,	/* buttons went down in an overlay: it gets all */
 	Panelgrab,	/* the same, a panel */
+	Extdrag,	/* a Wayland program drags something, the buttons held */
 	Grab,		/* buttons went down in the current window: it gets all */
 	Swallow,	/* ignore everything until the buttons are up */
 	Menumode,	/* the button that opened it held, menu shown */
@@ -166,6 +170,16 @@ struct Ghost {
 	Ghost	*next;
 };
 static Ghost *ghosts;
+
+Inputset inputs[Ninput] = {
+	[Imouse] = { .scroll = 1, .swipe = 120 },
+	[Itouchpad] = { .tap = 1, .scroll = 1, .swipe = 120 },
+};
+static double notches;		/* scrolled, not yet a whole notch */
+static struct {
+	double x, y;
+	int done;		/* it did what it does */
+} swipe;
 
 static Win **wins;		/* stacking order, bottom to top */
 static int nwin;
@@ -1470,7 +1484,7 @@ render(Rectangle r)
 		r = blurgrow(r);
 	fill(r, r, bgcol);
 	for(i = 0; i < next; i++)
-		if(exts[i]->w == nil && exts[i]->under)
+		if(exts[i]->w == nil && exts[i]->under == 1)
 			blitext(overrect(exts[i]), r, exts[i], PIXMAN_OP_OVER);
 	drawpanels(Lback, r, fx);
 	drawpanels(Lbottom, r, fx);
@@ -1511,6 +1525,9 @@ render(Rectangle r)
 			blitext(overrect(exts[i]), r, exts[i], PIXMAN_OP_OVER);
 		}
 	drawpanels(Lover, r, fx);
+	for(i = 0; i < next; i++)
+		if(exts[i]->w == nil && exts[i]->under == 2)
+			blitext(exts[i]->r, r, exts[i], PIXMAN_OP_OVER);
 	if(Dx(ui.out) > 0)
 		outline(ui.out, Selborder, r, red);
 	if(ui.state == Menumode){
@@ -1591,7 +1608,7 @@ core_scanout(int x, int y, int wd, int ht)
 	if(!eqrect(c, o))
 		return nil;
 	for(i = 0; i < next; i++)
-		if(exts[i]->w == nil && !exts[i]->under && exts[i]->pw && !barhidden(exts[i])
+		if(exts[i]->w == nil && exts[i]->under != 1 && exts[i]->pw && (exts[i]->under || !barhidden(exts[i]))
 		&& rectXrect(overrect(exts[i]), o))
 			return nil;
 	for(i = 0; i < npanel; i++)
@@ -2422,6 +2439,9 @@ updatecursor(void)
 	case Moving:
 	case Bordering:
 		showcursor(&boxcursor);
+		return;
+	case Extdrag:
+		showcursor(nil);
 		return;
 	}
 	if((w = panelat(ui.xy)) != nil){
@@ -3410,7 +3430,7 @@ typerune(int r)
 {
 	Conn *c;
 
-	if((c = kbdconn()) == nil)
+	if(r >= P9_Kprev && r <= P9_Kmicmute || (c = kbdconn()) == nil)
 		return;
 	if(tapped){
 		tapwindow();
@@ -3532,6 +3552,8 @@ extmouseto(Ext *e, Point p, int b, uint ms)
 	}
 	r = e->w ? content(e->w) : overrect(e);
 	extmouse = e->s;
+	if(b & 7)	/* pasting needs the keyboard, and what is offered with it */
+		extfocus();
 	ext_send("mouse %d %d %d %d %u", e->s, p.x - r.min.x, p.y - r.min.y, b, ms);
 }
 
@@ -3660,7 +3682,7 @@ core_extgone(void)
 		b->owed = 0;
 		bufcheck(b);
 	}
-	if(ui.state == Overgrab)
+	if(ui.state == Overgrab || ui.state == Extdrag)
 		ui.state = Swallow;
 }
 
@@ -3700,7 +3722,10 @@ core_extover(int s, int x, int y, int w, int h, int kbd, int parent, int under)
 		e = addext(s);
 	else
 		damage(overrect(e));
+	e->off = Pt(x, y);
 	e->r = Rect(x, y, x+w, y+h);
+	if(under == 2)
+		e->r = rectaddpt(e->r, ui.xy);
 	e->kbd = kbd;
 	e->parent = parent;
 	e->under = under;
@@ -4037,6 +4062,8 @@ uicancel(void)
 	setout(ZR);
 	if(ui.state == Menumode)
 		damage(ui.mr);
+	if(ui.state == Extdrag)
+		ext_send("drop 0");
 	if(ui.state != Idle && ui.state != Grab && ui.state != Panelgrab)
 		ui.state = (ui.b & 7) ? Swallow : Idle;
 	uidone(nil);
@@ -4138,6 +4165,45 @@ core_edge(int id)
 	return drag(id, Bordering);
 }
 
+/* Something is dragged, and the pointer moved, or the buttons are up. */
+static void
+dragging(Point p, int b, uint ms)
+{
+	Ext *e;
+	Win *w;
+	int i;
+
+	for(i = 0; i < next; i++){
+		e = exts[i];
+		if(e->w == nil && e->under == 2){
+			damage(e->r);
+			e->r = rectaddpt(Rect(0, 0, Dx(e->r), Dy(e->r)), addpt(p, e->off));
+			damage(e->r);
+		}
+	}
+	e = nil;
+	if(panelat(p) == nil && (e = overat(p)) == nil && (w = winat(p)) != nil && ptinrect(p, content(w)))
+		e = w->ext;
+	extmouseto(e, p, b, ms);
+	if((b & 7) == 0){
+		ui.state = Idle;
+		ext_send("drop 1");
+	}
+	updatecursor();
+}
+
+void
+core_extdrag(void)
+{
+	if((ui.b & 7) == 0 || !(ui.state == Overgrab || ui.state == Grab && ui.w && ui.w->ext)){
+		ext_send("drop 0");	/* too late */
+		return;
+	}
+	ui.state = Extdrag;
+	ui.w = nil;
+	dragging(ui.xy, ui.b, wm_msec());
+}
+
 void
 core_mouse(int x, int y, int b, int mods, uint ms)
 {
@@ -4157,6 +4223,10 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 	ui.b = b;
 	if(lk.on)
 		return;
+	if(ui.state == Extdrag){
+		dragging(p, b, ms);
+		return;
+	}
 	down = b & ~ob & 7;	/* newly pressed real buttons */
 
 	w = ui.state == Idle ? panelat(p) : ui.state == Panelgrab ? ui.w : nil;
@@ -4220,7 +4290,8 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 		w = winat(p);
 		where = w == nil ? "background" : ptinrect(p, content(w)) ? "window" : "border";
 		id = w ? w->id : 0;
-		if(policy_button(id, where, down, mods, p.x, p.y)){
+		if(!(mods && w && w == cur && w->allkeys > 0 && strcmp(where, "window") == 0)
+		&& policy_button(id, where, down, mods, p.x, p.y)){
 			if(ui.state == Idle)
 				ui.state = Swallow;
 			break;
@@ -4375,13 +4446,126 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 	updatecursor();
 }
 
+/* The surface of p9wl's that has the wheel, as core_mouse decides it. */
+static Ext*
+scrollext(void)
+{
+	Ext *e;
+
+	switch(ui.state){
+	case Overgrab:
+		return extof(extmouse);
+	case Grab:
+		return ui.w ? ui.w->ext : nil;
+	case Idle:
+		if(panelat(ui.xy))
+			return nil;
+		if((e = overat(ui.xy)) != nil)
+			return e;
+		if(cur && cur->ext && ptinrect(ui.xy, content(cur)))
+			return cur->ext;
+	}
+	return nil;
+}
+
+/* Wayland programs get it as fine as it comes, and sideways too; Plan 9 ones
+ * have only a wheel up and down, buttons 4 and 5. */
+void
+core_scroll(double dx, double dy, int source, uint ms)
+{
+	Ext *e;
+	double k;
+	int b;
+
+	active();
+	if(back == nil || lk.on)
+		return;
+	k = inputs[source == Swheel ? Imouse : Itouchpad].scroll;
+	dx *= k;
+	dy *= k;
+	if((e = scrollext()) != nil){
+		notches = 0;
+		if(extmouse != e->s)
+			extmouseto(e, ui.xy, ui.b, ms);
+		ext_send("scroll %d %d %d %d %u", e->s, (int)rint(256*dx), (int)rint(256*dy), source, ms);
+		return;
+	}
+	if(dx == 0 && dy == 0){
+		notches = 0;
+		return;
+	}
+	notches += dy/15;
+	b = ui.b & 7;
+	for(; notches <= -1 || notches >= 1; notches += notches < 0 ? 1 : -1){
+		core_mouse(ui.xy.x, ui.xy.y, b | (notches < 0 ? 8 : 16), 0, ms);
+		core_mouse(ui.xy.x, ui.xy.y, b, 0, ms);
+	}
+}
+
+void
+core_swipebegin(void)
+{
+	memset(&swipe, 0, sizeof swipe);
+}
+
+/* A swipe does its thing once, as soon as it is long enough. */
+void
+core_swipe(int fingers, double dx, double dy, int mods)
+{
+	char *way;
+
+	active();
+	if(lk.on || swipe.done || ui.state != Idle)
+		return;
+	swipe.x += dx;
+	swipe.y += dy;
+	if(fabs(swipe.x) >= fabs(swipe.y)){
+		if(fabs(swipe.x) < inputs[Itouchpad].swipe)
+			return;
+		way = swipe.x < 0 ? "left" : "right";
+	}else{
+		if(fabs(swipe.y) < inputs[Itouchpad].swipe)
+			return;
+		way = swipe.y < 0 ? "up" : "down";
+	}
+	swipe.done = 1;
+	policy_swipe(fingers, way, mods);
+}
+
+/* A window with a whole desktop in it (p9desk) wants the keys that would be
+ * bindings here. super-escape takes them back, and gives them again: no
+ * program can keep it from the user. */
+static int
+escapekey(int base, int mods)
+{
+	Win *w;
+
+	return base == Kesc && mods == Msuper && kbdconn() && (w = kbdwin())->allkeys;
+}
+
+/* 1: the key is ours, not the window's. */
+static int
+bindkey(int r, int base, int mods)
+{
+	Win *w;
+
+	if(escapekey(base, mods)){
+		w = kbdwin();
+		w->allkeys = -w->allkeys;
+		return 1;
+	}
+	if(kbdconn() && kbdwin()->allkeys > 0)
+		return 0;
+	return policy_key(r, base, mods);
+}
+
 void
 core_key(int r, int base, int mods)
 {
 	active();
 	if(lk.on)
 		lockkey(r, mods);
-	else if(!policy_key(r, base, mods))
+	else if(!escapekey(base, mods) && !bindkey(r, base, mods))
 		typerune(r);	/* Wayland clients repeat keys themselves */
 }
 
@@ -4397,7 +4581,7 @@ core_keycode(int code, int down, int r, int base, int mods)
 			lockkey(r, mods);
 		return;
 	}
-	bound = down && r >= 0 && policy_key(r, base, mods);
+	bound = down && r >= 0 && bindkey(r, base, mods);
 	extfocus();
 	/* p9wl follows the modifiers, so it gets the others' keys as well */
 	ext_send("key %d %d %d", code, down, bound || kbdext() == nil);
@@ -4422,7 +4606,7 @@ injectkey(int r, int mods, int how)
 			lockkey(r, mods);
 		return;
 	}
-	if((how & Kdn) && !policy_key(r, r, mods)){
+	if((how & Kdn) && !bindkey(r, r, mods)){
 		if(kbdext()){
 			extfocus();
 			ext_send("rune %d %d", r, mods);
@@ -4435,6 +4619,32 @@ injectkey(int r, int mods, int how)
 	}
 	if(how & Kupw)
 		keystate(code, 0, -1);
+}
+
+/* From a backend whose keyboard isn't laid out as ours: base went down and
+ * typed r. p9wl gets the whole key; the modifiers it has already. */
+void
+core_rune(int r, int base, int mods)
+{
+	active();
+	if(lk.on)
+		lockkey(r, mods);
+	else if(!bindkey(r, base, mods)){
+		if(kbdext()){
+			extfocus();
+			ext_send("rune %d 0", r);
+		}else{
+			keystate(-1 - base, 1, base);
+			typerune(r);
+		}
+	}
+}
+
+/* And up again. */
+void
+core_runeup(int base)
+{
+	keystate(-1 - base, 0, -1);
 }
 
 void
@@ -4779,6 +4989,8 @@ wctl(Win *w, int nf, char **f)
 		focus(w);
 	}else if(strcmp(f[0], "full") == 0 && nf <= 2)
 		setfull(w, nf == 2 ? atoi(f[1]) : !w->full);
+	else if(strcmp(f[0], "keys") == 0 && nf == 2)
+		w->allkeys = atoi(f[1]) != 0;
 	else if(strcmp(f[0], "hide") == 0 && nf == 1)
 		hide(w);
 	else if(strcmp(f[0], "unhide") == 0 && nf == 1)
@@ -4934,6 +5146,15 @@ ctl(int nf, char **f, char *rest)
 		return reply("!empty ctl message");
 	if(strcmp(f[0], "mouse") == 0 && (nf == 4 || nf == 5)){
 		core_mouse(atoi(f[1]), atoi(f[2]), atoi(f[3]), nf == 5 ? strtol(f[4], nil, 0) : 0, wm_msec());
+		return reply("");
+	}
+	if(strcmp(f[0], "scroll") == 0 && (nf == 3 || nf == 4)){	/* DX DY [SOURCE] */
+		core_scroll(atof(f[1]), atof(f[2]), nf == 4 ? atoi(f[3]) & 3 : Swheel, wm_msec());
+		return reply("");
+	}
+	if(strcmp(f[0], "swipe") == 0 && (nf == 4 || nf == 5)){	/* FINGERS DX DY [MODS] */
+		core_swipebegin();
+		core_swipe(atoi(f[1]), atof(f[2]), atof(f[3]), nf == 5 ? strtol(f[4], nil, 0) : 0);
 		return reply("");
 	}
 	if(strcmp(f[0], "key") == 0 && rest){	/* UTF-8 text, \n etc. literal */
@@ -5125,6 +5346,63 @@ setstyle(int nf, char **f)
 	return reply("");
 }
 
+static char *inputname[] = { [Imouse] = "mouse", [Itouchpad] = "touchpad" };
+
+/* All there is, as lines that setinput takes. */
+static char*
+getinput(void)
+{
+	Fmt fmt;
+	Inputset *p;
+	int i;
+
+	fmtstrinit(&fmt);
+	for(i = 0; i < Ninput; i++){
+		p = &inputs[i];
+		fmtprint(&fmt, "%s natural %d\n%s speed %.6g\n%s scroll %.6g\n", inputname[i], p->natural,
+			inputname[i], p->speed, inputname[i], p->scroll);
+		if(i == Itouchpad)
+			fmtprint(&fmt, "%s tap %d\n%s swipe %.6g\n", inputname[i], p->tap, inputname[i], p->swipe);
+	}
+	return fmtstrflush(&fmt);
+}
+
+/* KIND NAME VALUE, and more of the same. All of it is right, or none is done. */
+static char*
+setinput(int nf, char **f)
+{
+	Inputset new[Ninput], *p;
+	double v;
+	char *e;
+	int i, k;
+
+	memmove(new, inputs, sizeof new);
+	for(i = 0; i < nf; i += 3){
+		for(k = 0; k < Ninput && strcmp(f[i], inputname[k]) != 0; k++)
+			;
+		v = strtod(f[i+2], &e);
+		if(k == Ninput || e == f[i+2] || *e != 0 || v != v)
+			return reply("!input: bad %s %s %s", f[i], f[i+1], f[i+2]);
+		p = &new[k];
+		if(strcmp(f[i+1], "natural") == 0 && (v == 0 || v == 1))
+			p->natural = v;
+		else if(strcmp(f[i+1], "speed") == 0 && v >= -1 && v <= 1)
+			p->speed = v;
+		else if(strcmp(f[i+1], "scroll") == 0 && v >= 0.1 && v <= 10)
+			p->scroll = v;
+		else if(k == Itouchpad && strcmp(f[i+1], "tap") == 0 && (v == 0 || v == 1))
+			p->tap = v;
+		else if(k == Itouchpad && strcmp(f[i+1], "swipe") == 0 && v >= 10 && v <= 2000)
+			p->swipe = v;
+		else
+			return reply("!input: bad %s %s %s", f[i], f[i+1], f[i+2]);
+	}
+	memmove(inputs, new, sizeof new);
+	if(backend->inputset)
+		backend->inputset();
+	return reply("");
+}
+
 /* The text of req after word f (a word of its tokenized copy s). */
 static char*
 after(const char *req, char *s, char *f)
@@ -5287,6 +5565,10 @@ core_request(const char *req)
 		out = reply("");
 	}else if(strcmp(f[0], "style") == 0 && nf >= 2)
 		out = setstyle(nf-1, f+1);
+	else if(strcmp(f[0], "input") == 0 && nf == 1)
+		out = getinput();
+	else if(strcmp(f[0], "input") == 0 && nf%3 == 1)
+		out = setinput(nf-1, f+1);
 	else if(strcmp(f[0], "slide") == 0 && nf == 3){
 		/* windows hidden and shown from now on go and come this way; 0 0: they fade */
 		slide = Pt(atoi(f[1]), atoi(f[2]));

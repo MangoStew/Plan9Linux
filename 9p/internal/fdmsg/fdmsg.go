@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
-	"os"
 	"syscall"
 )
 
@@ -95,7 +94,13 @@ type Reply struct {
 	ID  int    `json:"id,omitempty"`
 }
 
-// FileFd returns a dup of f's descriptor (independent of f's lifetime).
-func FileFd(f *os.File) (int, error) {
-	return syscall.Dup(int(f.Fd()))
+// Dup is dup(2), but the programs we start don't get the copy.
+func Dup(fd int) (int, error) {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	n, err := syscall.Dup(fd)
+	if err == nil {
+		syscall.CloseOnExec(n)
+	}
+	return n, err
 }

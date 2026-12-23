@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build p9way: build.sh OUTPUT. Needs a C compiler, pkg-config and libxkbcommon.
-# (mpv/ and kitty/ are patches for those programs' own builds: contrib/ports/guix.scm)
+# (mpv/ and kitty/ are patches for those programs' own builds: gui/ports/guix.scm)
 set -e
 src=$(cd "$(dirname "$0")" && pwd)
 . "$src/../../cc.sh"

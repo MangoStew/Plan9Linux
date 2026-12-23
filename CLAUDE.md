@@ -5,6 +5,13 @@ interface is files. Read `NEXT.org` first (state, open items, test list), then
 `doc/HACKING.org` (code map, pitfalls, decisions). Design is in `README.md`, `doc/DESIGN.org`, `doc/RENDER.org`,
 `doc/POLICY.org`; findings are in `doc/RESULTS.org`.
 
+## Folders
+
+- `9p/`: p9, p9d, p9mountd and their packages. No graphics; never imports `gui/`.
+- `gui/`: all that needs the window system: `p9wm/` (C core in `p9wm/wm/`),
+  `p9wl/`, `panel/`, `session/`, `tools/`, `ports/`, `desktops/`.
+- `etc/`: p9mountd's service files. `test/`, `doc/`: for both.
+
 ## Build
 
 Everything runs inside `./dev.sh` (Guix shell; there is no /usr/bin here).
@@ -38,7 +45,7 @@ at a change to p9wm yourself, instead of asking the user what is on screen.
    p9mountd; the top of each script says how to run it.
 2. **On tty2**, by the user: the real test. Headless doesn't cover real
    display output, input devices, VT switching or monitors, so anything
-   touching those (`wm/kms.c`, `wm/gpu.c`, input) isn't done until it has run
+   touching those (`gui/p9wm/wm/kms.c`, `gui/p9wm/wm/gpu.c`, input) isn't done until it has run
    there.
    - Run `./run.sh [p9wm flags]` in the desktop. It builds the Guix package
      and prints the command to type on tty2 (Ctrl-Alt-F2, user glenda;

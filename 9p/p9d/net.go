@@ -18,13 +18,14 @@ package main
 //	/net         rw      glenda
 //	/srv/wsyswin rw      glenda
 //	~/pub        ro      *
-//	/dev         rw      glenda     (sound, camera, screen: dev/media)
+//	/dev         rw      glenda     (sound, camera, screen: 9p/dev/media)
 //	/proc        ro      glenda     (processes; rw: stop and kill them)
 //	/sd          ro      glenda     (disks)
+//	/res         ro      glenda     (how much of what is here, and how busy)
 //	cpu          rw      glenda     (may run commands: rcpu)
 //	post         rw      glenda     (may post services in /srv: rexport)
 //
-// The last five aren't part of "/": each needs its own line.
+// The last six aren't part of "/": each needs its own line.
 //
 // A tree is /net (p9d's), /srv/NAME (a 9P service there) or a directory; a
 // client may ask for what is below it, too. Both files are read anew for
@@ -46,13 +47,13 @@ import (
 	"syscall"
 	"time"
 
-	"plan9linux/client9p"
-	"plan9linux/dev/export"
-	"plan9linux/dev/remote"
-	"plan9linux/internal/dp9ik"
-	"plan9linux/internal/rcscript"
-	"plan9linux/internal/tlspsk"
-	"plan9linux/srv9p"
+	"plan9linux/9p/client9p"
+	"plan9linux/9p/dev/export"
+	"plan9linux/9p/dev/remote"
+	"plan9linux/9p/internal/dp9ik"
+	"plan9linux/9p/internal/rcscript"
+	"plan9linux/9p/internal/tlspsk"
+	"plan9linux/9p/srv9p"
 )
 
 const (
@@ -66,6 +67,7 @@ type network struct {
 	srv     string // directory
 	devices map[string]srv9p.Node
 	log     *log.Logger
+	any     machines // any.go
 }
 
 // address takes host, host!port or tcp!host!port.
@@ -168,11 +170,9 @@ func (n *network) serve(l net.Listener) error {
 	for {
 		c, err := l.Accept()
 		if err != nil {
-			if ne, ok := err.(net.Error); ok && ne.Timeout() || errors.Is(err, net.ErrClosed) {
+			if !srv9p.AcceptAgain(err) {
 				return err
 			}
-			log.Printf("accept: %v", err) // out of fds, say
-			time.Sleep(time.Second)
 			continue
 		}
 		select {
@@ -282,7 +282,7 @@ var powers = map[string]bool{"cpu": true, "post": true}
 
 // apart: a line for something above tree doesn't include it.
 func apart(tree string) string {
-	for _, d := range []string{"/dev", "/proc", "/sd"} {
+	for _, d := range []string{"/dev", "/proc", "/sd", "/res"} {
 		if tree == d || strings.HasPrefix(tree, d+"/") {
 			return d
 		}
@@ -343,9 +343,10 @@ func (n *network) allowed(user, tree string) (rule, error) {
 // export serves tree to user on t. Refusals are answers to the attach, as
 // exportfs gives them, so the user over there sees why.
 func (n *network) export(t *tlspsk.Conn, from, user, tree string) {
-	var mu sync.Mutex // guards the next two: attaches may come together
+	var mu sync.Mutex // guards the next three: attaches may come together
 	var closers []io.Closer
-	var service *client9p.Conn
+	var service *client9p.Conn // made once, and so is dir
+	var dir srv9p.Node
 	r, err := n.allowed(user, tree)
 	if err != nil {
 		log.Printf("%s: %s: %s: %v", from, user, tree, err)
@@ -369,8 +370,8 @@ func (n *network) export(t *tlspsk.Conn, from, user, tree string) {
 		case n.devices[first] != nil:
 			root, base = n.devices[first], "/"+first
 		case first == "srv" && name != "":
-			// p9d's own control socket is there too: not 9P, and not for others
-			// and so are the trees of rcpu's clients
+			// p9d's own control socket is there too: not 9P, and not for
+			// others; and so are the trees of rcpu's clients
 			if name == "p9d" || strings.HasPrefix(name, "cpu.") {
 				return nil, srv9p.ErrPerm
 			}
@@ -393,12 +394,18 @@ func (n *network) export(t *tlspsk.Conn, from, user, tree string) {
 			}
 			root, base = remote.New(f), "/srv/"+name
 		default:
-			d, c, err := export.Dir(base)
-			if err != nil {
-				return nil, err
+			if dir == nil {
+				d, c, err := export.Dir(base)
+				if err != nil {
+					return nil, err
+				}
+				dir, closers = d, append(closers, c)
 			}
-			closers = append(closers, c)
-			root = d
+			root = dir
+		}
+		undo := func() {}
+		if d, ok := root.(srv9p.Detacher); ok {
+			undo = d.Detach
 		}
 		if r.readonly {
 			root = export.ReadOnly(root)
@@ -409,10 +416,12 @@ func (n *network) export(t *tlspsk.Conn, from, user, tree string) {
 			}
 			d, ok := root.(srv9p.Dir)
 			if !ok {
+				undo()
 				return nil, srv9p.ErrNotDir
 			}
 			var err error
 			if root, err = d.Walk(e); err != nil {
+				undo()
 				return nil, err
 			}
 		}

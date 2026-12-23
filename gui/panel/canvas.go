@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"encoding/binary"
 	"fmt"
 	"image"
 	"image/color"
@@ -56,12 +57,17 @@ func (c *Canvas) Clear(k color.Color) { c.ClearRect(c.Bounds(), k) }
 
 func (c *Canvas) ClearRect(r image.Rectangle, k color.Color) {
 	r = r.Intersect(c.Bounds())
+	if r.Empty() {
+		return
+	}
 	v := color.RGBAModel.Convert(k).(color.RGBA)
-	for y := r.Min.Y; y < r.Max.Y; y++ {
-		row := c.Pix[4*(y*c.W+r.Min.X) : 4*(y*c.W+r.Max.X)]
-		for i := 0; i < len(row); i += 4 {
-			row[i], row[i+1], row[i+2], row[i+3] = v.B, v.G, v.R, v.A
-		}
+	line := func(y int) []byte { return c.Pix[4*(y*c.W+r.Min.X) : 4*(y*c.W+r.Max.X)] }
+	first := line(r.Min.Y)
+	for i := 0; i < len(first); i += 4 {
+		first[i], first[i+1], first[i+2], first[i+3] = v.B, v.G, v.R, v.A
+	}
+	for y := r.Min.Y + 1; y < r.Max.Y; y++ {
+		copy(line(y), first)
 	}
 }
 
@@ -70,41 +76,75 @@ func (c *Canvas) mask(m *image.Alpha, at image.Point, k color.Color) {
 	v := color.RGBAModel.Convert(k).(color.RGBA)
 	d := at.Sub(m.Rect.Min)
 	r := m.Rect.Add(d).Intersect(c.Bounds())
+	// Most pixels are as the one before: the same a, over the same. That
+	// one's result does, and is what makes this fast enough.
+	var a, old, now uint32
 	for y := r.Min.Y; y < r.Max.Y; y++ {
-		src := m.Pix[m.PixOffset(r.Min.X-d.X, y-d.Y):]
-		dst := c.Pix[4*(y*c.W+r.Min.X):]
-		for x := 0; x < r.Dx(); x++ {
-			a := uint32(src[x])
-			if a == 0 {
+		src := m.Pix[m.PixOffset(r.Min.X-d.X, y-d.Y):][:r.Dx()]
+		dst := c.Pix[4*(y*c.W+r.Min.X):][:4*r.Dx()]
+		for x, sa := range src {
+			if sa == 0 {
 				continue
 			}
-			p := dst[4*x : 4*x+4]
-			left := 255*255 - uint32(v.A)*a // what is there still counts for
-			mix := func(old, new uint8) uint8 {
-				return uint8((uint32(new)*a*255 + uint32(old)*left + 255*255/2) / (255 * 255))
+			p := dst[4*x : 4*x+4 : 4*x+4]
+			o := binary.LittleEndian.Uint32(p)
+			if uint32(sa) != a || o != old {
+				a, old = uint32(sa), o
+				left := 255*255 - uint32(v.A)*a // what is there still counts for
+				mix := func(old, new uint32) uint32 {
+					return (new*a*255 + old*left + 255*255/2) / (255 * 255)
+				}
+				now = mix(o&255, uint32(v.B)) | mix(o>>8&255, uint32(v.G))<<8 | mix(o>>16&255, uint32(v.R))<<16 | mix(o>>24, uint32(v.A))<<24
 			}
-			p[0], p[1], p[2], p[3] = mix(p[0], v.B), mix(p[1], v.G), mix(p[2], v.R), mix(p[3], v.A)
+			binary.LittleEndian.PutUint32(p, now)
 		}
 	}
 }
 
 // Path is an outline, in pixels: Move, Line, Cube.
-type Path struct{ z *vector.Rasterizer }
+type Path struct {
+	z      *vector.Rasterizer
+	dx, dy float32
+}
 
-func (p Path) Move(x, y float32)                   { p.z.MoveTo(x, y) }
-func (p Path) Line(x, y float32)                   { p.z.LineTo(x, y) }
-func (p Path) Cube(bx, by, cx, cy, dx, dy float32) { p.z.CubeTo(bx, by, cx, cy, dx, dy) }
-func (p Path) Close()                              { p.z.ClosePath() }
+func (p Path) Move(x, y float32) { p.z.MoveTo(x-p.dx, y-p.dy) }
+func (p Path) Line(x, y float32) { p.z.LineTo(x-p.dx, y-p.dy) }
+func (p Path) Cube(bx, by, cx, cy, dx, dy float32) {
+	p.z.CubeTo(bx-p.dx, by-p.dy, cx-p.dx, cy-p.dy, dx-p.dx, dy-p.dy)
+}
+func (p Path) Close() { p.z.ClosePath() }
 
 // Fill lays k over the inside of the path that f makes, smoothly.
-func (c *Canvas) Fill(k color.Color, f func(Path)) {
-	z := vector.NewRasterizer(c.W, c.H)
+func (c *Canvas) Fill(k color.Color, f func(Path)) { c.FillIn(c.Bounds(), k, f) }
+
+// FillIn is Fill of what is in r: faster, if that is small.
+func (c *Canvas) FillIn(r image.Rectangle, k color.Color, f func(Path)) {
+	r = r.Intersect(c.Bounds())
+	if r.Empty() {
+		return
+	}
+	z := vector.NewRasterizer(r.Dx(), r.Dy())
 	z.DrawOp = draw.Src
-	f(Path{z})
+	f(Path{z, float32(r.Min.X), float32(r.Min.Y)})
 	z.ClosePath()
-	m := image.NewAlpha(c.Bounds())
+	m := image.NewAlpha(image.Rect(0, 0, r.Dx(), r.Dy()))
 	z.Draw(m, m.Rect, image.Opaque, image.Point{})
-	c.mask(m, image.Point{}, k)
+	c.mask(m, r.Min, k)
+}
+
+// Over lays another canvas over this one, its corner at p.
+func (c *Canvas) Over(m *Canvas, p image.Point) {
+	r := m.Bounds().Add(p).Intersect(c.Bounds())
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		src := m.Pix[4*((y-p.Y)*m.W+r.Min.X-p.X):]
+		dst := c.Pix[4*(y*c.W+r.Min.X) : 4*(y*c.W+r.Max.X)]
+		for i := 0; i < len(dst); i += 4 {
+			left := 255 - uint32(src[i+3])
+			for j := i; j < i+4; j++ {
+				dst[j] = uint8(min(255, uint32(src[j])+(uint32(dst[j])*left+127)/255))
+			}
+		}
+	}
 }
 
 // Rect fills a rectangle, with round corners if rad > 0.

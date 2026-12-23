@@ -1,11 +1,11 @@
 ;; p9xfce: p9run with the XFCE desktop (programs.scm says of what).
-;;   guix build -f contrib/xfce/guix.scm
+;;   guix build -f gui/desktops/xfce/guix.scm
 (use-modules (guix gexp)
              (guix profiles)
              (gnu packages bash))
 
 (define %xfce-dir (dirname (current-filename)))
-(define %xfce-p9wm (load (string-append %xfce-dir "/../../guix.scm")))
+(define %xfce-p9wm (load (string-append %xfce-dir "/../../../guix.scm")))
 (define %xfce-programs
   (profile (content (load (string-append %xfce-dir "/programs.scm")))))
 
@@ -16,7 +16,7 @@
       (call-with-output-file p9xfce
         (lambda (port)
           (format port "#!~a/bin/sh
-# p9run with XFCE; the arguments are p9run's. From contrib/xfce/guix.scm.
+# p9run with XFCE; the arguments are p9run's. From gui/desktops/xfce/guix.scm.
 GUIX_PROFILE=~a
 . $GUIX_PROFILE/etc/profile
 export XDG_CONFIG_DIRS=\"${XDG_CONFIG_DIRS:+$XDG_CONFIG_DIRS:}$GUIX_PROFILE/etc/xdg\"

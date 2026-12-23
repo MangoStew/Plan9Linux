@@ -61,6 +61,21 @@ function wm.scale(t)
 	return wm.req(s)
 end
 
+-- Mice and touchpads: wm.input{ touchpad = { natural = true, tap = false,
+-- speed = 0.3 }, mouse = { speed = -0.2 } }; see doc/POLICY.org.
+function wm.input(t)
+	local s = "input"
+	for kind, set in pairs(t) do
+		for k, v in pairs(set) do
+			if type(v) == "boolean" then v = v and 1 or 0 end
+			s = s .. string.format(" %s %s %s", kind, k, v)
+		end
+	end
+	local ok, err = wm.req(s)
+	if not ok then wm.log(tostring(err)) end
+	return ok, err
+end
+
 function wm.unfocus() return wm.ctl("unfocus") end
 
 function wm.current()
@@ -242,10 +257,33 @@ local keynames = {
 	backspace = 8, delete = 127, minus = 45, equal = 61,
 	up = 0xF00E, down = 0x80, left = 0xF011, right = 0xF012,
 	home = 0xF00D, ["end"] = 0xF018, pgup = 0xF00F, pgdown = 0xF013,
+	volumeup = 0xF024, volumedown = 0xF023, mute = 0xF025, micmute = 0xF028,
+	brightnessup = 0xF027, brightnessdown = 0xF026,
+	play = 0xF022, next = 0xF021, prev = 0xF020,
 }
 for i = 1, 12 do keynames["f" .. i] = 0xF000 + i end
 
 local buttonnames = { button1 = wm.B1, button2 = wm.B2, button3 = wm.B3 }
+
+-- "swipe3-left", "super-swipe4-up": fingers on a touchpad
+local swipebindings = {}	-- "mods:fingers:way" -> fn
+
+local function swipespec(spec)
+	local pre, n, way = spec:lower():match("^(.-)swipe(%d)%-(%a+)$")
+	if not n then return end
+	assert(tonumber(n) >= 3 and tonumber(n) <= 5 and ({ left = 1, right = 1, up = 1, down = 1 })[way], "bad swipe " .. spec)
+	local mods = 0
+	for m in pre:gmatch("[^-]+") do mods = mods | assert(modbits[m], "bad modifier " .. m) end
+	return mods .. ":" .. n .. ":" .. way
+end
+
+function wm._swipe(fingers, way, mods)
+	local fn = swipebindings[mods .. ":" .. fingers .. ":" .. way]
+	if not fn then return false end
+	local ok, err = pcall(fn)
+	if not ok then wm.log("swipe: " .. tostring(err)) end
+	return true
+end
 
 local function keyspec(spec)
 	local mods, key = 0, nil
@@ -263,6 +301,8 @@ local function keyspec(spec)
 end
 
 function wm.bind(spec, fn)
+	local swipe = swipespec(spec)
+	if swipe then swipebindings[swipe] = fn return end
 	local mods, r, isbutton = keyspec(spec)
 	local t = isbutton and buttonbindings or bindings
 	t[mods .. ":" .. r] = fn

@@ -39,7 +39,7 @@ warren.keys()                     -- see warren.lua
 warren.start()                    -- after the settings
 #+end_src
 
-=contrib/rice/= is warren with a look, a bar and a wallpaper: see "The honeycomb rice", below.
+=gui/desktops/rice/= is warren with a look, a bar and a wallpaper: see "The honeycomb rice", below.
 
 * The look
 
@@ -74,7 +74,7 @@ warren's status is JSON; what it does on request is at =warren.commands=.
 
 * Panels: bars, wallpapers, launchers
 
-What isn't a window is a panel, in =/wm/panel= (=cmd/p9wm/panel.go= lists the
+What isn't a window is a panel, in =/wm/panel= (=gui/p9wm/panel.go= lists the
 settings). No Wayland is needed, and policies don't see it but for the room it takes
 (=use= in =wm.outputs()=). As in =/net=, opening =panel/clone= makes one, and it
 is there while that stays open:
@@ -93,7 +93,7 @@ Then draw through =panel/N/shm=, =window= or =draw/=, with alpha; =blur= and =an
 Only =/srv/wsys= has them, not the =/wm= of a window. In Go: package =panel=.
 
 =p9panel= is one for scripts: each line it reads is the bar's text (=p9panel -h=, and
-the top of =cmd/p9panel/main.go= for =%{A:click}=, =%{F#colour}=, =%{D:%H:%M}=).
+the top of =gui/panel/p9panel/main.go= for =%{A:click}=, =%{F#colour}=, =%{D:%H:%M}=).
 
 #+begin_example
 while uptime; do sleep 5; done | p9panel -anchor "bottom left right"
@@ -115,6 +115,36 @@ commands in =$PATH=, by some of their letters, those used often first. Scripts
 can ask with it: =ls | p9menu -dmenu= prints the choice. =warren.menu = "fuzzel"=
 for another.
 
+=p9ui= is for making your own, in Lua: menus, popups, bars. The script says what is
+there, p9ui draws it.
+
+#+begin_src lua
+-- hello.lua; p9ui hello.lua
+local p = panel{ size = {300, 300}, keyboard = true }
+function p.draw(c)
+	c:rect(0, 0, p.w, p.h, { radius = 24, color = theme.accent, click = "all" })
+	c:text(p.w/2, p.h/2, "hello world", { size = 24, align = "center" })
+end
+function p.click() quit() end
+function p.key(k) if k == "escape" then quit() end end
+#+end_src
+
+=p9ui -lib= prints all there is to call. =p9ui :power= is a script too (=gui/panel/p9ui/power.lua=): lock,
+log out, suspend, restart, shut down; warren's super-shift-p. Without logind the last three
+are by sudo, which has to allow it: see the top of that file. Below it are files, =/wm/ui=, for any
+language (the top of =gui/panel/p9ui/main.go=):
+
+#+begin_example
+exec 3<>/wm/ui/clone; read n <&3        # a canvas, there while this is open
+echo size 300 80 >&3
+echo 'text 20 40 "Suspend?"' >/wm/ui/$n/draw
+read what </wm/ui/$n/event              # key y, click NAME X Y BUTTON, ...
+#+end_example
+
+=p9ui :osd= (=osd.lua=) also does the volume and brightness keys, and shows how loud or bright it is: warren
+says =wm.tell("level volume up")=, or =down=, =mute=; =level mic mute=; =level brightness up=. From a script or a
+bar: =p9msg do volume up=. It uses wpctl, or else pactl; and brightnessctl.
+
 A window's own transparency works for Plan 9 windows too, if their program writes =alpha 1= to =shm=.
 
 * Services: more in /wm
@@ -134,7 +164,7 @@ cat palette.sh >/wm/settings/colors     # with the full tree mounted
 p9msg -w settings/colors reset
 #+end_example
 
-It tells the policy with =do settings KEY=RRGGBB ...=; =contrib/rice/init.lua= shows
+It tells the policy with =do settings KEY=RRGGBB ...=; =gui/desktops/rice/init.lua= shows
 what to do with that.
 
 =p9notify= is another: =/wm/notify=. A write to =send= is a notification, its
@@ -145,8 +175,9 @@ make; echo make is done >/wm/notify/send
 p9msg -r notify/log                     # what you missed
 #+end_example
 
-Nothing shows them on the screen yet. To do it, read =event= and write =dismiss ID=
-to =ctl=. The =/wm= of a window has =send= and
+=p9ui :osd= shows them, at the top right, and a click dismisses one; warren starts both, unless
+=warren.osd= or =warren.notify= is false. To do it your own way, read =event= and write
+=dismiss ID= to =ctl=. The =/wm= of a window has =send= and
 =urgent= only. What programs send by D-Bus doesn't come here: mako shows it.
 A new service in Go: package =wmsrv= does all but the files.
 
@@ -201,6 +232,7 @@ Requests (they return the reply, or nil and the error):
 | =wm.outputs()= | the monitors, left to right: ={name, x0, y0, x1, y1, current, use}= (=current=: has the pointer; =use=: ={x0, y0, x1, y1}=, what bars leave for windows; the =output change= event tells when it changes) |
 | ~wm.arrange{[name] = {x, y}, ...}~ | where monitors go, also those plugged in later; the others go to the right. The same place twice shows the same thing twice |
 | ~wm.scale{[name] = 1.5, ...}~ | how large things are on a monitor, 0.5 to 4. All numbers stay pixels: programs are told, and draw larger. =/wm/scale= is the same as a file: =p9msg -w scale "eDP-1 1.5"= |
+| ~wm.input{touchpad = {...}, mouse = {...}}~ | see "Mice and touchpads", below |
 | =wm.unfocus()= | no window gets the keys |
 | =wm.current()= | current id, 0 for none |
 | =wm.windows()= | bottom to top: ={id, x0, y0, x1, y1, current, hidden, label}= |
@@ -219,12 +251,30 @@ Hooks:
 
 | =wm.onbutton(fn)= | =fn{id, where, buttons, mods, x, y}= for each press outside a grab; =where= is =window=, =border= or =background=; return true when handled. Unhandled: focus the window, or give the click to its program if it is current |
 | =wm.spawn("foot")= | run a program that opens its own window (Wayland, needs =p9wm -wl=; =wm.wayland= tells); in warren set =warren.term=, =warren.menu= |
-| =wm.bind("super-shift-j", fn)= | modifiers =shift ctl alt super=; keys are characters or =return tab space esc backspace delete up down left right home end pgup pgdown f1= to =f12=. A bound key does not reach the program |
+| =wm.bind("super-shift-j", fn)= | modifiers =shift ctl alt super=; keys are characters or =return tab space esc backspace delete up down left right home end pgup pgdown f1= to =f12=, or =volumeup volumedown mute micmute brightnessup brightnessdown play next prev=. A bound key does not reach the program |
 | =wm.bind("super-button1", fn)= | the same for a button press (=button1= to =button3=), before =onbutton=; =fn= gets the same table and may start a gesture (=wm.move(b.id)=); returning false passes the press on |
+| =wm.bind("swipe3-left", fn)= | three fingers (to 5) on a touchpad go =left right up down=; modifiers too. Once a swipe, as soon as it is long enough |
 | =wm.on(event, fn)= | =new id=, =close id=, =focus id=, =label id text=, =geom id x0 y0 x1 y1=, =hide id=, =unhide id=, =full id 0/1=, =output add/change/del NAME WxH x y=; ="*"= gets them all as =(name, ...)= |
 | =wm.onplace(fn)= | =fn(dx, dy)= returns the outer rectangle for a new window with no rectangle given |
 
 Constants: =wm.B1 B2 B3=, =wm.SHIFT CTL ALT SUPER=.
+
+** Mice and touchpads
+
+#+begin_src lua
+wm.input{ touchpad = { natural = true, speed = 0.3 }, mouse = { scroll = 2 } }
+#+end_src
+
+What isn't named stays. =/wm/input= is the same as a file: =p9msg -w input "touchpad natural 1"=.
+
+| ~natural = false~ | scrolling moves the page with the fingers, not the view |
+| ~speed = 0~ | the pointer's, -1 to 1 |
+| ~scroll = 1~ | how far scrolling goes, 0.1 to 10 times |
+| ~tap = true~ | touchpad: a tap is button 1, with two fingers 3, with three 2 |
+| ~swipe = 120~ | touchpad: how far fingers go before it is a swipe, 10 to 2000 |
+
+Wayland programs get scrolling as fine as it comes, and sideways. Plan 9 ones get whole notches up and
+down: buttons 4 and 5. =p9msg scroll DX DY= and =p9msg swipe 3 -200 0= do it without a touchpad.
 
 ** A desktop
 
@@ -256,13 +306,13 @@ events from then on; reads block.
 p9wm with the warren window manager, its effects, bar and wallpaper.
 
 #+begin_example
-contrib/rice/start        on a text VT: the real thing; in a desktop: in a window
+gui/desktops/rice/start        on a text VT: the real thing; in a desktop: in a window
 #+end_example
 
 To have it always, make =~/.config/p9wm/init.lua= one line:
 
 #+begin_example
-dofile("/path/to/Plan9Linux/contrib/rice/init.lua")
+dofile("/path/to/Plan9Linux/gui/desktops/rice/init.lua")
 #+end_example
 
 - *Colours* come from =~/.config/theme/current.sh=, the wallpaper from
@@ -281,16 +331,23 @@ configs into that user's home, leaving files of their own alone.
 =p9msg -w settings/colors accent=5891d5=, =p9msg -w settings/wallpaper FILE=;
 =reset= for the theme's again. New terminals follow; open ones don't.
 
+warren's keys, with the rice or without:
+
 | Keys (super-) |  |
 |---+---|
 | return, p, s | terminal, launcher, scratchpad |
+| shift-p | lock, log out, suspend, restart, shut down |
 | 1..9, tab, [ ] | workspace (shift-1..9: send the window), the last one, previous/next |
 | j k, arrows | focus; with shift: move the window |
+| shift-return | move the window to the front |
 | h l, - = | first split, gaps |
+| comma, period | the monitor left, right; with shift: send the window |
 | space, t w m f | next layout; dwindle, master, monocle, float |
 | e, shift-space, shift-c | fullscreen, float, close |
-| button 1, 3 | move, resize |
+| button 1, 3, 2 | move, resize, float or tile |
 | shift-l | lock the screen |
+| volume, mute, brightness keys (without super) | that, and it shows |
+| three fingers left, right (a touchpad) | next, previous workspace |
 | shift-r, shift-q | reload, quit |
 
-=contrib/rice/init.lua= holds the look and the settings.
+=gui/desktops/rice/init.lua= holds the look and the settings.

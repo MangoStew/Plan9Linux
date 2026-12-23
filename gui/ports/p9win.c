@@ -4,6 +4,7 @@
 #endif
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -340,11 +341,17 @@ eventthread(void *a)
 	char b[8192], *l, *nl;
 	int n, id, was;
 	ssize_t k;
+	struct pollfd p;
 
 	r = a;
 	n = 0;
 	was = -1;
 	while((k = readsome(r->fd, b+n, sizeof b - n - 1)) > 0){
+		/* this file goes on without the window: is anyone reading us? */
+		p.fd = r->out;
+		p.events = 0;
+		if(poll(&p, 1, 0) > 0)
+			return done(r);
 		n += k;
 		for(l = b; (nl = strchr(l, '\n')) != NULL; l = nl+1){
 			*nl = 0;
@@ -401,7 +408,7 @@ reader(void *(*f)(void*), int fd, int out, int id)
 int
 p9win_here(void)
 {
-	static const char *const files[] = { "shm", "mouse", "kbd", "wctl", "winid" };
+	static const char *const files[] = { "window", "mouse", "kbd", "wctl", "winid" };
 	char path[512];
 	unsigned i;
 
@@ -418,8 +425,8 @@ openshm(P9win *w)
 {
 	char b[Shmrec+1];
 
-	if((w->shm = openin(w->dir, "shm", O_RDWR)) < 0)
-		return -1;
+	if((w->shm = openin(w->dir, "shm", O_RDWR)) < 0)	/* another machine's window has none */
+		return errno == ENOENT ? 0 : -1;
 	/* the first read returns at once; those after p9win_show wait */
 	return readsome(w->shm, b, Shmrec) > 0 ? 0 : -1;
 }
@@ -526,7 +533,7 @@ p9win_close(P9win *w)
 		return;
 	}
 	close(w->ev);
-	close(w->clone);	/* the window goes, and its readers' files hang up */
+	close(w->clone);	/* the window goes, and its mouse and kbd hang up; see eventthread */
 	free(w);
 }
 
@@ -561,10 +568,24 @@ p9win_event(P9win *w, P9event *e)
 int
 p9win_size(P9win *w, int *wid, int *hgt)
 {
-	char b[Shmrec+1];
-	int fd;
+	char b[61];
+	int fd, r[4];
 	ssize_t n;
 
+	if(w->shm < 0){		/* the header of its picture says it too */
+		if((fd = openin(w->dir, "window", O_RDONLY)) < 0)
+			return -1;
+		n = readsome(fd, b, 60);
+		close(fd);
+		if(n != 60 || sscanf(b, "%*s %d %d %d %d", &r[0], &r[1], &r[2], &r[3]) != 4
+		|| r[2] <= r[0] || r[3] <= r[1]){
+			errno = EIO;
+			return -1;
+		}
+		*wid = r[2]-r[0];
+		*hgt = r[3]-r[1];
+		return 0;
+	}
 	if((fd = openin(w->dir, "shm", O_RDWR)) < 0)
 		return -1;
 	n = readsome(fd, b, Shmrec);
@@ -641,7 +662,7 @@ p9win_pixels(P9win *w, int wid, int hgt, int *stride)
 	w->h = hgt;
 	w->stride = *stride = st;
 	snprintf(b, sizeof b, "buf %d %d %d %d %d", (int)getpid(), fd, wid, hgt, st);
-	w->remote = getenv("P9NOSHM") != NULL || writeall(w->shm, b, strlen(b)) < 0;	/* $P9NOSHM: to test this */
+	w->remote = getenv("P9NOSHM") != NULL || w->shm < 0 || writeall(w->shm, b, strlen(b)) < 0;	/* $P9NOSHM: to test this */
 	return w->pix;
 }
 
@@ -686,7 +707,7 @@ p9win_dmabuf(P9win *w, int slot, int wid, int hgt, uint32_t format, uint64_t mod
 	char b[512];
 	int i, k;
 
-	if(getenv("P9NOSHM") != NULL || n < 1 || n > 4){
+	if(getenv("P9NOSHM") != NULL || w->shm < 0 || n < 1 || n > 4){
 		errno = EINVAL;
 		return -1;
 	}
@@ -764,6 +785,12 @@ p9win_awake(P9win *w, int on)
 {
 	if(w->shm >= 0)		/* an older p9wm refuses it */
 		writeall(w->shm, on ? "awake 1" : "awake 0", 7);
+}
+
+void
+p9win_allkeys(P9win *w, int on)
+{
+	ctl(w, on ? "keys 1" : "keys 0");	/* an older p9wm refuses it */
 }
 
 void

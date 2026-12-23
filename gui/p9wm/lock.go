@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"plan9linux/wm"
+	"plan9linux/gui/p9wm/wm"
 )
 
-// The lock. The core (wm/core.c) covers the screen and keeps the keys;
-// p9auth (auth/) says if what was typed is the user's password. Nothing in
+// The lock. The core (gui/p9wm/wm/core.c) covers the screen and keeps the keys;
+// p9auth (gui/session/p9auth/) says if what was typed is the user's password. Nothing in
 // the file tree unlocks. It is against who is at the keyboard, not against
 // the user's own programs: those could as well kill p9wm.
 //

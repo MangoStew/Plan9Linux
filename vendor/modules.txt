@@ -1,3 +1,9 @@
+# github.com/yuin/gopher-lua v1.1.2
+## explicit; go 1.23
+github.com/yuin/gopher-lua
+github.com/yuin/gopher-lua/ast
+github.com/yuin/gopher-lua/parse
+github.com/yuin/gopher-lua/pm
 # golang.org/x/image v0.49.0
 ## explicit; go 1.26.0
 golang.org/x/image/draw

@@ -5,15 +5,15 @@ See README.md "Graphics: p9wm" for the overall design.
 
 The *GPU path* uses GBM, EGL and GLES 3. The *CPU path* uses KMS dumb
 buffers with memdraw/pixman. Both run the same steps; the CPU differences are
-listed in §7. Build the CPU path first (README order, step 1).
+listed in §7.
 
-*Built* (2026-12-22, =wm/gpu.c=): §1, compositing (§5 steps 1, 4–7), p9wl's
+*Built* (2026-12-22, =gui/p9wm/wm/gpu.c=): §1, compositing (§5 steps 1, 4–7), p9wl's
 buffers (§6 steps 1–4), the fallbacks of §8. *Different from the plan*:
 devdraw images stay in memory and memdraw draws them (§2–3 not built); a
 window's flushed rectangles are uploaded to its texture. That keeps Plan 9's
 exact pixels, makes reads free, and text is a small upload. Of §5.2 only
 the primary plane: a fullscreen client's buffer goes on it, without
-libliftoff. Explicit sync (§5.3) waits in p9wl, before the commit counts, not
+libliftoff; nor is EDID read (no libdisplay-info). Explicit sync (§5.3) waits in p9wl, before the commit counts, not
 on the GPU: p9wm then never has a frame that waits for a slow client.
 Overlay planes (video) aren't built.
 

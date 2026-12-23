@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"plan9linux/internal/ed448pak"
+	"plan9linux/9p/internal/ed448pak"
 )
 
 func must(k *Key, err error) *Key {

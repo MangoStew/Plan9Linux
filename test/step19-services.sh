@@ -1,6 +1,6 @@
 #!/bin/sh
 # Step-19 test, headless: services, the trees of other programs in /wm
-# (cmd/p9wm/services.go), and the first of them, p9settings.
+# (gui/p9wm/services.go), and the first of them, p9settings.
 #   ./dev.sh ./build.sh && ./dev.sh test/step19-services.sh
 cd "$(dirname "$0")/.." || exit 1
 command -v python3 >/dev/null || { echo "SKIP: no python3"; exit 0; }

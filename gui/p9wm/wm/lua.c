@@ -14,7 +14,7 @@
  *	wm.pick(fn, onpress)	choose a window by clicking; fn(id) or fn(nil)
  *	wm.move(id), wm.edge(id)	drag-move / drag-resize while buttons stay down
  *	wm.log(s)
- * and the core calls wm._button, wm._key, wm._place, wm._event (prelude.lua).
+ * and the core calls wm._button, wm._key, wm._swipe, wm._place, wm._event (prelude.lua).
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -139,6 +139,23 @@ policy_key(int rune, int base, int mods)
 		return 0;
 	lua_pushinteger(L, rune);
 	lua_pushinteger(L, base);
+	lua_pushinteger(L, mods);
+	if(call(L, 3, 1) < 0)
+		return 0;
+	r = lua_toboolean(L, -1);
+	lua_pop(L, 1);
+	return r;
+}
+
+int
+policy_swipe(int fingers, char *way, int mods)
+{
+	int r;
+
+	if(!hook("_swipe"))
+		return 0;
+	lua_pushinteger(L, fingers);
+	lua_pushstring(L, way);
 	lua_pushinteger(L, mods);
 	if(call(L, 3, 1) < 0)
 		return 0;

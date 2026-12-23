@@ -1,10 +1,10 @@
 #!/bin/sh
-# Step-13 test, headless: programs ported from Wayland (contrib/ports/, doc/PORTING.org),
+# Step-13 test, headless: programs ported from Wayland (gui/ports/, doc/PORTING.org),
 # in windows of p9wm by their files. Needs p9mountd (see step5-wsys.sh):
 #   export P9D=/var/guix/profiles/per-user/$USER/p9/bin/p9d
 #   sg p9 -c "./dev.sh test/step13-ports.sh"		all, at the same time
 #   sg p9 -c "./dev.sh test/step13-ports.sh foot"	one of: foot emacs mpv kitty kittygpu
-# The first run builds contrib/ports/guix.scm: a few minutes.
+# The first run builds gui/ports/guix.scm: a few minutes.
 cd "$(dirname "$0")/.." || exit 1
 export P9MOUNTD=${P9MOUNTD:-/run/p9mountd.sock}
 [ -w "$P9MOUNTD" ] || { echo "SKIP: no access to $P9MOUNTD"; exit 0; }
@@ -12,7 +12,7 @@ pick() { grep -v -e -debug; }
 withbin() { while read d; do [ -x "$d/bin/$1" ] && echo "$d/bin/$1"; done | head -n 1; }
 
 if [ $# != 1 ]; then
-	guix build -f contrib/ports/guix.scm >/dev/null 2>&1 || echo "contrib/ports/guix.scm doesn't build"
+	guix build -f gui/ports/guix.scm >/dev/null 2>&1 || echo "gui/ports/guix.scm doesn't build"
 	R=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 	trap 'rm -rf "$R"' EXIT
 	for i in foot emacs mpv kitty kittygpu; do
@@ -136,8 +136,8 @@ emacs)
 	check "ends"                      gone
 	;;
 mpv)
-	m=$(guix build -f contrib/ports/guix.scm 2>/dev/null | pick | withbin mpv)
-	[ -x "$m" ] || { echo "SKIP: no mpv from contrib/ports/guix.scm"; exit 0; }
+	m=$(guix build -f gui/ports/guix.scm 2>/dev/null | pick | withbin mpv)
+	[ -x "$m" ] || { echo "SKIP: no mpv from gui/ports/guix.scm"; exit 0; }
 	cat >$T/keys <<-'EOF'
 	a print-text key-a
 	é print-text key-e-acute
@@ -179,8 +179,8 @@ mpv)
 	echo "     1920x1080 scaled into 592x392: $((600000000000/(e-s))) frames a second"
 	;;
 kitty|kittygpu)
-	k=$(guix build -f contrib/ports/guix.scm 2>/dev/null | pick | withbin kitty)
-	[ -x "$k" ] || { echo "SKIP: no kitty from contrib/ports/guix.scm"; exit 0; }
+	k=$(guix build -f gui/ports/guix.scm 2>/dev/null | pick | withbin kitty)
+	[ -x "$k" ] || { echo "SKIP: no kitty from gui/ports/guix.scm"; exit 0; }
 	k="${KITTY:-$k} --config NONE -o background=#112233 -o confirm_os_window_close=0 -o clipboard_control='write-clipboard read-clipboard'"
 	K=$k; unset -f k; k() { c press $1; sleep 0.05; c release $1; }
 	terminal "$K"

@@ -21,8 +21,8 @@ import (
 	"strconv"
 	"sync"
 
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 )
 
 // File kinds; also the low byte of qid paths.
@@ -177,9 +177,9 @@ func (x *node) Walk(name string) (srv9p.Node, error) {
 func (x *node) Open(ctx context.Context, mode uint8) (srv9p.Handle, error) {
 	switch x.kind {
 	case kCs:
-		return &queryHandle{ctx: ctx, q: x.n.cs}, nil
+		return &queryHandle{q: x.n.cs}, nil
 	case kDns:
-		return &queryHandle{ctx: ctx, q: x.n.dns}, nil
+		return &queryHandle{q: x.n.dns}, nil
 	case kClone:
 		return &ctlHandle{c: x.p.clone()}, nil
 	case kCtl:
@@ -257,7 +257,6 @@ func (h *dataHandle) Close() error { h.c.decref(); return nil }
 // queryHandle implements the cs/dns protocol: write a query, then each read
 // returns one answer line (offsets are ignored, so no seek is needed).
 type queryHandle struct {
-	ctx     context.Context
 	q       func(ctx context.Context, query string) ([]string, error)
 	mu      sync.Mutex
 	answers []string

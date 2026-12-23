@@ -5,7 +5,7 @@
  *	p9way foot
  *
  * It starts a p9wl of its own and plays p9wm's side of p9wl's socket
- * (wm/ext.c has the messages), with a P9win per window. So a program needs
+ * (gui/p9wm/wm/ext.c has the messages), with a P9win per window. So a program needs
  * no "p9wm -wl", and its window may be on another machine (p9 import).
  * The first window is the one p9way was started in, others are new.
  * Popups are drawn in their window: they can't leave it.
@@ -39,7 +39,7 @@
 #define nelem(a) ((int)(sizeof(a)/sizeof(a)[0]))
 
 enum { Maxmsg = 65536 + 64, Maxsurf = 256 };
-enum { One = 120 };	/* the scale 1, as p9wl has it (../../wm/ext.c); others aren't used here */
+enum { One = 120 };	/* the scale 1, as p9wl has it (../p9wm/wm/ext.c); others aren't used here */
 
 typedef struct Surf Surf;
 struct Surf {			/* a window, or a popup in one */
@@ -227,6 +227,8 @@ freepix(Surf *s)
 	s->pix = NULL;
 }
 
+static int drags;		/* a program drags something */
+
 /* Who gets the keys: the top popup that wants them, else the window. */
 static void
 focus(void)
@@ -310,6 +312,8 @@ window(int id, int w, int h)
 	win = p9win_open(ownused);
 	if(win == NULL || (s = newsurf(id)) == NULL){
 		fprintf(stderr, "p9way: no window: %s\n", strerror(errno));
+		if(win)
+			p9win_close(win);
 		tell("close %d", id);
 		return;
 	}
@@ -360,6 +364,8 @@ run(char *m, int fd)
 	if(sscanf(m, "new %d", &id) == 1)
 		window(id, 0, 0);
 	else if(sscanf(m, "over %d %d %d %d %d %d %d %d", &id, &a, &b, &c, &d, &e, &f, &g) == 8){
+		if(g == 2)		/* what is dragged: not shown */
+			return;
 		s = find(id);
 		if(f == 0){		/* a bar or a launcher: a window here */
 			if(s == NULL)
@@ -412,6 +418,12 @@ run(char *m, int fd)
 		free(lastsnarf);
 		lastsnarf = strdup(m+6);
 		p9win_putsnarf(m+6, strlen(m+6));
+	}
+	else if(strcmp(m, "drag") == 0){	/* it stays in the window */
+		if(grab)
+			drags = 1;
+		else
+			tell("drop 0");
 	}
 	/* use: what bars leave for windows, which is p9wm's business */
 }
@@ -656,6 +668,10 @@ mouse(Surf *w, P9event *e)
 	}
 	grab = e->buttons & 7 ? t : NULL;
 	tell("mouse %d %d %d %d %u", t->s, e->x-tx, e->y-ty, e->buttons, e->msec);
+	if(drags && grab == NULL){
+		drags = 0;
+		tell("drop 1");
+	}
 }
 
 /* w's events; 0 if w was deleted */

@@ -222,6 +222,8 @@ wm_main(const char *bname, int w, int h, const char *drawname, const char *arg)
 		backend = &nested_backend;
 	else if(strcmp(bname, "kms") == 0)
 		backend = &kms_backend;
+	else if(strcmp(bname, "win") == 0)
+		backend = &win_backend;
 	else if(strcmp(bname, "headless") == 0)
 		backend = &headless_backend;
 	else{

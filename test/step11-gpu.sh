@@ -16,7 +16,7 @@ export ENV= PS1='$ ' SHELL=/bin/sh
 for f in p9wm p9wl p9; do ln -s "$PWD/bin/$f" "$T/bin/"; done
 if [ -n "$P9WL_ASAN" ]; then
 	rm "$T/bin/p9wl"
-	P9WL_CFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" p9wl/build.sh "$T/bin/p9wl" || exit 1
+	P9WL_CFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" gui/p9wl/build.sh "$T/bin/p9wl" || exit 1
 	export ASAN_OPTIONS=detect_leaks=0
 fi
 mkdir -p "$T/cfg/p9wm"

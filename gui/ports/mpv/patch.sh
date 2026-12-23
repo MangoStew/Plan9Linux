@@ -1,6 +1,6 @@
 #!/bin/sh
 # Add --vo=p9 to an unpacked mpv source tree. Written against 0.41.0.
-#   contrib/ports/mpv/patch.sh mpv-0.41.0
+#   gui/ports/mpv/patch.sh mpv-0.41.0
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/../patch-lib.sh"

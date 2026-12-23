@@ -1,7 +1,7 @@
 /*
  * p9auth: is this your password? It reads a line, and asks PAM about the
  * user who runs it. Exit status: 0 yes, 1 no, 2 it can't tell (and why, on
- * stderr). p9wm runs it to unlock the screen (cmd/p9wm/lock.go); by hand,
+ * stderr). p9wm runs it to unlock the screen (gui/p9wm/lock.go); by hand,
  * it shows whether that would work.
  *
  * The PAM service is p9wm if /etc/pam.d has it, else login. Neither needs

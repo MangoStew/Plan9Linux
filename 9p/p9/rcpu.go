@@ -19,11 +19,11 @@ import (
 	"time"
 	"unsafe"
 
-	"plan9linux/dev/export"
-	"plan9linux/dev/ufs"
-	"plan9linux/internal/rcscript"
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/dev/export"
+	"plan9linux/9p/dev/ufs"
+	"plan9linux/9p/internal/rcscript"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 )
 
 // connect has p9d send script to host, and returns the connection.
@@ -61,6 +61,9 @@ func rexportCmd(args []string) error {
 	if len(args) < 2 {
 		return usage
 	}
+	if args[1] == "any" { // rcpu's
+		return errors.New("which host? any is for rcpu")
+	}
 	if name == "" && mtpt == "" {
 		return errors.New("want -s name (there: mount /srv/name) or -m mountpoint")
 	}
@@ -92,7 +95,7 @@ func rexportCmd(args []string) error {
 // ---- rcpu ----
 
 func rcpuCmd(args []string) error {
-	usage := errors.New("usage: rcpu [-n] [-u user] [-h host] [-c cmd ...]")
+	usage := errors.New("usage: rcpu [-n] [-u user] [-h host|any] [-c cmd ...]")
 	host, user := os.Getenv("cpu"), ""
 	files := true
 	var cmd []string

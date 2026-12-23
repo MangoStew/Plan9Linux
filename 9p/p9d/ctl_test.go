@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"plan9linux/client9p"
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/client9p"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 )
 
 // A union built from directory fds (as the bind tool sends them), read

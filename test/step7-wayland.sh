@@ -1,6 +1,6 @@
 #!/bin/sh
-# Step-7 test, headless: Wayland programs through p9wl. Real foot and wmenu
-# under warren, keys, mouse, snarf, closing, monitors, and p9wl dying.
+# Step-7 test, headless: Wayland programs through p9wl. Real foot, and a menu
+# and bars of ours (test/bartest.c), under warren: keys, mouse, snarf, closing, monitors, and p9wl dying.
 #   ./dev.sh ./build.sh && ./dev.sh test/step7-wayland.sh
 # P9WL_ASAN=1 tests a p9wl built with the address sanitizer.
 cd "$(dirname "$0")/.." || exit 1
@@ -15,11 +15,16 @@ export ENV= PS1='$ ' SHELL=/bin/sh
 for f in p9wm p9wl p9; do ln -s "$PWD/bin/$f" "$T/bin/"; done
 if [ -n "$P9WL_ASAN" ]; then
 	rm "$T/bin/p9wl"
-	P9WL_CFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" p9wl/build.sh "$T/bin/p9wl" || exit 1
+	P9WL_CFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" gui/p9wl/build.sh "$T/bin/p9wl" || exit 1
 	export ASAN_OPTIONS=detect_leaks=0
 fi
-# a menu of one command, so that wmenu's choice is known
-printf '#!/bin/sh\nsh -c "$(echo foot | wmenu -p run:)" &\n' >"$T/bin/menu"; chmod +x "$T/bin/menu"
+# bars, wallpapers, and a menu of one command
+xml=$($PKG_CONFIG --variable=pkgdatadir wlr-protocols)/unstable/wlr-layer-shell-unstable-v1.xml
+xdg=$($PKG_CONFIG --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
+for x in client-header:layer.h private-code:layer.c; do wayland-scanner ${x%:*} $xml $T/${x#*:}; done
+wayland-scanner private-code $xdg $T/xdg.c
+$CC -O1 -I$T -o $T/bin/bartest test/bartest.c $T/layer.c $T/xdg.c $($PKG_CONFIG --cflags --libs wayland-client) || exit 1
+printf '#!/bin/sh\nbartest menu 30 -1 005577 && exec foot\n' >"$T/bin/menu"; chmod +x "$T/bin/menu"
 mkdir -p "$T/cfg/p9wm"
 warren() { echo "local e = require 'warren'; e.gap, e.edge, e.split, e.menu, e.bar, e.wallpaper, e.term = 0, 0, 0.55, 'menu', false, false, 'foot'; $1 e.keys() e.start()"; }
 warren >"$T/cfg/p9wm/init.lua"
@@ -33,8 +38,7 @@ typ() { c key "$*"; key 0xA; }
 rect() { $W read win/$1/ctl | awk '{print $1, $2, $3, $4}'; }
 cur() { $W read ctl | awk '{print $5}'; }
 wins() { echo $($W ls win); }
-px() { c dump $T/f.ppm; tail -c +$((16 + 3*($2*1024+$1))) $T/f.ppm | head -c 3 | od -An -tx1 | tr -d ' \n'; }
-sum() { c dump $T/f.ppm; md5sum <$T/f.ppm; }
+rgb() { c dump $T/f.ppm; tail -c +$((17 + 3*($2*1024+$1))) $T/f.ppm | head -c 3 | od -An -tx1 | tr -d ' \n'; }
 waitfor() { for i in $(seq 80); do eval "$1" >/dev/null 2>&1 && return 0; sleep 0.1; done; return 1; }
 pass=0 fail=0
 check() { d=$1; shift; if out=$("$@" 2>&1); then pass=$((pass+1)); echo "PASS $d"; else fail=$((fail+1)); echo "FAIL $d: $out"; for i in $($W ls win); do echo "  $i: $($W read win/$i/ctl)"; done; fi; }
@@ -55,9 +59,8 @@ check "title becomes the label"    waitfor "[ \"\$($W read win/1/label)\" = 'p9w
 typ 'stty size >$T/size1'
 waitfor "[ -s $T/size1 ]"
 
-s0=$(sum)
 key 0x70 $SUPER
-check "super-p: menu shows"        waitfor "[ \"\$(sum)\" != '$s0' ] && [ \$(px 2 2) != 55aaaa ]"
+check "super-p: menu shows"        waitfor "[ \$(rgb 2 2) = 005577 ]"
 check "the menu is no window"      test "$(wins)" = 1
 sleep 0.3
 c key fo
@@ -75,10 +78,9 @@ check "super-j: focus moves"       waitfor "[ \$(cur) = 1 ]"
 sleep 0.2
 typ 'stty size >$T/size2'
 check "the first was resized"      waitfor "[ -s $T/size2 ] && ! cmp -s $T/size1 $T/size2"
-s0=$(sum)
-key 0x70 $SUPER; waitfor "[ \"\$(sum)\" != '$s0' ]"; sleep 0.3
+key 0x70 $SUPER; waitfor "[ \$(rgb 2 2) = 005577 ]"; sleep 0.3
 key 0x1B
-check "escape leaves the menu"     waitfor "! pgrep -P 1 -f 'wmenu -p run:' && [ \$(px 2 2) != 005577 ]"
+check "escape leaves the menu"     waitfor "! pgrep -f '^bartest menu' && [ \$(rgb 2 2) != 005577 ]"
 check "no window came of it"       test "$(wins)" = "1 2"
 
 # mouse and snarf
@@ -176,35 +178,28 @@ if grep -q . "$T/bin/p9wm" && [ -z "$NONEST" ]; then
 	echo quit | $V write ctl
 	sleep 0.3
 fi
-# bars and wallpapers (test/bartest.c)
-rgb() { c dump $T/f.ppm; tail -c +$((17 + 3*($2*1024+$1))) $T/f.ppm | head -c 3 | od -An -tx1 | tr -d ' \n'; }
-xml=$($PKG_CONFIG --variable=pkgdatadir wlr-protocols)/unstable/wlr-layer-shell-unstable-v1.xml
-xdg=$($PKG_CONFIG --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
-for x in client-header:layer.h private-code:layer.c; do wayland-scanner ${x%:*} $xml $T/${x#*:}; done
-wayland-scanner private-code $xdg $T/xdg.c
-if $CC -O1 -I$T -o $T/bin/bartest test/bartest.c $T/layer.c $T/xdg.c $($PKG_CONFIG --cflags --libs wayland-client); then
-	for i in $($W ls win); do echo delete | $W write win/$i/ctl; done
-	waitfor "[ -z \"\$(wins)\" ]"
-	c new 'sleep 600'
-	N=$($W ls win | sort -n | tail -1)
-	check "a window fills the screen"  waitfor "[ \"\$(rect $N)\" = '0 0 1024 768' ]"
-	D=$(sed -n 's/.*Wayland display \(wayland-[0-9]*\).*/\1/p' $T/log | tail -1)
-	bar() { WAYLAND_DISPLAY=$D $T/bin/bartest $2 $3 $4 $5 2>>$T/log & echo $! >$T/bar.$1; }
-	bar top top 30 30 ff0000
-	check "a bar: the window makes room" waitfor "[ \"\$(rect $N)\" = '0 30 1024 768' ] && [ \$(rgb 500 10) = ff0000 ]"
-	bar left left 50 50 00ff00
-	check "a second, beside"           waitfor "[ \"\$(rect $N)\" = '50 30 1024 768' ] && [ \$(rgb 10 400) = 00ff00 ] && [ \$(rgb 10 10) = ff0000 ]"
-	bar wall wall 0 -1 0000ff
-	check "a wallpaper is below"       waitfor "[ \$(rgb 500 10) = ff0000 ] && [ \$(rgb 60 60) = ffffff ]"
-	echo delete | $W write win/$N/ctl
-	check "and shows without windows"  waitfor "[ \$(rgb 60 60) = 0000ff ] && [ \$(rgb 500 10) = ff0000 ]"
-	c new 'sleep 600'
-	N=$($W ls win | sort -n | tail -1)
-	kill $(cat $T/bar.top)
-	check "a bar goes: the room is back" waitfor "[ \"\$(rect $N)\" = '50 0 1024 768' ]"
-	kill $(cat $T/bar.left) $(cat $T/bar.wall)
-	check "all gone"                   waitfor "[ \"\$(rect $N)\" = '0 0 1024 768' ]"
-fi
+# bars and wallpapers
+for i in $($W ls win); do echo delete | $W write win/$i/ctl; done
+waitfor "[ -z \"\$(wins)\" ]"
+c new 'sleep 600'
+N=$($W ls win | sort -n | tail -1)
+check "a window fills the screen"  waitfor "[ \"\$(rect $N)\" = '0 0 1024 768' ]"
+D=$(sed -n 's/.*Wayland display \(wayland-[0-9]*\).*/\1/p' $T/log | tail -1)
+bar() { WAYLAND_DISPLAY=$D $T/bin/bartest $2 $3 $4 $5 2>>$T/log & echo $! >$T/bar.$1; }
+bar top top 30 30 ff0000
+check "a bar: the window makes room" waitfor "[ \"\$(rect $N)\" = '0 30 1024 768' ] && [ \$(rgb 500 10) = ff0000 ]"
+bar left left 50 50 00ff00
+check "a second, beside"           waitfor "[ \"\$(rect $N)\" = '50 30 1024 768' ] && [ \$(rgb 10 400) = 00ff00 ] && [ \$(rgb 10 10) = ff0000 ]"
+bar wall wall 0 -1 0000ff
+check "a wallpaper is below"       waitfor "[ \$(rgb 500 10) = ff0000 ] && [ \$(rgb 60 60) = ffffff ]"
+echo delete | $W write win/$N/ctl
+check "and shows without windows"  waitfor "[ \$(rgb 60 60) = 0000ff ] && [ \$(rgb 500 10) = ff0000 ]"
+c new 'sleep 600'
+N=$($W ls win | sort -n | tail -1)
+kill $(cat $T/bar.top)
+check "a bar goes: the room is back" waitfor "[ \"\$(rect $N)\" = '50 0 1024 768' ]"
+kill $(cat $T/bar.left) $(cat $T/bar.wall)
+check "all gone"                   waitfor "[ \"\$(rect $N)\" = '0 0 1024 768' ]"
 old=" $(wins) "
 key 0xA $SUPER
 new() { for i in $(wins); do case $old in *" $i "*) ;; *) echo $i;; esac; done; }

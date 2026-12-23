@@ -15,8 +15,8 @@ import (
 	"syscall"
 	"time"
 
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 )
 
 type Node struct {
@@ -38,6 +38,9 @@ func New(path string) (*Node, error) {
 	}
 	return &Node{path: p}, nil
 }
+
+// At is the file at path, of any kind.
+func At(path string) *Node { return &Node{path: path} }
 
 func (n *Node) Path() string { n.mu.Lock(); defer n.mu.Unlock(); return n.path }
 

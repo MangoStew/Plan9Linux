@@ -98,7 +98,8 @@ static struct {
 	struct libinput *li;
 	double x, y;
 	int buttons;
-	double scrollacc;
+	struct libinput_device *dev[64];
+	int ndev;
 	struct xkb_context *xkb;
 	struct xkb_keymap *keymap;
 	struct xkb_state *xstate;
@@ -1125,6 +1126,15 @@ torune(xkb_keysym_t s, uint32_t utf)
 	case XKB_KEY_Page_Down: case XKB_KEY_KP_Page_Down: return P9_Kpgdown;
 	case XKB_KEY_Insert: case XKB_KEY_KP_Insert: return P9_Kins;
 	case XKB_KEY_Print: return P9_Kprint;
+	case XKB_KEY_XF86AudioPrev: return P9_Kprev;
+	case XKB_KEY_XF86AudioNext: return P9_Knext;
+	case XKB_KEY_XF86AudioPlay: case XKB_KEY_XF86AudioPause: return P9_Kplay;
+	case XKB_KEY_XF86AudioLowerVolume: return P9_Kvoldn;
+	case XKB_KEY_XF86AudioRaiseVolume: return P9_Kvolup;
+	case XKB_KEY_XF86AudioMute: return P9_Kmute;
+	case XKB_KEY_XF86AudioMicMute: return P9_Kmicmute;
+	case XKB_KEY_XF86MonBrightnessDown: return P9_Kbrtdn;
+	case XKB_KEY_XF86MonBrightnessUp: return P9_Kbrtup;
 	}
 	if(s >= XKB_KEY_F1 && s <= XKB_KEY_F12)
 		return P9_KF | (s - XKB_KEY_F1 + 1);
@@ -1263,6 +1273,60 @@ clampxy(void)
 	core_nearest(&k.x, &k.y);
 }
 
+/* inputs[] for a device; what it can't do libinput refuses. */
+static void
+setdevice(struct libinput_device *d)
+{
+	Inputset *s;
+	int touch;
+
+	touch = libinput_device_config_tap_get_finger_count(d) > 0;
+	s = &inputs[touch ? Itouchpad : Imouse];
+	if(touch)
+		libinput_device_config_tap_set_enabled(d, s->tap ? LIBINPUT_CONFIG_TAP_ENABLED : LIBINPUT_CONFIG_TAP_DISABLED);
+	if(libinput_device_config_scroll_has_natural_scroll(d))
+		libinput_device_config_scroll_set_natural_scroll_enabled(d, s->natural);
+	if(libinput_device_config_accel_is_available(d))
+		libinput_device_config_accel_set_speed(d, s->speed);
+}
+
+static void
+k_inputset(void)
+{
+	int i;
+
+	for(i = 0; i < k.ndev; i++)
+		setdevice(k.dev[i]);
+}
+
+static void
+device(struct libinput_device *d, int there)
+{
+	int i;
+
+	if(there){
+		setdevice(d);
+		if(k.ndev < (int)(sizeof k.dev/sizeof k.dev[0]))
+			k.dev[k.ndev++] = libinput_device_ref(d);
+		return;
+	}
+	for(i = 0; i < k.ndev; i++)
+		if(k.dev[i] == d){
+			libinput_device_unref(d);
+			k.dev[i] = k.dev[--k.ndev];
+			return;
+		}
+}
+
+static double
+scrolled(struct libinput_event_pointer *p, int wheel, enum libinput_pointer_axis a)
+{
+	if(!libinput_event_pointer_has_axis(p, a))
+		return 0;
+	return wheel ? libinput_event_pointer_get_scroll_value_v120(p, a) / 8.0 :
+		libinput_event_pointer_get_scroll_value(p, a);
+}
+
 static void
 inputevents(void)
 {
@@ -1270,13 +1334,18 @@ inputevents(void)
 	struct libinput_event_pointer *p;
 	struct libinput_event_keyboard *kb;
 	struct libinput_event_switch *sw;
-	uint32_t t;
-	int b;
-	double v;
+	struct libinput_event_gesture *g;
+	int b, type;
+	double dx, dy;
 
 	libinput_dispatch(k.li);
 	while((e = libinput_get_event(k.li)) != NULL){
-		switch(libinput_event_get_type(e)){
+		type = libinput_event_get_type(e);
+		switch(type){
+		case LIBINPUT_EVENT_DEVICE_ADDED:
+		case LIBINPUT_EVENT_DEVICE_REMOVED:
+			device(libinput_event_get_device(e), type == LIBINPUT_EVENT_DEVICE_ADDED);
+			break;
 		case LIBINPUT_EVENT_KEYBOARD_KEY:
 			kb = libinput_event_get_keyboard_event(e);
 			key(libinput_event_keyboard_get_key(kb),
@@ -1319,20 +1388,20 @@ inputevents(void)
 		case LIBINPUT_EVENT_POINTER_SCROLL_FINGER:
 		case LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS:
 			p = libinput_event_get_pointer_event(e);
-			if(!libinput_event_pointer_has_axis(p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL))
-				break;
-			t = libinput_event_pointer_get_time(p);
-			if(libinput_event_get_type(e) == LIBINPUT_EVENT_POINTER_SCROLL_WHEEL)
-				v = libinput_event_pointer_get_scroll_value_v120(p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL) / 120.0;
-			else
-				v = libinput_event_pointer_get_scroll_value(p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL) / 15.0;
-			k.scrollacc += v;
-			while(k.scrollacc <= -1 || k.scrollacc >= 1){
-				b = k.scrollacc < 0 ? 8 : 16;	/* Plan 9 buttons 4 and 5 */
-				k.scrollacc += k.scrollacc < 0 ? 1 : -1;
-				core_mouse(k.x, k.y, k.buttons|b, keymods(k.xstate), t);
-				core_mouse(k.x, k.y, k.buttons, keymods(k.xstate), t);
-			}
+			b = type == LIBINPUT_EVENT_POINTER_SCROLL_WHEEL;
+			dx = scrolled(p, b, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL);
+			dy = scrolled(p, b, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
+			if(!b || dx != 0 || dy != 0)
+				core_scroll(dx, dy, b ? Swheel : type == LIBINPUT_EVENT_POINTER_SCROLL_FINGER ?
+					Sfinger : Scontinuous, libinput_event_pointer_get_time(p));
+			break;
+		case LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN:
+			core_swipebegin();
+			break;
+		case LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE:
+			g = libinput_event_get_gesture_event(e);
+			core_swipe(libinput_event_gesture_get_finger_count(g), libinput_event_gesture_get_dx(g),
+				libinput_event_gesture_get_dy(g), keymods(k.xstate));
 			break;
 		case LIBINPUT_EVENT_SWITCH_TOGGLE:	/* also at the start, if it is closed */
 			sw = libinput_event_get_switch_event(e);
@@ -1666,4 +1735,5 @@ Backend kms_backend = {
 	k_nogpu,
 	k_scanfree,
 	k_scanmods,
+	k_inputset,
 };

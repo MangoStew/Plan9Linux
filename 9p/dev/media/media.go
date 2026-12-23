@@ -32,7 +32,7 @@ import (
 	"time"
 	"unsafe"
 
-	"plan9linux/srv9p"
+	"plan9linux/9p/srv9p"
 )
 
 // New is the directory; srv is where p9wm posts itself.

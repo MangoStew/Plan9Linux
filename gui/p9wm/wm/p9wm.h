@@ -24,6 +24,16 @@ enum {
 	P9_Kctl = P9_KF|0x17,
 	P9_Kaltgr = 0xF867,	/* these two are 9front's */
 	P9_Kmod4 = 0xF868,
+	/* volume and the like: nobody types them, but wm.bind takes them */
+	P9_Kprev = P9_KF|0x20,
+	P9_Knext = P9_KF|0x21,
+	P9_Kplay = P9_KF|0x22,
+	P9_Kvoldn = P9_KF|0x23,
+	P9_Kvolup = P9_KF|0x24,
+	P9_Kmute = P9_KF|0x25,
+	P9_Kbrtdn = P9_KF|0x26,
+	P9_Kbrtup = P9_KF|0x27,
+	P9_Kmicmute = P9_KF|0x28,
 	P9_Kbs = 0x08,
 	P9_Kdel = 0x7f,
 	P9_Kesc = 0x1b,
@@ -63,11 +73,25 @@ struct Backend {
 	void (*scanfree)(Scanbuf *b);	/* with nogpu: b goes away, held no more */
 	/* with scanfree: the modifiers clients' buffers may be shown with */
 	int (*scanmods)(uint32_t format, uint64_t *mods, int max);
+	void (*inputset)(void);		/* optional: inputs[] changed */
 };
+
+/* What the policy says of mice and touchpads ("input KIND NAME VALUE"). */
+enum { Imouse, Itouchpad, Ninput };
+typedef struct Inputset Inputset;
+struct Inputset {
+	int natural;		/* scrolling moves the page, not the view */
+	int tap;		/* a tap is a click */
+	double speed;		/* the pointer's: -1 to 1, 0 as it comes */
+	double scroll;		/* scrolling's: 1 as it comes */
+	double swipe;		/* how far fingers go before it is a swipe */
+};
+extern Inputset inputs[Ninput];
 
 extern Backend headless_backend;
 extern Backend nested_backend __attribute__((weak));
 extern Backend kms_backend;
+extern Backend win_backend;
 int kms_probe(void);
 
 /* A monitor's place on the screen; the screen is their bounding box. */
@@ -156,6 +180,13 @@ void core_nearest(double *x, double *y);	/* clamp a pointer to the outputs */
 void core_damageall(void);
 /* mods: held modifiers, as for core_key; they matter for presses only. */
 void core_mouse(int x, int y, int buttons, int mods, unsigned msec);
+/* Scrolling, by dx dy: 15 is a notch of a wheel. 0 0: the fingers are off
+ * the touchpad. Values are the source's, as wl_pointer has them. */
+enum { Swheel, Sfinger, Scontinuous };
+void core_scroll(double dx, double dy, int source, unsigned msec);
+/* Fingers on the touchpad begin a swipe, and go on by dx dy. */
+void core_swipebegin(void);
+void core_swipe(int fingers, double dx, double dy, int mods);
 /* rune: what the key types (Ctrl applied); base: the key without Ctrl
  * (for bindings); mods: Mshift|Mctl|Malt|Msuper held. */
 void core_key(int rune, int base, int mods);	/* repeats, compose */
@@ -163,6 +194,9 @@ void core_key(int rune, int base, int mods);	/* repeats, compose */
  * (modifiers, releases); on a press base names the key, modifiers too, if
  * a rune can (else -1). The first press comes here, not to core_key. */
 void core_keycode(int code, int down, int rune, int base, int mods);
+/* For a keyboard laid out unlike the keymap: base went down and typed r; up. */
+void core_rune(int r, int base, int mods);
+void core_runeup(int base);
 void core_lid(int closed);
 void core_setkeymap(char *xkbtext);	/* malloc'd; the core keeps it */
 void core_focusout(void);
@@ -215,6 +249,7 @@ void core_extdel(int s);
 void core_extcursor(const uint32_t *pix, int w, int h, int hx, int hy);
 void core_extsnarf(const char *text);
 void core_extask(int s, int id, const char *what);
+void core_extdrag(void);
 void core_extflush(void);	/* before poll: tell p9wl what changed */
 
 /* loop.c */

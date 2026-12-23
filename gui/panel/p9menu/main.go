@@ -27,7 +27,7 @@ import (
 	"strings"
 	"syscall"
 
-	"plan9linux/panel"
+	"plan9linux/gui/panel"
 )
 
 var (

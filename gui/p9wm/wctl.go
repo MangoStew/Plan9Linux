@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"unicode/utf8"
 
-	"plan9linux/proto"
-	"plan9linux/srv9p"
-	"plan9linux/wm"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
+	"plan9linux/gui/p9wm/wm"
 )
 
 // rio(4)'s wctl messages, and the files that go with them. Our own short
@@ -235,7 +235,7 @@ func newArgs(msg string) (req string, m wctlMsg, err error) {
 // short: a message in our own form, not rio's.
 func short(f []string) bool {
 	switch f[0] {
-	case "full", "show":
+	case "full", "show", "keys":
 		return true
 	case "move", "resize":
 		return len(f) > 1 && !strings.HasPrefix(f[1], "-") || len(f) > 1 && isNumber(f[1])

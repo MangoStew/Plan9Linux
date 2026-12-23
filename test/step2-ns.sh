@@ -32,7 +32,7 @@ check() { d=$1; shift; if out=$("$@" 2>&1); then pass=$((pass+1)); echo "PASS $d
 
 check "mount /srv/net /net"       p9 mount /srv/net /net
 check "/net works"                sh -c "[ \"\$(ls1 /net)\" = \"cs dns tcp udp \" ]"
-check "files-only http"           sh -c "examples/httpd-once 8089 ok 2>/dev/null & sleep 0.3; timeout 5 examples/hget 127.0.0.1!8089 / 2>/dev/null | grep -qx ok"
+check "files-only http"           sh -c "9p/examples/httpd-once 8089 ok 2>/dev/null & sleep 0.3; timeout 5 9p/examples/hget 127.0.0.1!8089 / 2>/dev/null | grep -qx ok"
 
 check "bind -a: union, old first" sh -c "p9 bind -a $T/a $T/u && [ \"\$(ls1 $T/u)\" = \"base both onlya \" ] && [ \"\$(cat $T/u/both)\" = u ]"
 check "bind -b: new first"        sh -c "p9 bind -b $T/b $T/u && [ \"\$(ls1 $T/u)\" = \"base both onlya onlyb \" ] && [ \"\$(cat $T/u/both)\" = b ]"

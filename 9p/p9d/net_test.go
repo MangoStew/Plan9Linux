@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"plan9linux/client9p"
-	"plan9linux/internal/dp9ik"
-	"plan9linux/internal/tlspsk"
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/client9p"
+	"plan9linux/9p/internal/dp9ik"
+	"plan9linux/9p/internal/tlspsk"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 )
 
 func write(t *testing.T, f, s string) {
@@ -57,6 +57,22 @@ func server(t *testing.T, exports string) (addr, data string) {
 	t.Cleanup(func() { nl.Close() })
 	go n.serve(nl)
 	return strings.Replace(nl.Addr().String(), ":", "!", 1), data
+}
+
+// serverRes exports only res, as /res.
+func serverRes(t *testing.T, exports string, res srv9p.Node) (addr string) {
+	t.Helper()
+	conf := t.TempDir()
+	write(t, conf+"/keys", "key proto=dp9ik dom=home user=glenda !password=bunny\n")
+	write(t, conf+"/exports", exports)
+	n := &network{conf: conf, devices: map[string]srv9p.Node{"res": res}}
+	l, err := n.listen("tcp!127.0.0.1!0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go n.serve(l)
+	return strings.Replace(l.Addr().String(), ":", "!", 1)
 }
 
 func client(t *testing.T, pw string) *network {

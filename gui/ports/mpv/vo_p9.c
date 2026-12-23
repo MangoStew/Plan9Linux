@@ -34,6 +34,7 @@ struct priv {
     int buttons;
     int held;               // the special or modified key that is down, to repeat
     bool focused;
+    bool gone;              // the window: its pipe would end every poll
     bool arrow_hidden;
 };
 
@@ -166,6 +167,7 @@ static void check_events(struct vo *vo)
             vo_event(vo, VO_EVENT_FOCUS);
             break;
         case P9gone:
+            p->gone = true;
             mp_input_put_key(vo->input_ctx, MP_KEY_CLOSE_WIN);
             break;
         }
@@ -336,7 +338,7 @@ static void wait_events(struct vo *vo, int64_t until_time_ns)
 {
     struct priv *p = vo->priv;
     struct pollfd f[2] = {
-        {.fd = p9win_fd(p->win), .events = POLLIN},
+        {.fd = p->gone ? -1 : p9win_fd(p->win), .events = POLLIN},
         {.fd = p->wakeup[0], .events = POLLIN},
     };
     int64_t ns = MPCLAMP(until_time_ns - mp_time_ns(), 0, MP_TIME_S_TO_NS(10));

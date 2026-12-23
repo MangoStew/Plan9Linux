@@ -18,9 +18,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"plan9linux/proto"
-	"plan9linux/srv9p"
-	"plan9linux/wm"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
+	"plan9linux/gui/p9wm/wm"
 )
 
 // Each window's own devices, as rio gives a Plan 9 program in /dev:

@@ -10,10 +10,8 @@
 package union
 
 import (
-	"sync"
-
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 )
 
 type Member struct {
@@ -21,8 +19,8 @@ type Member struct {
 	Create bool
 }
 
+// Union doesn't change: a bind makes a new one (9p/p9/ns.go).
 type Union struct {
-	mu      sync.RWMutex
 	name    string
 	path    uint64
 	members []Member
@@ -32,27 +30,10 @@ func New(name string, members ...Member) *Union {
 	return &Union{name: name, path: srv9p.NewPath(), members: members}
 }
 
-// Bind adds a member: before=true is bind -b, otherwise bind -a.
-func (u *Union) Bind(m Member, before bool) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if before {
-		u.members = append([]Member{m}, u.members...)
-	} else {
-		u.members = append(u.members, m)
-	}
-}
-
-func (u *Union) snapshot() []Member {
-	u.mu.RLock()
-	defer u.mu.RUnlock()
-	return append([]Member(nil), u.members...)
-}
-
 func (u *Union) Stat() (proto.Dir, error) {
 	var d proto.Dir
-	if ms := u.snapshot(); len(ms) > 0 {
-		if st, err := ms[0].Dir.Stat(); err == nil {
+	if len(u.members) > 0 {
+		if st, err := u.members[0].Dir.Stat(); err == nil {
 			d = st
 		}
 	}
@@ -66,7 +47,7 @@ func (u *Union) Stat() (proto.Dir, error) {
 }
 
 func (u *Union) Walk(name string) (srv9p.Node, error) {
-	for _, m := range u.snapshot() {
+	for _, m := range u.members {
 		if n, err := m.Dir.Walk(name); err == nil {
 			return n, nil
 		}
@@ -77,7 +58,7 @@ func (u *Union) Walk(name string) (srv9p.Node, error) {
 func (u *Union) List() ([]srv9p.Node, error) {
 	seen := map[string]bool{}
 	var out []srv9p.Node
-	for _, m := range u.snapshot() {
+	for _, m := range u.members {
 		kids, err := m.Dir.List()
 		if err != nil {
 			continue
@@ -95,7 +76,7 @@ func (u *Union) List() ([]srv9p.Node, error) {
 }
 
 func (u *Union) Create(name string, perm uint32, mode uint8) (srv9p.Node, srv9p.Handle, error) {
-	for _, m := range u.snapshot() {
+	for _, m := range u.members {
 		if !m.Create {
 			continue
 		}

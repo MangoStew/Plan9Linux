@@ -1,4 +1,4 @@
-// Package export serves a directory to other machines. Unlike dev/ufs it
+// Package export serves a directory to other machines. Unlike 9p/dev/ufs it
 // keeps to the directory: a symbolic link that leads out of it is an error
 // (os.Root), and only plain files and directories can be opened.
 //
@@ -17,9 +17,9 @@ import (
 	"syscall"
 	"time"
 
-	"plan9linux/dev/ufs"
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/dev/ufs"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 )
 
 type node struct {

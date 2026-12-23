@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"plan9linux/proto"
+	"plan9linux/9p/proto"
 )
 
 var qidPath atomic.Uint64

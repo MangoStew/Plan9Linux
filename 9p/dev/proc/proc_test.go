@@ -8,9 +8,10 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 )
 
 func open(t *testing.T, pid int, name string, mode uint8) srv9p.Handle {
@@ -48,7 +49,8 @@ func TestProc(t *testing.T) {
 		t.Fatal(err)
 	}
 	pid := c.Process.Pid
-	for read(t, pid, "args") == "" { // still in exec
+	for i := 0; i < 1000 && !strings.HasPrefix(read(t, pid, "args"), "sleep"); i++ { // still in exec, or before it: our name
+		time.Sleep(time.Millisecond)
 	}
 	if s := read(t, pid, "status"); len(s) != 28+28+12+9*12 || !strings.HasPrefix(s, "sleep ") || len(strings.Fields(s)) != 12 {
 		t.Errorf("status %d %q", len(s), s)
@@ -61,6 +63,9 @@ func TestProc(t *testing.T) {
 	}
 	if s := read(t, pid, "fd"); !strings.HasPrefix(s, "/") || strings.Count(s, "\n") < 4 {
 		t.Errorf("fd %q", s)
+	}
+	if s := read(t, pid, "text"); !strings.HasPrefix(s, "\x7fELF") {
+		t.Errorf("text %.8q", s)
 	}
 	put := func(name, m string) error {
 		h := open(t, pid, name, proto.OWRITE)

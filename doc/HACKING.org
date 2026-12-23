@@ -6,61 +6,75 @@ and tests: =NEXT.org=. Design: =doc/DESIGN.org=.
 
 * Code map
 
-- =cmd/p9wm/main.go=: flags, the 9P tree (=ctl=, =snarf=, =event=,
+=9p/= is the 9P half and has no graphics; =gui/= is everything that needs p9wm, and
+nothing in =9p/= may import it. All folders: =doc/DESIGN.org=, "Folders". =etc/= has
+p9mountd's service files; system configs load =etc/p9mountd-service.scm= and
+=rice.scm= by path, so those two don't move.
+
+- =gui/p9wm/main.go=: flags, the 9P tree (=ctl=, =snarf=, =event=,
   =win/N/{ctl,label}=), starting programs (=sh -c "exec CMD"= with
   =wsysid=p9wm/N=, own process group, SIGHUP on close), NAMESPACE. Attach
   name N: window N's view (=winView=); =-ns= mounts it on =/wm=.
-- =cmd/p9wm/wctl.go=: rio's =wctl= messages and file, =wdir=, =kbdin=, =kbdtap=
-  (the core's half: =tapkey= in =wm/core.c=).
-- =wm/warp.c=: draw(3)'s =w= (scaled and rotated pictures), as in 9front.
-- =cmd/p9wm/files.go=: a window's devices, over a devdraw connection of
+- =gui/p9wm/wctl.go=: rio's =wctl= messages and file, =wdir=, =kbdin=, =kbdtap=
+  (the core's half: =tapkey= in =gui/p9wm/wm/core.c=).
+- =gui/p9wm/wm/warp.c=: draw(3)'s =w= (scaled and rotated pictures), as in 9front.
+- =gui/p9wm/files.go=: a window's devices, over a devdraw connection of
   their own (=devdraw.go=); sessions, and who gets the window back.
-- =dev/remote=, p9d's =serve= op (=cmd/p9d/ctl.go=): p9d re-serves another
+- =9p/dev/remote=, p9d's =serve= op (=9p/p9d/ctl.go=): p9d re-serves another
   program's socket, since p9mountd mounts only what p9d serves; =p9 mount=
   asks for it when the service isn't p9d's (=viaP9d=).
-- =cmd/p9d/net.go=: both ends of import: dialing, the listener, the
-  exports file. =internal/dp9ik= (p9any, tickets, keys file) over
-  =internal/ed448pak= (its key exchange); =internal/tlspsk= over
-  =internal/ccpoly=. =dev/export=: a directory that can't be left (unlike
-  =dev/ufs=), and =ReadOnly=. =cmd/p9/import.go=: the command.
-- =cmd/p9d/cpu.go=: what rcpu's and rexport's scripts ask for (=internal/rcscript=
-  reads them); =cmd/p9/rcpu.go=: the sending side, which serves our tree.
-  =dev/remote= =Link=: reconnecting. =dev/{media,proc,sd,res}=: the devices.
-- =cmd/p9d/any.go=: =rcpu -h any=: asks each machine for =/res/cpu=, counts our jobs.
-- =cmd/p9wm/xwayland.go=: holds the X sockets, starts xwayland-satellite.
-- =wm/wm.go=, =wm.h=: Go API (Run, Request, Event); embeds =wm/lua/*.lua=.
-- =wm/loop.c=: the core thread's poll loop; requests in by eventfd, event
+- =9p/p9d/net.go=: both ends of import: dialing, the listener, the
+  exports file. =9p/internal/dp9ik= (p9any, tickets, keys file) over
+  =9p/internal/ed448pak= (its key exchange); =9p/internal/tlspsk= over
+  =9p/internal/ccpoly=. =9p/dev/export=: a directory that can't be left (unlike
+  =9p/dev/ufs=), and =ReadOnly=. =9p/p9/import.go=: the command.
+- =9p/p9d/cpu.go=: what rcpu's and rexport's scripts ask for (=9p/internal/rcscript=
+  reads them); =9p/p9/rcpu.go=: the sending side, which serves our tree.
+  =9p/dev/remote= =Link=: reconnecting. =9p/dev/{media,proc,sd,res}=: the devices.
+- =9p/p9d/any.go=: =rcpu -h any=: asks each machine for =/res/cpu=, counts our jobs.
+- =gui/p9wm/xwayland.go=: holds the X sockets, starts xwayland-satellite.
+- =gui/p9wm/wm/wm.go=, =wm.h=: Go API (Run, Request, Event); embeds =gui/p9wm/wm/lua/*.lua=.
+- =gui/p9wm/wm/loop.c=: the core thread's poll loop; requests in by eventfd, event
   lines out; picks the backend; runs the policy between rounds.
-- =wm/core.c=: windows, compositing (pixman), menu, gestures, requests.
-- =wm/lua.c=, =policy.h=: Lua host; =wm/lua/{prelude,rio,warren,xfwm}.lua=.
-- =cmd/p9wm/panel.go=, =core.c= "panels": bars and wallpapers, windows that aren't in =wins=;
-  use =anywin= for what concerns both. =panel/=: the Go client, with drawing and fonts;
-  =cmd/p9panel=: for scripts, and warren's bar. =cmd/p9menu=: the launcher.
-- =vendor/=: golang.org/x/image and what it needs (=go mod vendor=); guix-tools.scm leaves it out.
-- =wm/ext.c=: the socket to p9wl (=$NAMESPACE/p9wm.wl=) and its messages;
+- =gui/p9wm/wm/core.c=: windows, compositing (pixman), menu, gestures, requests.
+- =gui/p9wm/wm/lua.c=, =policy.h=: Lua host; =gui/p9wm/wm/lua/{prelude,rio,warren,xfwm}.lua=.
+- =gui/p9wm/panel.go=, =core.c= "panels": bars and wallpapers, windows that aren't in =wins=;
+  use =anywin= for what concerns both. =gui/panel/=: the Go client, with drawing and fonts;
+  =gui/panel/p9panel=: for scripts, and warren's bar. =gui/panel/p9menu=: the launcher.
+- =gui/panel/p9ui=: =/wm/ui=. =serve.go= the files, =list.go= the drawing commands, =path.go= outlines and
+  strokes, =script.go= and =ui.lua= the Lua side, a client of those files; =power.lua= the power menu, =osd.lua= notifications and levels.
+- =vendor/=: golang.org/x/image and what it needs, gopher-lua (Lua 5.1 in Go, for p9ui) (=go mod vendor=); guix-tools.scm leaves it out.
+- =gui/p9wm/wm/ext.c=: the socket to p9wl (=$NAMESPACE/p9wm.wl=) and its messages;
   =core.c= "p9wl's surfaces" shows them (=Ext=: window or overlay).
-- =contrib/xfce/=, =wm/lua/xfwm.lua=, =p9wl/desktop.c=: XFCE; see =doc/PORTING.org=.
-- =p9wl/p9wl.c=: the Wayland server. =cmd/p9wm/wayland.go= keeps it
+- =gui/desktops/xfce/=, =gui/p9wm/wm/lua/xfwm.lua=, =gui/p9wl/desktop.c=: XFCE; see =doc/PORTING.org=.
+- =gui/p9wl/p9wl.c=: the Wayland server. =gui/p9wm/wayland.go= keeps it
   running, gives programs WAYLAND_DISPLAY, runs =wm.spawn= commands.
-- =contrib/sdl/SDL_plan9video.c=: SDL's driver; =contrib/sdl/patch.sh= puts it in an SDL 3
-  tree, =contrib/sdl/guix.scm= builds that and sdl2-compat on it.
-- =contrib/ports/p9win.c=: a window by its files, for C programs; =p9gl.c=: OpenGL in
+- =gui/ports/sdl/SDL_plan9video.c=: SDL's driver; =gui/ports/sdl/patch.sh= puts it in an SDL 3
+  tree, =gui/ports/sdl/guix.scm= builds that and sdl2-compat on it.
+- =gui/ports/p9win.c=: a window by its files, for C programs; =p9gl.c=: OpenGL in
   one. =p9way.c=: p9wm's side of p9wl's socket on top of p9win, so changes to
-  the messages in =wm/ext.c= concern it too. =mpv/=, =kitty/=: back ends and
-  =patch.sh=; =contrib/ports/guix.scm= builds them. =cmd/p9wm/clone.go=: =/wm/clone=.
-- =cmd/p9mcp=: the MCP server, a client of the =/wm= files.
-- =wm/draw.c=, =sock.c=, =p9p-*=: devdraw server; plan9port's devdraw
+  the messages in =gui/p9wm/wm/ext.c= concern it too. =mpv/=, =kitty/=: back ends and
+  =patch.sh=; =gui/ports/guix.scm= builds them. =gui/p9wm/clone.go=: =/wm/clone=.
+- =gui/p9wm/services.go=, =gui/wmsrv=: other programs' trees in =/wm=: =gui/session/={=p9settings=,
+  =p9notify=, =p9session=}. The lock: =gui/p9wm/lock.go=, =gui/session/p9auth=.
+  =gui/session/p9run= starts it all on a VT.
+- =gui/tools/p9mcp=: the MCP server, a client of the =/wm= files.
+- =gui/p9wm/wm/draw.c=, =sock.c=, =p9p-*=: devdraw server; plan9port's devdraw
   vendored (MIT), single-threaded, replies queued per client.
-- =wm/gpu.c=: GBM, EGL, GLES 3: textures, targets, drawing. =core.c='s =fill=,
+- =gui/p9wm/wm/gpu.c=: GBM, EGL, GLES 3: textures, targets, drawing. =core.c='s =fill=,
   =blitpix=, =blittex= go there or to pixman (=ongpu=); =core_paint= draws into
   a KMS buffer, other backends read the picture back (=paintback=).
   p9wl's "Trees" (p9wl.c) and =Buf= / =Part= (core.c): dmabufs and who has them.
+- =gui/session/p9desk=: a desktop in a window of another machine: =near= and =far=
+  in =main.go=, =sound.go=. =gui/p9wm/wm/win.c=: its backend, on =p9win.c= (a link to
+  =gui/ports/='s). =allkeys= in =core.c=: a window that has the bindings' keys.
 - Backends: =headless.c=, =nested.c= (tag =nested=; Wayland, xdg-shell
   files generated by build.sh), =kms.c= (libseat, atomic KMS; per output:
   GPU or dumb buffers, damage, flips; udev hotplug; libinput, xkbcommon).
 
 * Pitfalls
 
+- gopher-lua (p9ui) gets =t[#t + 1], x = x, y= wrong: x is already y. One at a time.
 - plan9port headers rename libc names (listen, bind, ...) and clash with
   =Menu=, =font=, =menuhit=: socket code lives in =sock.c=; core names
   are =winraise=, =Menumode=, =menufont=, =itemat=. Link =-lmux=.
@@ -87,22 +101,26 @@ and tests: =NEXT.org=. Design: =doc/DESIGN.org=.
 - A program from =&= or nohup ignores signals, and so do its children: p9d
   catches them for rcpu's sake.
 - An import waits for the far machine at each step, so count the round trips
-  (=p9d -v=), not the bytes: =dev/remote= clunks its own fids without waiting
+  (=p9d -v=), not the bytes: =9p/dev/remote= clunks its own fids without waiting
   (=Forget=) and passes on a walk's qid (=srv9p.Qider=).
 - rcpu: a read of a device of ours (=/mnt/term/wm/mouse=) that is given up there
   stays here until something comes.
 
+- An =rfork= in an =rfork= keeps =/srv= as it is, whatever =$P9SRV= says: p9desk binds
+  its own there.
+
 * Decisions
 
-- 2026-12-23: ember is called warren (Glenda's rooms), with a dark look by
-  default: a dark blue for what has the focus, and for nothing else.
-- 2026-12-23: warren is the default policy, and dwl (the default since 12-21) is
-  gone: warren does what it did, but for windows on several tags, "view all" and several masters. rio stays built in.
+- 2026-12-23: folders are two halves, =9p/= and =gui/= (were =cmd/=, =wm/=, =dev/=,
+  =contrib/= and more at the top); headless only, tty2 untried since.
+- 2026-12-23: warren (Glenda's rooms) is the default policy, with a dark look:
+  a dark blue for what has the focus, and for nothing else. No windows on
+  several tags, no "view all", no several masters. rio stays built in.
 - 2026-12-21: policy language is Lua 5.4, embedded (not a separate
   process on /wm/event): gestures need answers within one mouse event.
 - 2026-12-21: licence is MIT or public domain; reuse permissive open-source
   code only (plan9port, pixman, wayland, xkbcommon, libdrm, libseat,
   libinput, Lua: MIT; eudev's libudev LGPL, linked dynamically).
-- 2026-12-21: devdraw reuses plan9port's own code, vendored in =wm/p9p-*=.
+- 2026-12-21: devdraw reuses plan9port's own code, vendored in =gui/p9wm/wm/p9p-*=.
 - 2026-12-21: p9wm is the priority, ahead of import and export.
 - 2026-12-21: develop nested in the Wayland desktop first, KMS after.

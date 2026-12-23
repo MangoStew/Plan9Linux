@@ -17,7 +17,7 @@ package main
 //     reuses member 1 of existing union 3 (so a union can be re-derived
 //     without re-opening covered directories).
 //   {"op":"serve"} + a socket connected to another 9P server
-//     -> a 9P socket fd serving the same tree (dev/remote). p9mountd only
+//     -> a 9P socket fd serving the same tree (9p/dev/remote). p9mountd only
 //     mounts what p9d serves; this is how other services (p9wm's wsys) get
 //     mounted. Attach names are passed on.
 //   {"op":"import","host":...,"user":...,"tree":...}
@@ -25,7 +25,8 @@ package main
 //     connection is lost another is made, unless "spec" is true: an attach
 //     name can mean something that happens, as wsys's new does
 //   {"op":"connect","host":...,"user":...,"script":...}
-//     -> the connection itself, on which p9 serves 9P (rcpu, rexport)
+//     -> the connection itself, on which p9 serves 9P (rcpu, rexport);
+//     host "any" is the least busy one of <conf>/cpus (any.go)
 //   {"op":"describe","id":N} -> {"members":[{"path":...,"create":...}]}
 
 import (
@@ -41,12 +42,12 @@ import (
 	"syscall"
 	"time"
 
-	"plan9linux/client9p"
-	"plan9linux/dev/remote"
-	"plan9linux/dev/ufs"
-	"plan9linux/dev/union"
-	"plan9linux/internal/fdmsg"
-	"plan9linux/srv9p"
+	"plan9linux/9p/client9p"
+	"plan9linux/9p/dev/remote"
+	"plan9linux/9p/dev/ufs"
+	"plan9linux/9p/dev/union"
+	"plan9linux/9p/internal/fdmsg"
+	"plan9linux/9p/srv9p"
 )
 
 type memberReq struct {
@@ -181,16 +182,27 @@ func (u *unions) handle(req *ctlReq, fds []int) (ctlReply, []int) {
 		return ctlReply{}, []int{fd}
 	}
 	if req.Op == "connect" {
-		conn, err := u.net.connect(req.Host, req.User, req.Script)
+		var conn net.Conn
+		var err error
+		done := func() {}
+		if req.Host == "any" {
+			conn, done, err = u.net.connectAny(req.User, req.Script)
+		} else {
+			conn, err = u.net.connect(req.Host, req.User, req.Script)
+		}
 		if err != nil {
 			return ctlReply{Err: err.Error()}, nil
 		}
 		ours, peer, err := socketpair("connect")
 		if err != nil {
 			conn.Close()
+			done()
 			return ctlReply{Err: err.Error()}, nil
 		}
-		go join(ours, conn)
+		go func() {
+			join(ours, conn)
+			done()
+		}()
 		return ctlReply{}, []int{peer}
 	}
 	return ctlReply{Err: "unknown op " + strconv.Quote(req.Op)}, nil
@@ -223,11 +235,10 @@ func relay(fd int, lg *log.Logger) (int, error) {
 }
 
 func connOf(fd int) (net.Conn, error) {
-	nfd, err := syscall.Dup(fd)
+	nfd, err := fdmsg.Dup(fd)
 	if err != nil {
 		return nil, err
 	}
-	syscall.CloseOnExec(nfd)
 	uf := os.NewFile(uintptr(nfd), "upstream")
 	defer uf.Close()
 	return net.FileConn(uf)
@@ -312,7 +323,7 @@ func (u *unions) create(req *ctlReq, fds []int) (int, int, error) {
 		var err error
 		switch {
 		case mr.Fd != nil && *mr.Fd >= 0 && *mr.Fd < len(fds):
-			fd, err = syscall.Dup(fds[*mr.Fd])
+			fd, err = fdmsg.Dup(fds[*mr.Fd])
 		case mr.From != nil:
 			u.mu.Lock()
 			src, ok := u.m[mr.From[0]]
@@ -320,7 +331,7 @@ func (u *unions) create(req *ctlReq, fds []int) (int, int, error) {
 			if !ok || mr.From[1] < 0 || mr.From[1] >= len(src) {
 				return fail(fmt.Errorf("no member %d of union %d", mr.From[1], mr.From[0]))
 			}
-			fd, err = syscall.Dup(int(src[mr.From[1]].f.Fd()))
+			fd, err = fdmsg.Dup(int(src[mr.From[1]].f.Fd()))
 		default:
 			return fail(errors.New("member needs fd or from"))
 		}

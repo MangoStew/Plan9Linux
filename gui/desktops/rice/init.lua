@@ -95,6 +95,7 @@ warren.wallpaper = exists(kept and kept:read("l"))
 	or exists(conf .. "/theme/wallpaper") or exists(os.getenv("RICE_WALLPAPER"))
 if kept then kept:close() end
 
+warren.notify = false		-- p9session has it, below
 warren.keys()
 warren.start()
 

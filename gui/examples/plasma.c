@@ -3,7 +3,7 @@
  * frames through a window's files. It needs no library, only /wm:
  * shm to show pictures, window's label. Draws at the monitor's rate and
  * prints that rate at the end.
- *   cc -O2 -o plasma examples/plasma.c
+ *   cc -O2 -o plasma gui/examples/plasma.c
  *   in a terminal of p9wm -ns:  ./plasma
  *   plasma [frames]	stops after so many
  */

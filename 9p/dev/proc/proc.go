@@ -18,9 +18,9 @@ import (
 	"syscall"
 	"time"
 
-	"plan9linux/dev/ufs"
-	"plan9linux/proto"
-	"plan9linux/srv9p"
+	"plan9linux/9p/dev/ufs"
+	"plan9linux/9p/proto"
+	"plan9linux/9p/srv9p"
 )
 
 const (
@@ -136,14 +136,10 @@ func (f *file) Open(ctx context.Context, mode uint8) (srv9p.Handle, error) {
 		return nil, errGone
 	}
 	if f.name == "text" {
-		n, err := ufs.New(fmt.Sprintf("/proc/%d/exe", f.pid))
-		if err != nil {
-			return nil, err
-		}
-		if mode&3 != proto.OREAD && mode&3 != proto.OEXEC {
+		if mode != proto.OREAD && mode != proto.OEXEC {
 			return nil, srv9p.ErrPerm
 		}
-		return n.Open(ctx, mode)
+		return ufs.At(fmt.Sprintf("/proc/%d/exe", f.pid)).Open(ctx, mode)
 	}
 	t := &srv9p.TextFile{Name: f.name, Perm: f.perm}
 	if f.get != nil {

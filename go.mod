@@ -2,7 +2,10 @@ module plan9linux
 
 go 1.27
 
-require golang.org/x/image v0.49.0
+require (
+	github.com/yuin/gopher-lua v1.1.2
+	golang.org/x/image v0.49.0
+)
 
 require (
 	golang.org/x/sys v0.51.0 // indirect

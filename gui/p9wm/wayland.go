@@ -16,7 +16,7 @@ import (
 )
 
 // The Wayland bridge: p9wl, run beside p9wm, connects to the socket the
-// core listens on (wm/ext.c) and prints the display clients should use.
+// core listens on (gui/p9wm/wm/ext.c) and prints the display clients should use.
 
 var (
 	wlMu      sync.Mutex
@@ -102,7 +102,7 @@ func spawn(cmd string) error {
 	if *ns {
 		c = exec.Command("p9", "rfork", "sh", "-c", mountView+cmd)
 	}
-	// a Plan 9 program that it starts, as wmenu does, gets a new window
+	// a Plan 9 program that it starts, as foot may, gets a new window
 	c.Env = append(childEnv(), "wsysid="+*drawname+"/new")
 	if *ns {
 		c.Env = append(c.Env, "wmpass="+newPass(0))

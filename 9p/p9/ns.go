@@ -20,8 +20,8 @@ import (
 	"strings"
 	"syscall"
 
-	"plan9linux/internal/fdmsg"
-	"plan9linux/internal/mountapi"
+	"plan9linux/9p/internal/fdmsg"
+	"plan9linux/9p/internal/mountapi"
 )
 
 const (
@@ -96,7 +96,7 @@ func dialFd(path string) (int, error) {
 		return -1, err
 	}
 	defer f.Close()
-	return syscall.Dup(int(f.Fd()))
+	return fdmsg.Dup(int(f.Fd()))
 }
 
 // kernelMount has p9mountd turn a 9P connection into a detached mount.

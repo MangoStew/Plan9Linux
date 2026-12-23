@@ -13,7 +13,7 @@ ${P9D:-bin/p9d} -srv "$P9SRV" 2>"$T/p9d.log" & P=$!  # P9D: test another p9d bui
 trap 'kill $P 2>/dev/null; rm -rf "$T"' EXIT
 sleep 0.5
 
-timeout 60 bin/rfork bash -c '
+timeout 60 bin/9/rfork bash -c '
 pass=0 fail=0
 check() { d=$1; shift; if out=$("$@" 2>&1); then pass=$((pass+1)); echo "PASS $d"; else fail=$((fail+1)); echo "FAIL $d: $out"; fi; }
 
@@ -22,8 +22,8 @@ check "mount /srv/net on /net" p9 mount /srv/net /net
 check "ls /net"                sh -c "[ \"\$(ls /net | tr \"\\n\" \" \")\" = \"cs dns tcp udp \" ]"
 
 check "local httpd + hget, files only" sh -c "
-	examples/httpd-once 8099 \"hello from /net\" 2>/dev/null & sleep 0.3
-	timeout 5 examples/hget 127.0.0.1!8099 / 2>/dev/null | grep -q \"hello from /net\""
+	9p/examples/httpd-once 8099 \"hello from /net\" 2>/dev/null & sleep 0.3
+	timeout 5 9p/examples/hget 127.0.0.1!8099 / 2>/dev/null | grep -q \"hello from /net\""
 check "short reads: read() returns what arrived" sh -c "
 	exec 3<>/net/tcp/clone; read -r n <&3 || true; printf \"announce 127.0.0.1!8098\" >&3
 	( exec 4<>/net/tcp/clone; read -r m <&4 || true; printf \"connect 127.0.0.1!8098\" >&4
@@ -49,7 +49,7 @@ check "udp echo through files" sh -c "
 	[ \"\$(timeout 5 dd bs=1500 count=1 status=none </net/udp/\$s/data)\" = ping ]"
 if [ -n "'"$INTERNET"'" ]; then
 	check "dns example.com ip" sh -c "exec 3<>/net/dns; printf \"example.com ip\" >&3; timeout 5 cat <&3 | grep -q \"^example.com ip\""
-	check "hget example.com (internet)" sh -c "timeout 15 examples/hget example.com / 2>/dev/null | grep -q \"Example Domain\""
+	check "hget example.com (internet)" sh -c "timeout 15 9p/examples/hget example.com / 2>/dev/null | grep -q \"Example Domain\""
 fi
 echo "inside: $pass passed, $fail failed"; exit $fail'
 r=$?
