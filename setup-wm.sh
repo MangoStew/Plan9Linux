@@ -7,6 +7,7 @@
 #   ./setup-wm.sh                ask, then do it
 #   ./setup-wm.sh --check        only say what is there and what is missing
 #   ./setup-wm.sh --yes          don't ask: the defaults, and the options below
+#   ./setup-wm.sh --reinstall    remove p9wm first, and build it all again
 #   ./setup-wm.sh --uninstall    remove p9wm, leaving the tools
 #
 #   --parts LIST    terminal,x,lock,xfce,rice; or none
@@ -29,7 +30,7 @@ cd "$(dirname "$0")"
 self=$PWD/setup-wm.sh
 . ./install-lib.sh
 
-init= user= prefix=/usr/local destdir= mode=install stage= prebuilt= yes=
+init= user= prefix=/usr/local destdir= mode=install stage= prebuilt= reinstall= yes=
 parts= asked= seat= udev=ask pkgs= extra=
 plan9=${PLAN9:-} p9src=	# plan9port: where it is or goes, and our build of it if any
 while [ $# -gt 0 ]; do
@@ -49,6 +50,7 @@ while [ $# -gt 0 ]; do
 	--yes|-y) yes=1;;
 	--build-only) mode=build;;
 	--prebuilt) prebuilt=1;;
+	--reinstall) reinstall=1;;
 	--uninstall) mode=uninstall;;
 	-h|--help) usage; exit 0;;
 	*) die "unknown option $1 (see --help)";;
@@ -355,6 +357,7 @@ build() {
 	p9build=${p9src:-$plan9}
 	step "Building p9wm and what goes with it"
 	mkdir -p out
+	[ -z "$reinstall" ] || (cd out && rm -f $wm_programs)
 	CGO_ENABLED=0 GOTOOLCHAIN=local "$go" build -trimpath -o out/ \
 		./cmd/p9msg ./cmd/p9panel ./cmd/p9menu ./cmd/p9session ./cmd/p9settings ./cmd/p9notify ./cmd/p9mcp
 	CGO_ENABLED=1 CGO_CFLAGS="-I$p9build/include -O2" CGO_LDFLAGS="-L$p9build/lib" \
@@ -415,7 +418,7 @@ enable_service() {	# start NAME now and at boot
 	sysv)
 		! have update-rc.d || update-rc.d "$1" defaults
 		"/etc/init.d/$1" start;;
-	dinit) dinitctl enable "$1";;
+	dinit) dinit_enable "$1";;
 	runit) runit_dirs; ln -sfn "$sv/$1" "$enabled/$1";;
 	esac
 }
@@ -466,6 +469,7 @@ packages)
 	for p in $extra; do add_packages "$p" || have_package "$p" || warn "no package $p"; done
 	exit;;
 install) install_files; setup_system; exit;;
+reinstall) step "Removing p9wm from $bin"; remove_wm; install_files; setup_system; exit;;
 uninstall) step "Removing p9wm from $bin"; remove_wm; exit;;
 '') ;;
 *) die "unknown stage $stage";;
@@ -509,8 +513,9 @@ fi
 if [ $mode = build ]; then say "Built in out/"; exit; fi
 if [ -n "$destdir" ]; then install_files; exit; fi
 
-root_stage install
+root_stage ${reinstall:+re}install
 step "Done"
+! pgrep -x p9wm >/dev/null 2>&1 || say "The p9wm that is running is still the old one: quit it (Ctrl-Alt-Backspace) and start it again."
 [ "$seat$udev" = noneno ] || say "Log out and in again first (if it doesn't start then: reboot)."
 say "On a text console (Ctrl-Alt-F2), run p9run. Ctrl-Alt-Backspace quits."
 ! wants xfce || say "With XFCE: p9xfce"

@@ -3,12 +3,14 @@
 go_version=1.27.5
 go_sum_amd64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 links="rfork newns bind mount import rexport rcpu unmount ns"
-wm_programs="p9wm p9wl p9way p9run p9msg p9session p9settings p9notify p9mcp p9auth p9xfce p9rice"
+wm_programs="p9wm p9wl p9way p9run p9msg p9panel p9menu p9session p9settings p9notify p9mcp p9auth p9xfce p9rice"
 
 say() { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
-die() { printf '%s: %s\n' "$(basename "$self")" "$*" >&2; exit 1; }
+die() { printf '%s: %s\n' "$(basename "$self")" "$*" >&2; trap - EXIT; exit 1; }
+# set -e ends a script without a word. (With $stage, who called says it.)
+trap 'r=$?; [ $r = 0 ] || [ -n "$stage" ] || printf "%s: stopped by the error above; what comes after it was not done\n" "$(basename "$self")" >&2' EXIT
 have() { command -v "$1" >/dev/null 2>&1; }
 usage() { sed -n '2,/^set -eu/{/^set -eu/d;s/^# \{0,1\}//;p;}' "$self"; }
 
@@ -101,6 +103,11 @@ join_group() {	# join_group USER GROUP
 	! id -nG "$1" | tr ' ' '\n' | grep -qx "$2" || return 0
 	if have usermod; then usermod -aG "$2" "$1"; else addgroup "$1" "$2"; fi
 	say "$1 is now in group $2"
+}
+
+dinit_enable() {	# start NAME now and at boot. dinitctl fails if it is enabled already
+	if out=$(LC_ALL=C dinitctl enable "$1" 2>&1); then say "$out"; return; fi
+	case $out in *"already enabled"*) dinitctl start "$1";; *) say "$out" >&2; return 1;; esac
 }
 
 runit_dirs() {	# sets sv, enabled

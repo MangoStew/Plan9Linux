@@ -6,6 +6,9 @@
 #   ./install.sh                 that; it needs no compiler, and Go it can get itself
 #   ./install.sh --wm            and then ./setup-wm.sh, which adds p9wm:
 #                                it asks what you want, and gets what is missing
+#   ./install.sh --reinstall     remove what is installed, and build and install
+#                                it all again; with --wm p9wm too. Settings,
+#                                packages and plan9port stay
 #   ./install.sh --uninstall     remove what these two scripts installed
 #
 #   --init NAME     systemd, openrc, runit, dinit, sysv or none
@@ -27,7 +30,7 @@ cd "$(dirname "$0")"
 self=$PWD/install.sh
 . ./install-lib.sh
 
-wm= init= user= prefix=/usr/local destdir= mode=install stage= prebuilt=
+wm= init= user= prefix=/usr/local destdir= mode=install stage= prebuilt= reinstall=
 yes= parts= seat= noudev=
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -44,6 +47,7 @@ while [ $# -gt 0 ]; do
 	--no-udev) noudev=1;;
 	--build-only) mode=build;;
 	--prebuilt) prebuilt=1;;
+	--reinstall) reinstall=1;;
 	--uninstall) mode=uninstall;;
 	-h|--help) usage; exit 0;;
 	*) die "unknown option $1 (see --help)";;
@@ -63,6 +67,7 @@ build_tools() {
 	find_go
 	step "Building p9, p9d, p9mountd"
 	mkdir -p out
+	[ -z "$reinstall" ] || rm -f out/p9 out/p9d out/p9mountd
 	CGO_ENABLED=0 GOTOOLCHAIN=local "$go" build -trimpath -o out/ ./cmd/p9 ./cmd/p9d ./cmd/p9mountd
 }
 
@@ -122,8 +127,10 @@ start_service() {
 		fi
 		/etc/init.d/p9mountd restart;;
 	dinit)
-		dinitctl enable p9mountd
-		dinitctl restart p9mountd 2>/dev/null || dinitctl start p9mountd;;
+		# stopped first, or it may not take a changed service file
+		dinitctl stop p9mountd >/dev/null 2>&1 || true
+		dinitctl reload p9mountd >/dev/null 2>&1 || true
+		dinit_enable p9mountd;;
 	runit)
 		runit_dirs
 		ln -sfn "$sv/p9mountd" "$enabled/p9mountd"
@@ -180,7 +187,7 @@ check() {	# as the user, with the new group: mount /net and list it
 	fi
 }
 
-uninstall() {
+remove_tools() {
 	step "Removing Plan9Linux from $bin"
 	case $init in
 	systemd) systemctl disable --now p9mountd 2>/dev/null || true;;
@@ -199,6 +206,10 @@ uninstall() {
 	for l in $links; do rm -f "$bin/9/$l"; done
 	rmdir "$bin/9" 2>/dev/null || true
 	for f in p9 p9d p9mountd; do rm -f "$bin/$f"; done
+}
+
+uninstall() {
+	remove_tools
 	remove_wm
 	say "Left in place: group p9, packages from your distribution, and $prefix/plan9 if setup-wm.sh built it."
 }
@@ -207,7 +218,8 @@ uninstall() {
 
 case $stage in
 uninstall) uninstall; exit;;
-install)
+install|reinstall)
+	[ $stage = install ] || remove_tools
 	install_files
 	service_files
 	add_group
@@ -249,6 +261,7 @@ wm() {	# go on with setup-wm.sh, if asked for
 	set -- --init "$init" --user "$user" --prefix "$prefix"
 	[ $mode != build ] || set -- "$@" --build-only
 	[ -z "$prebuilt" ] || set -- "$@" --prebuilt
+	[ -z "$reinstall" ] || set -- "$@" --reinstall
 	[ -z "$destdir" ] || set -- "$@" --destdir "$destdir"
 	[ -z "$yes" ] || set -- "$@" --yes
 	[ -z "$parts" ] || set -- "$@" --parts "$parts"
@@ -264,7 +277,7 @@ fi
 if [ $mode = build ]; then say "Built in out/"; wm; fi
 if [ -n "$destdir" ]; then install_files; service_files; wm; fi
 
-root_stage install
+root_stage ${reinstall:+re}install
 cat <<-X
 
 	Installed. Log out and in again (for group p9), then:

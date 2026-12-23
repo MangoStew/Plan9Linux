@@ -28,6 +28,7 @@ mount =/net=, uninstall) passed in VMs of Ubuntu 24.04 (systemd) and Alpine
 ./setup-wm.sh             # adds p9wm: asks what you want, gets what is missing
 ./install.sh --wm         # the one, then the other
 ./setup-wm.sh --check     # only says what is there and what is missing
+./install.sh --wm --reinstall # removes what is installed, builds and installs it again
 ./setup-wm.sh --uninstall # p9wm; ./install.sh --uninstall: everything
 #+end_example
 
