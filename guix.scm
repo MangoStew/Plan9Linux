@@ -54,7 +54,7 @@
           (lambda* (#:key import-path #:allow-other-keys)
             (with-directory-excursion (string-append "src/" import-path)
               (setenv "CGO_ENABLED" "0")
-              (invoke "go" "install" "-trimpath" "./cmd/p9mcp" "./cmd/p9msg")
+              (invoke "go" "install" "-trimpath" "./cmd/p9mcp" "./cmd/p9msg" "./cmd/p9settings" "./cmd/p9notify" "./cmd/p9session")
               ;; p9wm: cgo, linking plan9port's libraries; KMS and
               ;; headless backends (nested is for development only).
               (let ((plan9 #$(file-append plan9port "/plan9")))
@@ -64,6 +64,7 @@
                 (invoke "go" "install" "-trimpath" "./cmd/p9wm")
                 (invoke "sh" "p9wl/build.sh" "p9wl/p9wl")
                 (invoke "sh" "ports/build.sh" "ports/p9way")
+                (invoke "sh" "auth/build.sh" "auth/p9auth")
                 (setenv "CGO_ENABLED" "0")))))
         (replace 'check
           (lambda* (#:key tests? import-path #:allow-other-keys)
@@ -80,6 +81,7 @@
                       '("p9" "p9d" "p9mountd" "9"))
             (install-file "src/plan9linux/p9wl/p9wl" (string-append #$output "/bin"))
             (install-file "src/plan9linux/ports/p9way" (string-append #$output "/bin"))
+            (install-file "src/plan9linux/auth/p9auth" (string-append #$output "/bin"))
             ;; p9run: starts p9d and p9wm on a VT (see run.sh)
             (let ((run (string-append #$output "/bin/p9run")))
               (copy-file "src/plan9linux/etc/p9run" run)
@@ -92,7 +94,7 @@
                                             #$(file-append xorg-server-xwayland "/bin"))))
               (chmod run #o555)))))))
   (native-inputs (list pkg-config wayland wayland-protocols wlr-protocols))
-  (inputs (list plan9linux-tools plan9port pixman lua-5.4 libdrm mesa libseat libinput eudev libxkbcommon
+  (inputs (list plan9linux-tools plan9port linux-pam pixman lua-5.4 libdrm mesa libseat libinput eudev libxkbcommon
                 wayland foot wmenu xwayland-satellite xorg-server-xwayland))
   (home-page "https://example.invalid/plan9linux")
   (synopsis "Plan 9 namespaces and file servers on top of Linux")

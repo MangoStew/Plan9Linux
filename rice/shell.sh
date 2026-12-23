@@ -7,7 +7,7 @@ if command -v flock >/dev/null; then
 	flock -n 9 || exit 0
 fi
 export QT_QPA_PLATFORM=wayland QT_WAYLAND_DISABLE_WINDOWDECORATION=1
-if command -v quickshell >/dev/null; then
-	exec quickshell -p "$here/shell"
-fi
-exec guix shell quickshell qtwayland -- quickshell -p "$here/shell"
+shell="quickshell -p '$here/shell'"
+command -v quickshell >/dev/null || shell="guix shell quickshell qtwayland -- $shell"
+# /wm/session keeps them running, and what is in ~/.config/p9wm/session/run
+exec p9session p9settings p9notify "$shell"

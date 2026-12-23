@@ -20,7 +20,12 @@ To have it always, make `~/.config/p9wm/init.lua` one line:
 
 **As a login session**, for a user with none of this at home: `rice.scm`
 builds `p9rice`, which brings Quickshell, the fonts, a wallpaper and a
-palette, and starts `p9run`. A session bus too, if there is none.
+palette, and starts `p9run`. A session bus too, if there is none. Its `#:home` links
+configs into that user's home, leaving files of their own alone.
+
+**Colours and wallpaper** can be changed while it runs, and are kept:
+`p9msg -w settings/colors accent=5891d5`, `p9msg -w settings/wallpaper FILE`;
+`reset` for the theme's again. New terminals follow; open ones don't.
 
 | Keys (super-) | |
 |---|---|
@@ -31,6 +36,7 @@ palette, and starts `p9run`. A session bus too, if there is none.
 | space, t w m f | next layout; dwindle, master, monocle, float |
 | e, shift-space, shift-c | fullscreen, float, close |
 | button 1, 3 | move, resize |
+| shift-l | lock the screen |
 | shift-r, shift-q | reload, quit |
 
 `init.lua` holds the look and the settings; `shell/*.qml` the shell, which

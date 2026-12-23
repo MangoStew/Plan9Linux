@@ -1,5 +1,6 @@
 pragma Singleton
-// Colours: ~/.config/theme/current.sh (key=RRGGBB) over these defaults.
+// Colours: ~/.config/theme/current.sh (key=RRGGBB) over these defaults, and
+// over that what /wm/settings says (p9settings); the wallpaper likewise.
 import Quickshell
 import Quickshell.Io
 import QtQuick
@@ -23,6 +24,17 @@ Singleton {
 	readonly property string font: "Iosevka Term"
 	readonly property string icons: "Symbols Nerd Font"
 
+	property string wallpaper: Quickshell.env("RICE_WALLPAPER") || Quickshell.env("HOME") + "/.config/theme/wallpaper"
+
+	function take(text) {
+		const t = Object.assign({}, root.c)
+		for (const l of String(text).split("\n")) {
+			const m = l.match(/^(\w+)=([0-9a-fA-F]{6})$/)
+			if (m) t[m[1]] = m[2]
+		}
+		root.c = t
+	}
+
 	FileView {
 		id: file
 		property string fallback: Quickshell.env("RICE_PALETTE") ?? ""
@@ -31,12 +43,27 @@ Singleton {
 		printErrors: false
 		onFileChanged: reload()
 		onLoaded: {
-			const t = Object.assign({}, root.c)
-			for (const l of String(text()).split("\n")) {
-				const m = l.match(/^(\w+)=([0-9a-fA-F]{6})$/)
-				if (m) t[m[1]] = m[2]
-			}
-			root.c = t
+			root.take(text())
+			if (settings.running) colors.running = true	// what is set there comes first
 		}
+	}
+
+	Follow {	// p9settings names what it has, then what changes
+		id: settings
+		file: "settings/event"
+		onLine: name => {
+			if (name === "colors") colors.running = true
+			else if (name === "wallpaper") wall.running = true
+		}
+	}
+	Process {
+		id: colors
+		command: ["p9msg", "-r", "settings/colors"]
+		stdout: StdioCollector { onStreamFinished: root.take(text) }
+	}
+	Process {
+		id: wall
+		command: ["p9msg", "-r", "settings/wallpaper"]
+		stdout: StdioCollector { onStreamFinished: if (text.trim()) root.wallpaper = text.trim() }
 	}
 }

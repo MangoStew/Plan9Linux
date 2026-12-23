@@ -1,15 +1,25 @@
 -- The honeycomb rice: ember, with the colours of ~/.config/theme if there
--- are any, and the Quickshell shell beside this file. See README.md.
+-- are any, then those written to /wm/settings/colors (p9settings), and the
+-- Quickshell shell beside this file. See README.md.
 local here = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or "."
+local ember = require "ember"
 
 local c = {	-- the default palette
 	accent = "d4a017", border = "444444", bg = "222222", fg = "eeeeee",
 }
 local home = os.getenv("HOME") or ""
-local f = io.open(home .. "/.config/theme/current.sh") or io.open(os.getenv("RICE_PALETTE") or "")
-if f then
-	for k, v in f:read("a"):gmatch("([%w_]+)=(%x%x%x%x%x%x)") do c[k] = v end
+local conf = os.getenv("XDG_CONFIG_HOME") or home .. "/.config"
+
+local function take(text)
+	local some = false
+	for k, v in text:gmatch("([%w_]+)=(%x%x%x%x%x%x)") do c[k], some = v, true end
+	return some
+end
+local function takefile(f)
+	if not f then return false end
+	local some = take(f:read("a"))
 	f:close()
+	return some
 end
 
 -- The ribbon of the Guix logo: a light gold, folding into the accent.
@@ -20,12 +30,43 @@ local function lighter(hex, by)
 	end))
 end
 
+local own = io.open(conf .. "/foot/foot.ini")
+if own then own:close() end
+
+-- colours the windows, and the terminals to come: foot's own settings say
+-- how those look, until colours are set here (set).
+local function look(set)
+	wm.style{
+		active = { lighter(c.accent, 0.45), c.accent },
+		inactive = c.border .. "b0",
+		background = c.bg,
+		menu = { c.bg, c.accent, c.border },
+	}
+	local term = "foot -o colors-dark.alpha=0.74"
+	local function opt(k, v) if v then term = term .. " -o '" .. k .. "=" .. v .. "'" end end
+	if not own then	-- foot's defaults are small and plain
+		opt("font", "Iosevka Term:size=16,Symbols Nerd Font Mono:size=16")
+		opt("pad", "12x10")
+	end
+	if set or not own then
+		opt("colors-dark.background", c.term_bg)
+		opt("colors-dark.foreground", c.term_fg)
+		for i = 0, 7 do
+			opt("colors-dark.regular" .. i, c["color" .. i])
+			opt("colors-dark.bright" .. i, c["color" .. i + 8])
+		end
+	end
+	ember.term = term
+end
+
+takefile(io.open(conf .. "/theme/current.sh") or io.open(os.getenv("RICE_PALETTE") or ""))
+look(takefile(io.open(conf .. "/p9wm/settings/colors")))
+ember.commands.settings = function(text)	-- p9settings: all the colours
+	if take(text or "") then look(true) end
+end
+
 wm.style{
 	border = 2,
-	active = { lighter(c.accent, 0.45), c.accent },
-	inactive = c.border .. "b0",
-	background = c.bg,
-	menu = { c.bg, c.accent, c.border },
 	radius = 12,
 	shadow = { 28, "00000080", 0, 8 },
 	opacity = { 1, 0.94 },
@@ -35,23 +76,8 @@ wm.style{
 	live = true,
 }
 
-local ember = require "ember"
 ember.gap = 10
 ember.edge = 5
-ember.term = "foot -o colors-dark.alpha=0.74"
-local own = io.open(home .. "/.config/foot/foot.ini")
-if own then own:close()
-else	-- foot's defaults are small and plain
-	local function set(k, v) if v then ember.term = ember.term .. " -o '" .. k .. "=" .. v .. "'" end end
-	set("font", "Iosevka Term:size=16,Symbols Nerd Font Mono:size=16")
-	set("pad", "12x10")
-	set("colors-dark.background", c.term_bg)
-	set("colors-dark.foreground", c.term_fg)
-	for i = 0, 7 do
-		set("colors-dark.regular" .. i, c["color" .. i])
-		set("colors-dark.bright" .. i, c["color" .. i + 8])
-	end
-end
 ember.menu = function() wm.tell("launcher") end
 ember.keys()
 ember.start()

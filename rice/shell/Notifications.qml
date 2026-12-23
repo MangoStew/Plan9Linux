@@ -1,4 +1,5 @@
-// Notifications, under the bar at the right. A click dismisses one.
+// Notifications, under the bar at the right: those of /wm/notify (p9notify),
+// and those that programs send by D-Bus.
 import Quickshell
 import Quickshell.Services.Notifications
 import Quickshell.Wayland
@@ -6,8 +7,10 @@ import QtQuick
 
 PanelWindow {
 	id: root
+	readonly property int most: 6	// of each at a time; the oldest first
+	property var notes: []
 	screen: Quickshell.screens.find(s => s.name === Wm.state.monitor) ?? Quickshell.screens[0]
-	visible: server.trackedNotifications.values.length > 0
+	visible: notes.length + server.trackedNotifications.values.length > 0
 	anchors { top: true; right: true }
 	margins { top: 8; right: 10 }
 	implicitWidth: 380
@@ -15,6 +18,18 @@ PanelWindow {
 	color: "transparent"
 	WlrLayershell.namespace: "notifications"
 
+	Follow {
+		file: "notify/event"
+		onLine: text => {
+			if (text.startsWith("new ")) {
+				try { root.notes = [...root.notes, JSON.parse(text.slice(4))] } catch (e) { }
+			} else if (text.startsWith("gone ")) {
+				const id = Number(text.slice(5))
+				root.notes = root.notes.filter(n => n.id !== id)
+			}
+		}
+		onLost: root.notes = []
+	}
 	NotificationServer {
 		id: server
 		bodySupported: true
@@ -25,44 +40,28 @@ PanelWindow {
 		width: parent.width
 		spacing: 8
 		Repeater {
+			model: root.notes.slice(0, root.most)
+			Card {
+				required property var modelData
+				width: column.width
+				title: modelData.title
+				body: modelData.body
+				urgent: modelData.urgent
+				onDismissed: Quickshell.execDetached(["p9msg", "-w", "notify/ctl", "dismiss " + modelData.id])
+			}
+		}
+		Repeater {
 			model: server.trackedNotifications
-			Rectangle {
+			Card {
 				id: card
 				required property var modelData
-				readonly property bool critical: modelData.urgency === NotificationUrgency.Critical
 				width: column.width
-				height: text.height + 26
-				radius: 14
-				color: Qt.alpha(Theme.bg, 0.72)
-				border { width: 1; color: critical ? Theme.urgent : Qt.alpha(Theme.fg, 0.12) }
-				Column {
-					id: text
-					x: 18; y: 13
-					width: parent.width - 36
-					spacing: 4
-					Text {
-						width: parent.width
-						text: card.modelData.summary
-						textFormat: Text.PlainText
-						elide: Text.ElideRight
-						color: Theme.fg
-						font { family: Theme.font; pixelSize: 17; weight: Font.DemiBold }
-					}
-					Text {
-						visible: text !== ""
-						width: parent.width
-						text: card.modelData.body
-						textFormat: Text.PlainText
-						wrapMode: Text.Wrap
-						maximumLineCount: 5
-						elide: Text.ElideRight
-						color: Theme.dim
-						font { family: Theme.font; pixelSize: 15 }
-					}
-				}
-				TapHandler { onTapped: card.modelData.dismiss() }
+				title: modelData.summary
+				body: modelData.body
+				urgent: modelData.urgency === NotificationUrgency.Critical
+				onDismissed: modelData.dismiss()
 				Timer {
-					running: !card.critical
+					running: !card.urgent
 					interval: card.modelData.expireTimeout > 0 ? card.modelData.expireTimeout : 6000
 					onTriggered: card.modelData.expire()
 				}

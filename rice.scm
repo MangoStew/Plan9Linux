@@ -3,8 +3,11 @@
 ;;   guix build -f rice.scm
 ;; In a system config (load it, then):
 ;;   (p9-rice #:wallpaper "/file.png" #:palette "/colours.sh")
+;; #:home is a list of (NAME SOURCE): SOURCE, a file or a directory, is linked
+;; as ~/NAME, file by file. A file there that isn't such a link is left alone.
 ;; A palette is key=RRGGBB lines; what is in ~/.config/theme comes first.
 (use-modules (guix gexp)
+             (srfi srfi-1)
              (gnu packages bash)
              (gnu packages fontutils)
              (gnu packages fonts)
@@ -16,7 +19,7 @@
 
 (define %rice-p9wm (load (string-append %rice-dir "/guix.scm")))
 
-(define* (p9-rice #:key wallpaper palette)
+(define* (p9-rice #:key wallpaper palette (home '()))
   (computed-file "p9wm-rice"
     (with-imported-modules '((guix build utils))
       #~(begin
@@ -50,7 +53,22 @@
               (lambda (port)
                 (format port "#!~a/bin/sh
 # p9run with the rice; the arguments are p9run's. From rice.scm.
-theme=${XDG_CONFIG_HOME:-$HOME/.config}/theme
+give() {	# NAME SOURCE: link the files of SOURCE in as ~~/NAME
+	[ -e \"$2\" ] || return
+	find -L \"$2\" -type f | while IFS= read -r f; do
+		to=$HOME/$1${f#\"$2\"}
+		if [ -L \"$to\" ]; then
+			case $(readlink \"$to\") in
+			/gnu/store/*|/var/guix/profiles/*) ;;
+			*) continue ;;
+			esac
+		elif [ -e \"$to\" ]; then
+			cmp -s \"$to\" \"/etc/skel/$1\" || continue	# as Guix made it
+		fi
+		mkdir -p \"$(dirname \"$to\")\" && ln -sfn \"$f\" \"$to\"
+	done
+}
+~atheme=${XDG_CONFIG_HOME:-$HOME/.config}/theme
 [ -e \"$theme/current.sh\" ] || export RICE_PALETTE=\"~a\"
 [ -e \"$theme/wallpaper\" ] || export RICE_WALLPAPER=\"~a\"
 [ -n \"$FONTCONFIG_FILE\" ] || export FONTCONFIG_FILE=~a
@@ -58,6 +76,10 @@ export PATH=\"$PATH:~a/bin:~a/bin\"
 [ -n \"$DBUS_SESSION_BUS_ADDRESS\" ] || bus=\"~a/bin/dbus-run-session --dbus-daemon=~a/bin/dbus-daemon --\"
 exec $bus \"${P9RUN:-~a/bin/p9run}\" -init ~a/init.lua \"$@\"~%"
                         #$bash-minimal
+                        (string-append
+                         #$@(append-map (lambda (h)
+                                          (list "give '" (car h) "' '" (cadr h) "'\n"))
+                                        home))
                         (put #$(and palette (local-file palette "palette.sh")) "palette.sh")
                         (put #$(and wallpaper (local-file wallpaper "wallpaper")) "wallpaper")
                         fonts #$quickshell #$util-linux #$dbus #$dbus

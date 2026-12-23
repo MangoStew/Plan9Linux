@@ -17,7 +17,7 @@ PanelWindow {
 		height: root.height * 1.06
 		y: -(height - root.height) / 2
 		x: -spare * (Wm.monitor(root.screen?.name ?? "").workspace - 1) / 8
-		source: "file://" + (Quickshell.env("RICE_WALLPAPER") || Quickshell.env("HOME") + "/.config/theme/wallpaper")
+		source: "file://" + Theme.wallpaper
 		fillMode: Image.PreserveAspectCrop
 		asynchronous: true
 		opacity: status === Image.Ready ? 1 : 0
