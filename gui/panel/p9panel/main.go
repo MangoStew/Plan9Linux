@@ -39,6 +39,7 @@ import (
 	_ "image/png"
 	"log"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -353,5 +354,7 @@ func show(p *panel.Panel, name string) error {
 	}
 	c.Clear(color.Black)
 	c.Cover(m, c.Bounds())
+	m, data = nil, nil
+	debug.FreeOSMemory() // it may be long until the next
 	return p.Show()
 }

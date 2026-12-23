@@ -225,7 +225,9 @@ func (c *Canvas) Border(r image.Rectangle, rad, w float32, k color.Color) {
 
 // Image lays m over r, scaled.
 func (c *Canvas) Image(m image.Image, r image.Rectangle) {
-	draw.CatmullRom.Scale(c, r, m, m.Bounds(), draw.Over, nil)
+	if !c.shrink(m, r, m.Bounds()) {
+		draw.CatmullRom.Scale(c, r, m, m.Bounds(), draw.Over, nil)
+	}
 }
 
 // Cover is Image without changing the proportions: r is full, and what of m
@@ -243,7 +245,9 @@ func (c *Canvas) Cover(m image.Image, r image.Rectangle) {
 		b.Min.Y += (b.Dy() - h) / 2
 		b.Max.Y = b.Min.Y + max(h, 1)
 	}
-	draw.CatmullRom.Scale(c, r, m, b, draw.Over, nil)
+	if !c.shrink(m, r, b) {
+		draw.CatmullRom.Scale(c, r, m, b, draw.Over, nil)
+	}
 }
 
 // Text writes s with its baseline at y, and gives the x after it.
