@@ -285,7 +285,7 @@ tty2).
 `spikes/step4-policy.sh`: 28/28; `step3-p9wm.sh`: 33/33 with the stage-1
 behaviour now in `rio.lua`. Guix package builds (lua-5.4 input).
 
-Design (reference: `POLICY.md`):
+Design (reference: `doc/POLICY.md`):
 - The core offers gestures with a callback (menu, sweep, pick) or that
   follow the held buttons (move, edge), and reports events. The policy
   starts them from `wm.onbutton`, key bindings or event hooks.
@@ -457,7 +457,7 @@ where the pointer warp and the monitor placing have their own code (kms.c).
 - `examples/plasma.c`, 792x592, headless: 1295 frames a second, drawing
   included.
 
-SDL (`sdl/`, `sdl.scm`): a video driver of one C file that uses only the
+SDL (`sdl/`, `sdl/guix.scm`): a video driver of one C file that uses only the
 window's files. chocolate-doom, an SDL 2 program from Guix, runs as it is:
 `SDL_DYNAMIC_API` makes it load ours. OpenGL draws on the GPU off screen and
 is read back (sdltest at 600x480: 280 to 1800 frames a second).
@@ -593,3 +593,127 @@ X on a VT, a real microphone, camera or disk.
   take the focus with `unhide`, so such a window stayed hidden (step 10): the
   wctl message `show` brings a window back without the focus, and only one
   that its own program hid.
+
+## Step 18: two machines (2026-12-22)
+
+`step18-two.sh` 30/30, this machine (Guix) and a Fedora 44 one on the same
+network, which had nothing installed: `p9` and `p9d` are copied there. Files,
+`/net` (the connection comes from the other machine's address), `/proc`, `/sd`,
+rcpu and rexport each way, a window on a headless p9wm there, a restart of its
+p9d, and 3 seconds in which it didn't answer. **Not tried**: p9mountd on both
+machines (so rcpu's `/mnt/term` was seen on this one only), 9front.
+
+- The network there carries about 1 MB/s, for ssh too, so it says nothing of our
+  top speed; imports reach the same.
+- Small files were slow: about 22 exchanges with the far machine to make one,
+  since `dev/remote` walks for each operation and waited for each clunk, and
+  `srv9p` asked for a stat to get a qid that the walk had returned. Now the
+  clunks aren't waited for and the qid is used: 50 files made and read
+  in 1.6 s, before 2.6 s.
+  What is left is v9fs, which looks a name up several times to make a file (it
+  caches nothing here, as devices need), and a stat before each open.
+- `install.sh --wm` failed on Fedora 44, after 6 minutes of plan9port: it took
+  `compat-lua-devel`, which is Lua 5.1, for 5.4. It takes `lua-devel` now, and
+  looks for Lua first. Built there with `--build-only`; the installing part
+  (root) hasn't been run there since.
+- The race detector found `client9p` reading its error without the lock.
+
+## Clicks in icecat (2026-12-22)
+
+- Firefox and icecat draw the page in a subsurface over all of their window,
+  with an empty input region, and drop any click that comes on it. p9wl ignored
+  input regions, so every click went there. It keeps them now (`s_input`,
+  `pick`). Reproduced, then fixed, with the real icecat: page and menu. By
+  script: `wltest input` in step 11 (with the sanitizers too).
+  Not done: a click on an overlay (a menu, a bar) outside its input region
+  doesn't pass to what is below, since p9wm finds overlays by rectangle.
+- p9wl puts "p9wl " before a window's title, so labels tell which programs
+  aren't native: Wayland and X ones, and those under `p9way`.
+
+## Services in /wm (2026-12-22)
+
+- p9wm shows the tree on the socket `wm/NAME` as `/wm/NAME`, through
+  `dev/remote`. A service numbers its files as it likes, so their qid paths are
+  moved out of the way of p9wm's.
+- One that doesn't answer is left out after 2 s, and `ls /wm` waits for all at
+  once, so any number of them costs 2 s.
+- One write to `/wm/settings/colors` recolours borders, bar and new terminals;
+  terminals that are open keep theirs.
+
+## Step 21: a window's files against rio's source (2026-12-22)
+
+`step21-rio.sh` 42/42, headless. The reference is the 4th edition's
+`rio/{xfid,wctl,fsys}.c` and `libdraw/init.c`. Found:
+
+- libdraw opens `cursor` to read and write; ours refused that, so no Plan 9
+  program could have changed the pointer.
+- libdraw keeps 4 pixels off each side of the image in `winname`, rio's border,
+  unless its name starts with "noborder". Ours does now: our borders are outside.
+- `mouse` kept its events for the next program that opened it.
+- rio lets one program open `mouse`. We let others open it just to write: on
+  Linux a write waits for a blocked read of the same open file, so SDL has two.
+
+Then against 9front's own source (release 11952: `rio/{xfid,wctl,rio}.c`,
+`libdraw`), now 56/56, headless. It has more than the 4th edition's; added:
+
+- `kbdtap`: what is typed goes to its reader, and what is written is typed;
+  "z" and an id when the window changes. Like rio, 32 messages nobody reads
+  and the keys go to the window again.
+- Attach `none`: `wctl` says "nowindow", takes `new`, and others with `-id`.
+- `rawon` and `holdon` nest; `rawon` ends hold. `-cd 'a b'` takes quotes.
+- `hide` when hidden and `unhide` when not are errors. An attach's `-hide` and
+  `-cd` were ignored.
+- Not copied: `rawoff` without `rawon` is an error there; "window not current"
+  for `resize`.
+
+## 9front in a virtual machine (2026-12-23)
+
+9front 11952, unmodified, in QEMU without a network but for one address that
+led to p9wm's `/srv/wsys`:
+
+    srv tcp!10.0.2.100!564 wm
+    rfork n; mount /srv/wm /mnt/wsys new; bind -b /mnt/wsys /dev; acme
+
+acme, sam, rio with windows in it, mothra, page and colors draw, take the mouse
+and keys, follow resizes, and end when their window is closed. The snarf buffer
+is shared. ktrans on `kbdtap` types Japanese into acme. Only a real Plan 9
+showed these, all fixed:
+
+- Plan 9 has all its mounts on one connection, so a window made by an attach
+  must go with the last file of that attach, not with the connection.
+- Where a button went down was lost if the pointer moved on before the program
+  read it: the move replaced the press.
+- At a resize we took the old image's name away at once. Drawing still on its
+  way there was then refused, and with it the rest of that write. The name now
+  goes when the program lets go of the image.
+- A quick run of resizes gave an `r` each. libdraw then attached several times
+  to the same image, and rio's old windows painted over the new when freed. Now
+  there is one `r`, and another only if the program attached to an old image.
+- draw(3)'s `w` was missing (plan9port has none): page stayed blank.
+
+Not tried: audio, `/dev/kbdtap` with several programs, a slow network.
+
+## Step 22: the screen lock (headless; tty2 untried)
+
+- The core has few doors: `core_mouse`, `core_key`, `core_keycode`,
+  `injectkey`, `render`, `core_scanout`, and `kbdext`/`kbdconn` for the focus.
+  Shut there, no window, overlay, binding or kbdtap has anything while locked.
+- `passwd -S` tells a user, without root, if they have a password at all.
+  Without that check, locking would be for good.
+- pam_exec gives a script no PATH, and takes any failure for a system error.
+- `guix shell -m` went on using its cached profile just after manifest.scm
+  changed; `--rebuild-cache` once.
+
+## Step 23: XFCE (headless; tty2 untried)
+
+`doc/XFCE.md`. XFCE's programs are unmodified. Found on the way:
+
+- libxfce4windowing needs `xdg-output` for a monitor's size: without it the
+  panel makes no surface.
+- xfdesktop 4.20.2 crashes (strlen of NULL) if `wl_output` has a name and no
+  description.
+- xfce4-session on Wayland logs out with `loginctl terminate-session ''`: the
+  session it runs in, whichever that is. Tests need a stub `loginctl`.
+- foot's title bar is a subsurface above its main one: the window geometry may
+  reach outside the surface, and has to be held to all of the tree.
+- foot loses a click that comes in the same millisecond as the pointer.

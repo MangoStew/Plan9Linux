@@ -23,7 +23,7 @@ What we did, as examples:
 | foot | `p9way foot` | Wayland is its design: about 15,000 lines use it |
 | emacs (pgtk) | `p9way emacs` | GTK draws and handles input; that would be a GDK back end |
 
-`guix build -f ports.scm` builds mpv and kitty. Elsewhere, run
+`guix build -f ports/guix.scm` builds mpv and kitty. Elsewhere, run
 `ports/mpv/patch.sh` or `ports/kitty/patch.sh` on the unpacked source and
 build as usual. Outside p9wm both work as they always did.
 

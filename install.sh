@@ -15,7 +15,7 @@
 #   --destdir DIR   only copy the files, under DIR, for making a package
 #
 # On Guix System it installs the Guix package and prints what to add to the
-# system config. What each step does by hand: INSTALL.md.
+# system config. What each step does by hand: doc/INSTALL.md.
 set -eu
 umask 022
 
@@ -243,7 +243,7 @@ install_deps() {
 			libinput-devel eudev-libudev-devel libxkbcommon-devel wayland-devel wayland-protocols
 		extra="wlr-protocols $extra";;
 	*)
-		warn "don't know this distribution's packages; INSTALL.md lists what p9wm needs"
+		warn "don't know this distribution's packages; doc/INSTALL.md lists what p9wm needs"
 		return 0;;
 	esac
 	for p in $extra; do $pkg "$p" || warn "no package $p"; done

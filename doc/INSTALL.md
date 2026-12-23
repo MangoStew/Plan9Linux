@@ -123,7 +123,7 @@ without Wayland. They need an SDL with our driver, but no rebuilding: SDL
 loads another copy of itself when told to. On Guix:
 
 ```sh
-for d in $(guix build -f sdl.scm | grep -v -e -debug); do
+for d in $(guix build -f sdl/guix.scm | grep -v -e -debug); do
 	[ -e $d/lib/libSDL3.so.0 ] && export SDL3_DYNAMIC_API=$d/lib/libSDL3.so.0
 	[ -e $d/lib/libSDL2-2.0.so.0 ] && export SDL_DYNAMIC_API=$d/lib/libSDL2-2.0.so.0
 done
@@ -139,4 +139,4 @@ X as usual.
 
 `p9way foot` runs a Wayland program through the files of the window it is
 started in (`p9wm -ns`). mpv and kitty have ports that need no p9way:
-`guix build -f ports.scm`. See `PORTING.md`.
+`guix build -f ports/guix.scm`. See `PORTING.md`.

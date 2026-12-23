@@ -2,8 +2,8 @@
 
 Plan 9 for Linux: 9P servers, namespaces, and `p9wm`, a window system whose
 interface is files. Read `NEXT.md` first: state, open items, test list, code
-map, pitfalls, decisions. Design is in `README.org`, `PLAN.md`, `RENDER.md`,
-`POLICY.md`; findings are in `spikes/RESULTS.md`.
+map, pitfalls, decisions. Design is in `README.org`, `doc/PLAN.md`, `doc/RENDER.md`,
+`doc/POLICY.md`; findings are in `spikes/RESULTS.md`.
 
 ## Build
 

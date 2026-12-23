@@ -11,7 +11,7 @@ menu holds, where windows go. Lua 5.4 runs inside p9wm, on the core thread.
 3. the built-in `dwl` with its keys (`require("dwl").keys()`)
 
 `require` looks in `~/.config/p9wm/` first, then the built-in modules:
-`rio`, `dwl`, `ember`, `prelude`. `p9wm -module dwl` prints one, to copy and edit.
+`rio`, `dwl`, `ember`, `xfwm`, `prelude`. `p9wm -module dwl` prints one, to copy and edit.
 
 If `init.lua` fails at startup, p9wm logs the error and runs the built-in
 dwl. `echo reload > /wm/ctl` (or `wm.reload()`) loads it again; when the
@@ -78,6 +78,60 @@ they just fade.
 `p9msg do view 3`, `p9msg -r status` and `p9msg -f event` do the other end.
 ember's status is JSON; what it does on request is at `ember.commands`.
 
+## Services: more in /wm
+
+A program that serves 9P on the socket `$P9SRV/wm/NAME` (`/srv/wm/NAME`) has
+its tree in `/wm/NAME`. If it dies the name goes, and nothing else; the next
+one to take the socket replaces it. p9wm attaches with the name `""` for the
+full tree, and `view` for the `/wm` of a window (`p9wm -ns`): refuse names you
+don't know, and give `view` only what any program may have. That is a default,
+not a wall: a program that can open `/srv/wsys` has it all.
+
+`p9settings` is one: `/wm/settings/colors`, `wallpaper` and `event`.
+
+    p9msg -w settings/colors accent=5891d5
+    cat palette.sh >/wm/settings/colors     # with the full tree mounted
+    p9msg -w settings/colors reset
+
+It tells the policy with `do settings KEY=RRGGBB ...`; `rice/init.lua` shows
+what to do with that.
+
+`p9notify` is another: `/wm/notify`. A write to `send` is a notification, its
+first line the heading; one to `urgent` stays until it is dismissed.
+
+    make; echo make is done >/wm/notify/send
+    p9msg -r notify/log                     # what you missed
+
+To show them, read `event` and write `dismiss ID` to `ctl`, as
+`rice/shell/Notifications.qml` does. The `/wm` of a window has `send` and
+`urgent` only. What programs send by D-Bus is shown, but isn't in `log`.
+A new service in Go: package `wmsrv` does all but the files.
+
+`p9session` is `/wm/session`: it keeps the desktop's programs running (its
+arguments, and the lines of `~/.config/p9wm/session/run`), and
+
+    p9msg -w session/ctl lock               # or logout, restart NAME, ...
+    p9msg -r session/programs
+    p9msg -f session/event                  # locked, unlocked
+
+The `/wm` of a window has `state` and `event` only.
+
+### The lock
+
+`wm.lock()` (ember: super-shift-l), or `lock` to `/wm/ctl`. p9wm itself covers
+the screen and keeps all keys and the mouse, so no program that dies opens
+it, and no file unlocks. The password is the user's own, by PAM (service
+`p9wm` if `/etc/pam.d` has it, else `login`) through `p9auth`; run `p9auth;
+echo $?` to try yours. A user without one can't lock. Esc or ctrl-u clears
+what was typed.
+
+`p9run` keeps `~/.local/state/p9/locked` while it is locked. p9wm starts
+locked if that is there: after a crash, and after a reboot with an automatic
+login. Ctrl-Alt-Backspace does nothing meanwhile; Ctrl-Alt-Fn still works, so
+other VTs need logins of their own. If p9wm can't start any more, remove the
+file as root. The lock is against who is at the keyboard, not against the
+user's own programs. Dead keys and Compose don't work in the password.
+
 ## The wm table
 
 Requests (they return the reply, or nil and the error):
@@ -121,6 +175,22 @@ Hooks:
 | `wm.onplace(fn)` | `fn(dx, dy)` returns the outer rectangle for a new window with no rectangle given |
 
 Constants: `wm.B1 B2 B3`, `wm.SHIFT CTL ALT SUPER`.
+
+### A desktop
+
+For taskbars, pagers and programs with their own title bars (`xfwm.lua` does
+all of this). It starts with the first `desk`, and lasts until p9wm ends, even
+if another policy is loaded:
+
+- `wm.req("desk N I")`: there are N workspaces and I is shown. From then on
+  programs draw their own title bars and choose their own size.
+- `wm.req("task ID MAX MIN")`: a window's state, 0 or 1. Send it for each
+  window, and again when it changes.
+- `wm.on("bridge", f)`: p9wl started again and knows nothing; send both again.
+- `wm.on("ask", function(id, what, a, b) end)`: a program, taskbar or pager
+  wants something, and nothing happens unless the policy does it. `what` is
+  `max`, `min`, `full` (a is 0 or 1), `move`, `resize`, `size` (a by b, without
+  the border), `activate`, `close`, or, with id 0, `workspace` (a).
 
 ## /wm/event
 
