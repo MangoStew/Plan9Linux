@@ -1,5 +1,5 @@
 # systemd unit for p9mountd, for distributions other than Guix System.
-# See doc/INSTALL.md. Uses p9mountd and p9d from /usr/local/bin.
+# See doc/INSTALL.org. Uses p9mountd and p9d from /usr/local/bin.
 [Unit]
 Description=9p mounts for users inside their own namespaces (Plan9Linux)
 

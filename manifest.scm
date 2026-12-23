@@ -3,7 +3,7 @@
 ;; Go code is stdlib-only (no module downloads).
 ;; cgo: p9d, p9mountd and p9 build with CGO_ENABLED=0 (static; p9mountd is a
 ;; root daemon). Only cmd/p9wm uses cgo, to link its C core (DRM, EGL/GLES,
-;; libinput, Lua) into Go; see README.org "Build".
+;; libinput, Lua) into Go; see README.md "Build".
 (specifications->manifest
  (list "go@1.27"
        "plan9port"     ; 9p client, 9pfuse, rc: reference 9P2000 client for tests

@@ -1,6 +1,6 @@
 -- The honeycomb rice: ember, with the colours of ~/.config/theme if there
 -- are any, then those written to /wm/settings/colors (p9settings), and the
--- Quickshell shell beside this file. See README.md.
+-- Quickshell shell beside this file. See doc/POLICY.org, "The honeycomb rice".
 local here = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or "."
 local ember = require "ember"
 

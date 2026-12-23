@@ -29,7 +29,7 @@ stop() { kill $P; wait $P 2>/dev/null; rm -f "$T/srv/wsys"; }
 
 # ---- text and cons, in a 9term
 start
-for i in 1 2 3; do	# 9term sometimes dies at startup (NEXT.md, Pitfalls)
+for i in 1 2 3; do	# 9term sometimes dies at startup (NEXT.org, Pitfalls)
 	c new "sh -c 'printf \"\$DISPLAY\" >\$T/display; exec 9term sh'"
 	sleep 1; [ -n "$(wins)" ] && break
 done

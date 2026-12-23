@@ -217,7 +217,7 @@ else
 fi
 
 # over another program: covers it, then gives the window back
-for i in 1 2 3; do	# 9term sometimes dies at startup (NEXT.md, Pitfalls)
+for i in 1 2 3; do	# 9term sometimes dies at startup (NEXT.org, Pitfalls)
 	c new -r 0 0 308 208 9term
 	N=$($W ls win | sort -n | tail -1)
 	waitfor "[ \$($W read win/$N/window | wc -c) -gt 100 ]"; sleep 1

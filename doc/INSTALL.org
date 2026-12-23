@@ -1,0 +1,500 @@
+#+TITLE: Installing
+#+OPTIONS: ^:{}
+
+Two parts, installable separately:
+
+| Part | What | Package |
+|---+---+---|
+| Tools | =p9d=, =p9mountd=, =p9= (=rfork=, =bind=, =mount=, ...): =/net=, namespaces | =guix-tools.scm= (12 MB) |
+| Everything | the tools plus =p9wm=, =p9wl=, =p9run=, =p9mcp= | =guix.scm= (2.2 GB with dependencies) |
+
+Needs Linux on x86_64 (the only CPU tried) with 9p support (=9p=, =9pnet=,
+=9pnet_fd=) and unprivileged user namespaces.
+
+| You have | Do |
+|---+---|
+| Guix System | "Guix System", below |
+| Another distribution | "The scripts", below; or "By hand on other distributions" |
+
+Guix System is in regular use. =install.sh --prebuilt= (install, reinstall,
+mount =/net=, uninstall) passed in VMs of Ubuntu 24.04 (systemd) and Alpine
+3.25 (OpenRC) on 2026-12-22, and =install.sh --wm= in one of Alpine 3.25 on
+2026-12-23. Not tried: runit, dinit, SysV, and =--wm= on the other distributions.
+
+* The scripts
+
+#+begin_example
+./install.sh              # the tools, and p9mountd as a service
+./setup-wm.sh             # adds p9wm: asks what you want, gets what is missing
+./install.sh --wm         # the one, then the other
+./setup-wm.sh --check     # only says what is there and what is missing
+./setup-wm.sh --uninstall # p9wm; ./install.sh --uninstall: everything
+#+end_example
+
+Run it as yourself; it asks for sudo or doas. It builds, installs in
+=/usr/local=, makes the group =p9= with you in it, starts p9mountd, and mounts
+=/net= once as a check. Without Go 1.27 it downloads Go into
+=~/.cache/plan9linux=.
+
+=setup-wm.sh= shows what it will do before it changes anything, and builds
+plan9port if there is none. =--yes= takes the defaults; =--parts= and =--seat=
+answer beforehand.
+
+| It asks about | Default | |
+|---+---+---|
+| terminal and launcher | yes | foot, wmenu |
+| X programs | yes | Xwayland, xwayland-satellite |
+| screen lock | yes | =p9auth=, with PAM |
+| XFCE | no | started with =p9xfce= |
+| the honeycomb rice | no | =p9rice=; only where Quickshell is packaged (Arch, Void) |
+| seatd or elogind | seatd | only if neither, nor systemd, runs |
+| udev | yes | only if none runs, as on a plain Alpine; without it no keyboard or mouse |
+
+|  | Handles |
+|---+---|
+| Init | systemd, OpenRC, runit, dinit, SysV; for others it prints the command to run |
+| Packages for p9wm | Debian, Ubuntu, Fedora, Arch, openSUSE, Alpine, Void and relatives |
+| Guix System | installs the package, prints what the system config needs |
+| Not | NixOS, CPUs other than x86_64 |
+
+For a machine without Go or a network: =./install.sh --build-only= here, copy
+the directory there, then =./install.sh --prebuilt=. =--help= lists the rest.
+
+=setup-wm.sh= also gets wlr-protocols where the distribution has no package of it.
+
+* Guix System
+
+#+begin_example
+git clone https://github.com/MangoStew/Plan9Linux && cd Plan9Linux
+guix package -f guix-tools.scm      # or guix.scm
+#+end_example
+
+The channels must be recent enough to have =go-1.27=; if not, =guix pull=.
+
+Mounting needs the root daemon p9mountd. In the system config:
+
+#+begin_example
+(load "/path/to/Plan9Linux/etc/p9mountd-service.scm")
+;; groups:   (user-group (name "p9") (system? #t))
+;; you:      add "p9" to supplementary-groups
+;; services: add p9mountd-service
+#+end_example
+
+Then =sudo guix system reconfigure ...= and log in again, for the group.
+
+With Guix on another distribution, =guix package -f guix-tools.scm= replaces
+the build in "By hand on other distributions". Then change ~ExecStart=~ in the service to the path
+printed by =readlink -f ~/.guix-profile/bin/p9mountd=.
+
+* Check it
+
+#+begin_example
+p9d &                               # once per login; p9run starts its own
+export PATH="/usr/local/bin/9:$PATH"    # Guix: ~/.guix-profile/bin/9
+rfork sh -c 'mount /srv/net /net && ls /net'
+#+end_example
+
+prints =cs dns tcp udp=. If not:
+
+| Message | Cause |
+|---+---|
+| =p9mountd.sock: connect: permission denied= | not in group =p9=, or not logged in again |
+| =p9mountd.sock: connect: no such file= | p9mountd isn't running |
+| =... must be owned by root= / =must be root-owned= | =p9d= isn't installed as above |
+| =rfork= fails: operation not permitted | user namespaces are restricted (Ubuntu 24.04: the =kernel.apparmor_restrict_unprivileged_userns= sysctl; "The kernel", below) |
+
+* Running p9wm
+
+On a text console (Ctrl-Alt-F2), run =p9run=, or =p9run -ns= to give each
+window its own namespace with =/wm=. Ctrl-Alt-Backspace quits. Logs are in
+=~/.local/state/p9/=.
+
+X programs need =xwayland-satellite= (0.7 or newer) and =Xwayland= in PATH;
+guix.scm brings them.
+
+* Other machines
+
+To use another machine's trees, or offer yours (README.md, "Other
+machines"), make =~/.config/p9/keys=, mode 600, the same on both:
+
+#+begin_example
+key proto=dp9ik dom=home user=glenda !password='a long one'
+#+end_example
+
+On the machine that offers, =~/.config/p9/exports= says what and to whom;
+then start =p9d -listen 'tcp!*!17019'= (open that port in the firewall).
+=p9run= starts its p9d without =-listen=. Nothing is offered unless listed:
+
+| Line in =exports= | Lets that user |
+|---+---|
+| =/net rw USER=, =~/pub ro USER= | use that tree |
+| =cpu rw USER= | run commands (=rcpu=) |
+| =post rw USER= | post services (=rexport=) |
+| =/dev=, =/proc=, =/sd= | have sound, camera and screen; processes; disks |
+
+Sound and camera files need PipeWire's =pw-cat= and =pactl=, and =ffmpeg=, in
+p9d's PATH.
+
+* Who to put in group p9
+
+Treat the group as the security boundary: add only users you would trust to
+make the kernel mount a 9P server of their own. p9mountd's check that the
+server is the real =p9d= looks avoidable by a user's own program (found by
+reading the code, not tested): the check looks at what the socket's creator is
+running now, and that process can hand the socket on and then run =p9d=.
+
+* SDL programs
+
+Games and other SDL programs can use their p9wm window directly (=p9wm -ns=),
+without Wayland. They need an SDL with our driver, but no rebuilding: SDL
+loads another copy of itself when told to. On Guix:
+
+#+begin_src sh
+for d in $(guix build -f sdl/guix.scm | grep -v -e -debug); do
+	[ -e $d/lib/libSDL3.so.0 ] && export SDL3_DYNAMIC_API=$d/lib/libSDL3.so.0
+	[ -e $d/lib/libSDL2-2.0.so.0 ] && export SDL_DYNAMIC_API=$d/lib/libSDL2-2.0.so.0
+done
+chocolate-doom          # it takes over the window it is started in
+#+end_src
+
+Elsewhere: unpack SDL 3.4's source, run =sdl/patch.sh= on it, build it as its
+own INSTALL.md says and set =SDL3_DYNAMIC_API= to the library; for SDL 2
+programs build sdl2-compat too. Outside p9wm the same library uses Wayland or
+X as usual.
+
+* Wayland programs without Wayland
+
+=p9way foot= runs a Wayland program through the files of the window it is
+started in (=p9wm -ns=). mpv and kitty have ports that need no p9way:
+=guix build -f ports/guix.scm=. See =PORTING.org=.
+
+* By hand on other distributions
+
+For any Linux that isn't Guix System, on x86_64. =./install.sh= does all of
+this for you ("The scripts", above); this is the same by hand, for when it fails,
+for packagers, and for distributions it doesn't know.
+
+- *Tools only* (=/net=, namespaces, import and export): part 1. Needs Go and
+  nothing else.
+- *p9wm too* (the window system): parts 1 and 2. Needs a C compiler,
+  plan9port and a dozen libraries.
+
+How far this has been tried: "What has been tried", below.
+
+Get the source:
+
+#+begin_example
+git clone https://github.com/MangoStew/Plan9Linux && cd Plan9Linux
+#+end_example
+
+** Part 1: the tools
+
+*** Go 1.27 or newer
+
+| Distribution | Go |  |
+|---+---+---|
+| Arch, Alpine, Void, openSUSE Tumbleweed | 1.27 | package =go= |
+| Fedora 44, Ubuntu 26.04 | 1.26 | too old |
+| Debian 13 | 1.24 | too old |
+| Ubuntu 24.04 | 1.22 | too old |
+
+(As of 2026-12-22.) Where it is too old, take it from [[https://go.dev/dl/]]:
+
+#+begin_src sh
+curl -LO https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
+echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  go1.27.5.linux-amd64.tar.gz" | sha256sum -c
+mkdir -p ~/.local && tar -C ~/.local -xzf go1.27.5.linux-amd64.tar.gz
+export PATH="$HOME/.local/go/bin:$PATH"
+#+end_src
+
+*** Build and install
+
+In the source directory:
+
+#+begin_src sh
+CGO_ENABLED=0 go build -trimpath -o out/ ./cmd/p9 ./cmd/p9d ./cmd/p9mountd
+
+sudo install -d /usr/local/bin/9
+sudo install -o root -g root -m 755 out/p9 out/p9d out/p9mountd /usr/local/bin/
+for c in rfork newns bind mount import rexport rcpu unmount ns; do
+	sudo ln -sf ../p9 /usr/local/bin/9/$c
+done
+#+end_src
+
+The three programs are static: build them on one machine and copy them to
+another if you like.
+
+p9mountd accepts only a =p9d= that is owned by root, in directories that only
+root can write to. One run from your home directory is refused.
+
+*** The group and the daemon
+
+p9mountd runs as root and does the mounting, for members of the group =p9=.
+Read "Who to put in group p9", above, before adding anyone.
+
+#+begin_src sh
+sudo groupadd --system p9           # Alpine: addgroup -S p9
+sudo usermod -aG p9 "$USER"         # Alpine: addgroup "$USER" p9
+#+end_src
+
+Log out and in again. Then start the daemon, by your init system:
+
+*systemd*
+
+#+begin_src sh
+sudo install -m 644 etc/p9mountd.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now p9mountd
+#+end_src
+
+*OpenRC* (Alpine, Gentoo)
+
+#+begin_src sh
+sudo install -m 755 etc/p9mountd.openrc /etc/init.d/p9mountd
+sudo rc-update add p9mountd default
+sudo rc-service p9mountd start
+#+end_src
+
+*runit* (Void; Artix has =/etc/runit/sv= and =/etc/runit/runsvdir/default=)
+
+#+begin_src sh
+sudo install -D -m 755 etc/p9mountd.runit /etc/sv/p9mountd/run
+sudo ln -s /etc/sv/p9mountd /var/service/
+#+end_src
+
+*dinit*
+
+#+begin_src sh
+sudo install -m 644 etc/p9mountd.dinit /etc/dinit.d/p9mountd
+sudo dinitctl enable p9mountd
+#+end_src
+
+*SysV*: =etc/p9mountd.sysv= goes to =/etc/init.d/p9mountd=, mode 755; then
+=update-rc.d p9mountd defaults= or =chkconfig --add p9mountd=.
+
+*Any other*: have it run =/usr/local/bin/p9mountd -group p9= as root at boot.
+
+*** The kernel
+
+- *9p*: =sudo modprobe -a 9p 9pnet_fd=. If there is no such module, the
+  distribution's kernel was built without 9p, and mounts can't work.
+- *User namespaces*: =unshare -Ur true= should print nothing. If it is
+  refused:
+  - Ubuntu 24.04 and later: AppArmor allows them only to programs with a
+    profile. Make =/etc/apparmor.d/plan9linux-p9=, then
+    =sudo apparmor_parser -r /etc/apparmor.d/plan9linux-p9=. (=unshare= itself
+    is still refused after this; =rfork= isn't.)
+
+    #+begin_example
+    abi <abi/4.0>,
+    include <tunables/global>
+    profile plan9linux-p9 /usr/local/bin/p9 flags=(unconfined) {
+      userns,
+    }
+    #+end_example
+
+  - Elsewhere, whichever of these exists:
+    =sudo sysctl kernel.unprivileged_userns_clone=1 user.max_user_namespaces=10000=
+
+Now see "Check it", above.
+
+** Part 2: p9wm
+
+p9wm links to the system's libraries, so build it on the machine that will run
+it, or on one with the same release of the same distribution.
+
+*** Libraries
+
+*Debian 13, Ubuntu 24.04 and later*
+
+#+begin_src sh
+sudo apt install gcc libc6-dev git ca-certificates pkg-config perl procps \
+	libpixman-1-dev liblua5.4-dev libdrm-dev libgbm-dev libegl-dev libgles-dev \
+	libseat-dev libinput-dev libudev-dev libxkbcommon-dev libwayland-dev \
+	libwayland-bin wayland-protocols foot wmenu xwayland
+#+end_src
+
+*Fedora*
+
+#+begin_src sh
+sudo dnf install gcc git pkgconf-pkg-config perl procps-ng which \
+	pixman-devel lua-devel libdrm-devel mesa-libgbm-devel libglvnd-devel \
+	libseat-devel libinput-devel systemd-devel libxkbcommon-devel wayland-devel \
+	wayland-protocols-devel wlr-protocols-devel \
+	foot wmenu xorg-x11-server-Xwayland xwayland-satellite
+#+end_src
+
+*Arch*
+
+#+begin_src sh
+sudo pacman -S --needed go gcc git pkgconf perl procps-ng which \
+	pixman lua54 libdrm mesa libglvnd seatd libinput systemd-libs libxkbcommon \
+	wayland wayland-protocols wlr-protocols \
+	foot wmenu xorg-xwayland xwayland-satellite
+#+end_src
+
+*openSUSE Tumbleweed*
+
+#+begin_src sh
+sudo zypper install go gcc git pkgconf-pkg-config perl procps which \
+	libpixman-1-0-devel lua54-devel libdrm-devel libgbm-devel Mesa-libEGL-devel \
+	Mesa-libGLESv3-devel seatd-devel libinput-devel systemd-devel \
+	libxkbcommon-devel wayland-devel wayland-protocols-devel \
+	foot wmenu xwayland xwayland-satellite
+#+end_src
+
+*Alpine*
+
+#+begin_src sh
+doas apk add go clang musl-dev linux-headers git perl pkgconf procps-ng \
+	pixman-dev lua5.4-dev libdrm-dev mesa-dev libseat-dev libinput-dev eudev-dev \
+	libxkbcommon-dev wayland-dev wayland-protocols wlr-protocols \
+	foot wmenu xwayland xwayland-satellite
+#+end_src
+
+*Void*
+
+#+begin_src sh
+sudo xbps-install -S go gcc git pkg-config perl procps-ng which \
+	pixman-devel lua54-devel libdrm-devel libgbm-devel libglvnd-devel MesaLib-devel \
+	libseat-devel libinput-devel eudev-libudev-devel libxkbcommon-devel \
+	wayland-devel wayland-protocols \
+	foot wmenu xorg-server-xwayland xwayland-satellite
+#+end_src
+
+*Another one*: a C compiler, git, perl, =which=, =wayland-scanner=, and
+whatever has these pkg-config files:
+
+#+begin_example
+pixman-1 lua-5.4 libdrm gbm egl glesv2 libseat libinput libudev
+xkbcommon wayland-server wayland-protocols wlr-protocols
+#+end_example
+
+The last line of each list is for running, not building: =foot= is the
+terminal, =wmenu= the launcher, the other two are for X programs. Debian and
+Ubuntu have no =xwayland-satellite=: without it X programs don't work, the
+rest does. p9wm also needs logind (any systemd distribution, or elogind) or a
+running =seatd=.
+
+*** Compiler, make, libc
+
+- *Compiler*: gcc or clang. The lists above say =gcc=; =clang= instead does
+  as well. The scripts take the first of =cc=, =clang= and =gcc=; to choose,
+  set =CC= (and =PKG_CONFIG= for the other tool):
+  =CC=clang ./install.sh --wm=. =LDFLAGS= is passed on too.
+- *make*: not needed. For those who like it there is a =Makefile= that any
+  make reads (GNU make, bmake): =all=, =tools=, =p9wl=, =p9way=, =p9auth=,
+  =test=. It builds into =bin/=; =all= wants =PLAN9= set.
+- *libc*: glibc or musl.
+
+*** Two pkg-config files you may have to make
+
+#+begin_src sh
+mkdir -p ~/.local/share/pkgconfig
+export PKG_CONFIG_PATH="$HOME/.local/share/pkgconfig"
+#+end_src
+
+*wlr-protocols*: Debian, Ubuntu, Void and openSUSE don't have it. It is only
+some XML files:
+
+#+begin_src sh
+git clone --depth 1 https://gitlab.freedesktop.org/wlroots/wlr-protocols.git ~/.local/share/wlr-protocols
+cat >"$PKG_CONFIG_PATH/wlr-protocols.pc" <<X
+Name: wlr-protocols
+Description: wlroots protocol files
+Version: 0
+pkgdatadir=$HOME/.local/share/wlr-protocols
+X
+#+end_src
+
+*lua-5.4*: the build asks for that name. Fedora calls it =lua=, Void
+and openSUSE =lua5.4=. If =pkg-config --modversion lua-5.4= fails:
+
+#+begin_src sh
+l=lua           # or lua5.4: the name that yours has. It must be version 5.4
+cat >"$PKG_CONFIG_PATH/lua-5.4.pc" <<X
+Name: lua-5.4
+Description: Lua
+Version: 5.4
+Cflags: $(pkg-config --cflags $l)
+Libs: $(pkg-config --libs $l)
+X
+#+end_src
+
+*** plan9port
+
+p9wm uses its drawing libraries, fonts and programs. Distributions' packages
+often lack the static libraries, so build it, where it will stay (about five
+minutes). This is the version we use:
+
+#+begin_src sh
+export PLAN9=/usr/local/plan9
+sudo install -d -o "$USER" $PLAN9
+git clone https://github.com/9fans/plan9port $PLAN9
+git -C $PLAN9 checkout b379c7cc9dd9a810a9873d444e9742fcad3f5997
+echo 'WSYSTYPE=nowsys' >$PLAN9/LOCAL.config
+(cd $PLAN9 && CC9=${CC:-cc} ./INSTALL)
+ls $PLAN9/lib/libmemdraw.a $PLAN9/bin/9term     # both must be there
+#+end_src
+
+=nowsys= leaves out plan9port's own X11 display driver, whose place p9wm takes.
+Without that line and without the X11 headers, the build stops half way, with
+no =9term= or =acme=, and =INSTALL= still reports success. If you also want to
+use this plan9port under X, install the headers (libX11, libXext, libXt)
+instead.
+
+*** Build and install
+
+In the source directory, with =PLAN9= and =PKG_CONFIG_PATH= set as above:
+
+#+begin_src sh
+export CGO_ENABLED=1 CGO_CFLAGS="-I$PLAN9/include -O2" CGO_LDFLAGS="-L$PLAN9/lib"
+go build -trimpath -o out/ ./cmd/p9wm
+sh p9wl/build.sh out/p9wl
+sh ports/build.sh out/p9way
+sed "s|@PLAN9@|$PLAN9|; s|@FOOT@|/usr|; s|@WLBIN@|/usr/bin|" etc/p9run >out/p9run
+
+sudo install -m 755 out/p9wm out/p9wl out/p9way out/p9run /usr/local/bin/
+#+end_src
+
+*** Run it
+
+=p9wm -probe= lists the monitors and tries the GPU, changing nothing on the
+screen. Then go to a text console (Ctrl-Alt-F2), log in, and:
+
+#+begin_example
+p9run           # or p9run -ns: each window gets its own /wm
+#+end_example
+
+Ctrl-Alt-Backspace quits. The logs are in =~/.local/state/p9/=.
+
+** When it goes wrong
+
+| =Package lua-5.4 was not found=, or =wlr-protocols= | make the file, above; is =PKG_CONFIG_PATH= set in this shell? |
+| =cannot find -lmemdraw=, =draw.h: No such file= | =PLAN9= isn't set, or plan9port didn't finish building |
+| ~go.mod requires go >= 1.27~ | an older Go comes first in =PATH= |
+| =rfork=: operation not permitted | user namespaces, under "The kernel" |
+| no =9term= or =acme= | plan9port without =WSYSTYPE=nowsys=, above |
+| p9wm can't open the seat | no logind session: start =seatd=, and join its group (=seat=, =video= or =_seatd=) |
+| wrong picture | =p9run -gpu off=, and tell us |
+| p9mountd's messages | the table in "Check it", above |
+
+** What has been tried
+
+- The tools, built elsewhere and installed by =install.sh --prebuilt=: Ubuntu
+  24.04 (systemd) and Alpine 3.25 (OpenRC), in VMs.
+- Part 2's steps, in a container with an ordinary =/usr= but Guix's libraries:
+  all of it builds, and p9wm runs 9term and acme (headless, 2026-12-22).
+  =install.sh --wm --destdir= builds and installs there too.
+- The package names: looked up in each distribution's index on 2026-12-22, not
+  installed.
+- Alpine 3.25 (musl), in a container, with clang and no gcc:
+  =install.sh --wm --build-only= builds everything, plan9port too, and p9wm
+  passes the headless tests of steps 3, 4, 6 and 21 (2026-12-23).
+- Alpine 3.25 in a VM, from a plain system (busybox, mdev): =install.sh --wm=,
+  a reboot, then =p9run= on tty2 with seatd and udev: foot, wmenu, the lock with
+  the user's password (2026-12-23). Without a GPU, and not on a real machine.
+- *Not tried*: part 2 on the other distributions; the runit, dinit and SysV files.
+
+If you get one working, or not, please open an issue with the distribution,
+its version and the message.

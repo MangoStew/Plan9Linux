@@ -1,7 +1,7 @@
 ;; SDL 3 with the p9wm video driver (sdl/), and SDL 2's interface on top.
 ;;   guix build -f sdl/guix.scm       both; prints two directories
 ;; Programs needn't be rebuilt: SDL loads another copy of itself if told to
-;; (SDL3_DYNAMIC_API, SDL_DYNAMIC_API). See doc/INSTALL.md, "SDL programs".
+;; (SDL3_DYNAMIC_API, SDL_DYNAMIC_API). See doc/INSTALL.org, "SDL programs".
 (use-modules (guix packages)
              (guix gexp)
              (guix utils)

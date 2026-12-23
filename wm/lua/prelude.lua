@@ -126,7 +126,7 @@ function wm.quit() return wm.ctl("quit") end
 function wm.lock() return wm.ctl("lock") end	-- only a password unlocks
 
 -- The look: wm.style{ border = 2, active = {"ffcb00", "ff7a00"}, radius = 10,
--- blur = 3, ... }; see doc/POLICY.md. What isn't named stays as it is.
+-- blur = 3, ... }; see doc/POLICY.org. What isn't named stays as it is.
 function wm.style(t)
 	for k, v in pairs(t) do
 		if type(v) == "table" then v = table.concat(v, " ") end

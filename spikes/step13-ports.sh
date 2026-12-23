@@ -1,5 +1,5 @@
 #!/bin/sh
-# Step-13 test, headless: programs ported from Wayland (ports/, doc/PORTING.md),
+# Step-13 test, headless: programs ported from Wayland (ports/, doc/PORTING.org),
 # in windows of p9wm by their files. Needs p9mountd (see step5-wsys.sh):
 #   export P9D=/var/guix/profiles/per-user/$USER/p9/bin/p9d
 #   sg p9 -c "./dev.sh spikes/step13-ports.sh"		all, at the same time

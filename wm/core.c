@@ -4380,7 +4380,7 @@ recolor(Memimage *m, u32int argb)
 	memfillcolor(m, argb<<8 | 0xFF);
 }
 
-/* style NAME VALUE...: see doc/POLICY.md */
+/* style NAME VALUE...: see doc/POLICY.org */
 static char*
 setstyle(int nf, char **f)
 {

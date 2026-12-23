@@ -1,6 +1,6 @@
 /*
  * The socket to p9wl, the Wayland bridge: a separate process whose
- * windows p9wm shows (README.org "Wayland bridge"). One peer, SOCK_SEQPACKET,
+ * windows p9wm shows (README.md "Wayland bridge"). One peer, SOCK_SEQPACKET,
  * one text message per packet, a file descriptor with some. Plain C.
  *
  * S is p9wl's number for a surface; 0 means none.
