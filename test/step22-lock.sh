@@ -124,7 +124,7 @@ check "p9auth: right and wrong" t "echo right | $T/p9auth && ! echo wrong | $T/p
 
 # p9run: locked, p9wm is started again; log out is status 3
 b=$T/b; mkdir "$b"; cp etc/p9run "$b/p9run"
-printf '#!/bin/sh\nexit 1\n' >"$b/pgrep"; cp "$b/pgrep" "$b/pkill"; cp "$b/pgrep" "$b/p9d"
+printf '#!/bin/sh\nexit 1\n' >"$b/p9d"
 cat >"$b/p9wm" <<X
 #!/bin/sh
 echo run >>$T/runs
@@ -133,11 +133,15 @@ case \$(wc -l <$T/runs) in
 2) rm $T/home/.local/state/p9/locked; [ -e $T/dologout ] && touch \$P9SRV/logout; exit 0;;
 esac
 X
-chmod +x "$b"/*; mkdir -p "$T/home"
-run() { rm -f "$T/runs"; HOME=$T/home XDG_RUNTIME_DIR=$T/run sh "$b/p9run" >/dev/null 2>&1; echo $? $(wc -l <"$T/runs"); }
+chmod +x "$b"/*; mkdir -p "$T/home" "$T/proc"	# not /proc: it would stop your own p9d
+run() { rm -f "$T/runs"; HOME=$T/home XDG_RUNTIME_DIR=$T/run P9RUN_PROC=$T/proc sh "$b/p9run" >/dev/null 2>&1; echo $? $(wc -l <"$T/runs"); }
 check "p9run: again while locked" t "[ \"\$(run)\" = '0 2' ]"
 touch "$T/dologout"
 check "p9run: log out"         t "[ \"\$(run)\" = '3 2' ]"
+sleep 60 & s=$!; mkdir "$T/proc/$s"; echo p9d >"$T/proc/$s/comm"; run >/dev/null
+check "p9run: an old p9d goes" t "! kill -0 $s 2>/dev/null"
+mkdir "$T/proc/1"; echo p9wm >"$T/proc/1/comm"
+check "p9run: one p9wm only"   t "[ \"\$(run 2>/dev/null)\" = 1 ]"
 echo "$pass passed, $fail failed"
 [ $fail = 0 ] || tail -n 8 "$T"/*log
 [ $fail = 0 ]
