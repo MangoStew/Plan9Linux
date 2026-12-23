@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"plan9linux/client9p"
+	"plan9linux/dev/ufs"
 	"plan9linux/proto"
 	"plan9linux/srv9p"
 )
@@ -154,5 +155,76 @@ func TestRelay(t *testing.T) {
 	case <-blk.flushed:
 	case <-ctx.Done():
 		t.Fatal("flush did not reach the server")
+	}
+}
+
+// counter counts the requests that pass, by their type.
+type counter struct {
+	net.Conn
+	n map[uint8]int
+}
+
+func (c *counter) Write(p []byte) (int, error) {
+	if len(p) > 4 {
+		c.n[p[4]]++
+	}
+	return c.Conn.Write(p)
+}
+
+// Another machine is asked once for a walk, and its qids are passed on.
+func TestFewRequests(t *testing.T) {
+	d := t.TempDir()
+	files, _ := ufs.New(d)
+	a, b := net.Pipe()
+	go (&srv9p.Server{Attach: func(_, _ string) (srv9p.Node, error) { return files, nil }}).ServeConn(a)
+	cn := &counter{b, map[uint8]int{}}
+	up, err := client9p.Dial(cn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer up.Close()
+	down := serve(t, func(u, a string) (srv9p.Node, error) {
+		f, err := up.Attach(u, a)
+		if err != nil {
+			return nil, err
+		}
+		return New(f), nil
+	})
+	root, err := down.Attach("u", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := root.Walk("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(cn.n)
+	if err := f.Create("x", 0600, proto.OWRITE); err != nil {
+		t.Fatal(err)
+	}
+	if cn.n[proto.Tstat] != 0 || cn.n[proto.Twalk] != 1 || cn.n[proto.Tcreate] != 1 {
+		t.Errorf("create: %v", cn.n)
+	}
+	clear(cn.n)
+	g, err := root.Walk("x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cn.n[proto.Tstat] != 0 || cn.n[proto.Twalk] != 1 {
+		t.Errorf("walk: %v", cn.n)
+	}
+	if st, err := g.Stat(); err != nil || g.Qid != st.Qid || f.Qid.Path != st.Qid.Path {
+		t.Errorf("qids: walk %v, create %v, stat %v %v", g.Qid, f.Qid, st.Qid, err)
+	}
+	// the qid of a walk isn't kept: the file may change
+	if _, err := f.WriteAt(context.Background(), []byte("more"), 0); err != nil {
+		t.Fatal(err)
+	}
+	clear(cn.n)
+	if err := g.Open(context.Background(), proto.OREAD); err != nil {
+		t.Fatal(err)
+	}
+	if cn.n[proto.Tstat] != 1 {
+		t.Errorf("open: %v", cn.n)
 	}
 }

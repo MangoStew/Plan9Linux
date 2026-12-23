@@ -6,6 +6,10 @@
 // Nodes hold a path, not a fid: srv9p has no "node released" call, so each
 // operation walks from the attach root and clunks what it walked. So they
 // outlive the connection: a Link makes another when it is lost.
+//
+// The other server may be far away, so what counts is how often we wait for
+// it: the fids of those walks are clunked without waiting, and a walk's qid
+// is used instead of a stat.
 package remote
 
 import (
@@ -13,6 +17,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -116,7 +121,16 @@ func (t *tree) again(f *client9p.Fid) bool {
 
 type Node struct {
 	tree *tree
-	path string // "" for the root, else "/a/b"
+	path string                    // "" for the root, else "/a/b"
+	qid  atomic.Pointer[proto.Qid] // from the walk that found it, until asked for
+}
+
+// FreshQid: see srv9p.Qider.
+func (n *Node) FreshQid() (proto.Qid, bool) {
+	if q := n.qid.Swap(nil); q != nil {
+		return *q, true
+	}
+	return proto.Qid{}, false
 }
 
 // New returns the tree under an attached fid.
@@ -149,7 +163,7 @@ func (n *Node) try(fn func(*client9p.Fid) error) (*client9p.Fid, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Clunk()
+	defer f.Forget()
 	return f, fn(f)
 }
 
@@ -172,9 +186,12 @@ func (n *Node) Stat() (d proto.Dir, err error) {
 
 func (n *Node) Walk(name string) (srv9p.Node, error) {
 	c := n.child(name)
-	if err := c.with(func(*client9p.Fid) error { return nil }); err != nil {
+	f, err := c.walk()
+	if err != nil {
 		return nil, err
 	}
+	f.Forget()
+	c.qid.Store(&f.Qid)
 	return c, nil
 }
 
@@ -236,6 +253,8 @@ func (n *Node) Create(name string, perm uint32, mode uint8) (srv9p.Node, srv9p.H
 		return nil, nil, err
 	}
 	c := n.child(name)
+	q := f.Qid
+	c.qid.Store(&q)
 	return c, &handle{n: c, f: f, mode: mode}, nil
 }
 

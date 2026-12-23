@@ -88,9 +88,9 @@ func (c *Conn) reader() {
 func (c *Conn) send(f *proto.Fcall) (chan *proto.Fcall, error) {
 	ch := make(chan *proto.Fcall, 1)
 	c.mu.Lock()
-	if c.err != nil {
+	if err := c.err; err != nil {
 		c.mu.Unlock()
-		return nil, c.err
+		return nil, err
 	}
 	for {
 		c.next++
@@ -132,7 +132,7 @@ func (c *Conn) rpc(ctx context.Context, f *proto.Fcall) (*proto.Fcall, error) {
 	select {
 	case r, ok := <-ch:
 		if !ok {
-			return nil, c.err
+			return nil, c.Err()
 		}
 		if r.Type == proto.Rerror {
 			return nil, Error(r.Ename)
@@ -282,6 +282,10 @@ func (f *Fid) Clunk() error {
 	_, err := f.c.rpc(context.Background(), &proto.Fcall{Type: proto.Tclunk, Fid: f.num})
 	return err
 }
+
+// Forget is a Clunk that doesn't wait for the answer: for a fid with nothing
+// open that matters. Fid numbers aren't used again, so nothing can mix them up.
+func (f *Fid) Forget() { f.c.send(&proto.Fcall{Type: proto.Tclunk, Fid: f.num}) }
 
 // OpenPath walks from f to path and opens it.
 func (f *Fid) OpenPath(ctx context.Context, path string, mode uint8) (*Fid, error) {

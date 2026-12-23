@@ -16,6 +16,7 @@ import (
 	"log"
 	"math"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,14 +30,23 @@ type Node interface {
 	Stat() (proto.Dir, error)
 }
 
+// Qider is a Node that may know its qid from having just been walked to or
+// created, where a Stat would ask another machine. It tells it once: a qid
+// gets old.
+type Qider interface {
+	FreshQid() (q proto.Qid, ok bool)
+}
+
 type Dir interface {
 	Node
 	Walk(name string) (Node, error)
 	List() ([]Node, error)
 }
 
-// Detacher is an attach root that wants to know when the connection it was
-// attached on has ended (after its open files are closed).
+// Detacher is an attach root that wants to know when its attach is over: when
+// the last fid from it is clunked (Plan 9 has many mounts on one connection:
+// that is an unmount), or the connection ends. Its open files are closed by
+// then. Each attach must have its own.
 type Detacher interface{ Detach() }
 
 type Opener interface {
@@ -221,6 +231,7 @@ type conn struct {
 }
 
 type fid struct {
+	root   Detacher // of its attach, or nil; immutable
 	mu     sync.Mutex
 	path   []Node // path[0] is the attach root; the fid names path[len-1]
 	open   bool
@@ -439,6 +450,11 @@ func (c *conn) handle(ctx context.Context, f *proto.Fcall) *proto.Fcall {
 }
 
 func qidOf(n Node) (proto.Qid, error) {
+	if k, ok := n.(Qider); ok {
+		if q, ok := k.FreshQid(); ok {
+			return q, nil
+		}
+	}
 	d, err := n.Stat()
 	return d.Qid, err
 }
@@ -481,7 +497,11 @@ func (c *conn) attach(f *proto.Fcall) (*proto.Fcall, error) {
 	if kernel {
 		c.kernel.Store(true)
 	}
-	c.fids[f.Fid] = &fid{path: []Node{root}, kernel: kernel}
+	fd := &fid{path: []Node{root}, kernel: kernel}
+	if !kernel { // Linux has a connection for each mount
+		fd.root = det
+	}
+	c.fids[f.Fid] = fd
 	return &proto.Fcall{Type: proto.Rattach, Qid: q}, nil
 }
 
@@ -540,7 +560,7 @@ func (c *conn) walk(f *proto.Fcall) (*proto.Fcall, error) {
 		if _, ok := c.fids[f.Newfid]; ok {
 			return nil, ErrFidInUse
 		}
-		c.fids[f.Newfid] = &fid{path: path, kernel: fd.kernel}
+		c.fids[f.Newfid] = &fid{path: path, kernel: fd.kernel, root: fd.root}
 	}
 	return &proto.Fcall{Type: proto.Rwalk, Wqid: qids}, nil
 }
@@ -724,6 +744,7 @@ func (c *conn) clunk(f *proto.Fcall, remove bool) (*proto.Fcall, error) {
 	if !ok {
 		return nil, ErrBadFid
 	}
+	defer c.detach(fd.root) // after the unlock
 	fd.mu.Lock()
 	defer fd.mu.Unlock()
 	if fd.h != nil {
@@ -743,6 +764,28 @@ func (c *conn) clunk(f *proto.Fcall, remove bool) (*proto.Fcall, error) {
 		return &proto.Fcall{Type: proto.Rremove}, nil
 	}
 	return &proto.Fcall{Type: proto.Rclunk}, nil
+}
+
+// detach ends r's attach if none of its fids is left.
+func (c *conn) detach(r Detacher) {
+	if r == nil {
+		return
+	}
+	c.mu.Lock()
+	for _, f := range c.fids {
+		if f.root == r {
+			c.mu.Unlock()
+			return
+		}
+	}
+	i := slices.Index(c.roots, r)
+	if i >= 0 {
+		c.roots = slices.Delete(c.roots, i, i+1)
+	}
+	c.mu.Unlock()
+	if i >= 0 {
+		r.Detach()
+	}
 }
 
 func (c *conn) stat(f *proto.Fcall) (*proto.Fcall, error) {
