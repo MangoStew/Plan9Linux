@@ -30,6 +30,8 @@ find_init() {
 	if [ -d /run/systemd/system ]; then echo systemd
 	elif [ -d /run/openrc ]; then echo openrc
 	elif [ "$pid1" = dinit ]; then echo dinit
+	elif [ "$pid1" = init ] && [ "$(basename "$(readlink -f /sbin/init)")" = dinit ]; then
+		echo dinit	# eweOS starts it by a link called init
 	elif [ "$pid1" = runit ] || [ -d /run/runit ]; then echo runit
 	elif [ "$pid1" = init ] && [ -d /etc/init.d ]; then echo sysv
 	else echo none
