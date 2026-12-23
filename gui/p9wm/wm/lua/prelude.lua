@@ -160,6 +160,7 @@ function wm.defaultstyle(t)
 		if not styled[k] then new[k] = v end
 	end
 	wm.style(new)
+	for k in pairs(new) do styled[k] = nil end	-- so that it can change them again
 end
 
 -- Windows hidden and shown after this slide by dx, dy; 0, 0: they fade.

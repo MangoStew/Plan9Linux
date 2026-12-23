@@ -23,7 +23,7 @@ one() {
 	n=$1 want=$2 var=$3; shift 3
 	D=$T/$n; mkdir -p $D/ns $D/srv $D/run $D/cfg/p9wm; chmod 700 $D/run
 	export NAMESPACE=$D/ns P9SRV=$D/srv XDG_CONFIG_HOME=$D/cfg XDG_RUNTIME_DIR=$D/run
-	echo 'require "rio"' >$D/cfg/p9wm/init.lua
+	cp test/gestures.lua $D/cfg/p9wm/init.lua
 	W="9p -a unix!$D/srv/wsys"
 	c() { echo "$*" | $W write ctl; }
 	waitfor() { for i in $(seq 50); do eval "$1" >/dev/null 2>&1 && return 0; sleep 0.1; done; return 1; }

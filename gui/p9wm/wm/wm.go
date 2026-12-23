@@ -78,7 +78,7 @@ func Event() (string, bool) {
 }
 
 // The policy modules built into p9wm: prelude (always run first), warren
-// (the default), rio and xfwm. A file of the same name in ~/.config/p9wm wins.
+// (the default) and xfwm. A file of the same name in ~/.config/p9wm wins.
 //
 //go:embed lua/*.lua
 var modules embed.FS

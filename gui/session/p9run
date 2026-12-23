@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run p9wm on this VT: p9d, then p9wm -b kms with any arguments given here.
-#   p9run [-ns] [-init rio.lua] [-wl=false] ...
+#   p9run [-ns] [-init FILE] [-wl=false] ...
 # Wayland programs are on (-wl): super-return is foot, super-p p9menu.
 # X programs work too, given xwayland-satellite and Xwayland (-x=false: no).
 # Installed by guix.scm, which fills in @PLAN9@; see run.sh.
@@ -48,6 +48,7 @@ echo "$(date): p9run $bin $*" >>"$log/p9wm.log"
 # While the screen is locked there is $log/locked. p9wm starts locked then, and
 # if it dies it is started again: a shell here would be open to anyone.
 rm -f "$P9SRV/logout"
+export P9WM_SESSION="$P9SRV"	# warren starts p9session for this one
 while :; do
 	stty -isig 2>/dev/null	# no Ctrl-C out of this
 	p9wm -b kms -wl -lockfile "$log/locked" "$@" 2>>"$log/p9wm.log"

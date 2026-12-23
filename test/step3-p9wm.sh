@@ -1,6 +1,6 @@
 #!/bin/sh
-# Step-3 (p9wm stage 1) end-to-end test, headless: the /wm files, the rio
-# menu driven by injected mouse events, plan9port clients (9term, acme)
+# Step-3 (p9wm stage 1) end-to-end test, headless: the /wm files, the
+# menu and gestures (test/gestures.lua) driven by injected mouse events, plan9port clients (9term, acme)
 # through devdraw, window takeover, and cleanup.
 #   ./dev.sh ./build.sh && ./dev.sh test/step3-p9wm.sh
 # Needs no display. Screen dumps (PPM) stay in $KEEP if set.
@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 mkdir -p "$T/ns" "$T/srv"
 export NAMESPACE=$T/ns P9SRV=$T/srv XDG_CONFIG_HOME=$T/cfg
-mkdir -p $T/cfg/p9wm && echo 'require "rio"' >$T/cfg/p9wm/init.lua	# stage 1 is rio
+mkdir -p $T/cfg/p9wm && cp test/gestures.lua $T/cfg/p9wm/init.lua
 bin/p9wm -b headless -size 800x600 -term 9term 2>"$T/log" & P=$!
 trap 'kill $P 2>/dev/null; pkill -f "acme -l $T" 2>/dev/null; [ -n "$KEEP" ] && cp "$T"/*.ppm "$KEEP"/ 2>/dev/null; rm -rf "$T"' EXIT
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -S "$T/srv/wsys" ] && break; sleep 0.2; done
@@ -26,7 +26,7 @@ pass=0 fail=0
 t() { eval "$1"; }
 check() { d=$1; shift; if out=$("$@" 2>&1); then pass=$((pass+1)); echo "PASS $d"; else fail=$((fail+1)); echo "FAIL $d: $out"; fi; }
 
-check "policy is rio"           t "grep -q 'policy $T/cfg/p9wm/init.lua' $T/log"
+check "the policy is ours"           t "grep -q 'policy $T/cfg/p9wm/init.lua' $T/log"
 check "ctl reads the screen"     t "$W read ctl | grep -q '^ *0 *0 *800 *600 '"
 check "background is rio grey"   t "[ \$(pix 5 5) = 777777 ] || false"
 c new -r 50 50 450 350
@@ -41,7 +41,7 @@ check "wctl hide/unhide"         t "wc_ 1 hide && [ \$(field 1 6) = hidden ] && 
 check "snarf file round trip"    t "echo -n snarfed | $W write snarf && [ \"\$($W read snarf)\" = snarfed ]"
 check "bad wctl is an error"     t "! wc_ 1 frobnicate"
 
-# rio menu: button 3 on the background; New is under the cursor first time
+# the menu: button 3 on the background; New is under the cursor first time
 c mouse 700 500 0; c mouse 700 500 4
 check "menu shown"               t "[ \$(pix 700 500) != 777777 ]"
 c mouse 700 500 0                        # release on New: now sweep

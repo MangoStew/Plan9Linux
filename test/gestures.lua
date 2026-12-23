@@ -1,14 +1,11 @@
--- rio: Plan 9's window policy (overlapping windows, button-3 menu).
+-- For the tests: a policy that uses each gesture (menu, sweep, pick, move, edge).
 --
 -- Button 3 on the background: New, Resize, Move, Delete, Hide, then the
 -- hidden windows. A click into another window only selects it. Button 1
 -- on a border drags that edge or corner, button 3 on a border moves the
 -- window. New windows from `new` without a rectangle open centred.
---
--- Use it from ~/.config/p9wm/init.lua with `require "rio"`, then add
--- bindings or hooks after it.
 
-local rio = {}
+local M = {}
 
 local ops = { "New", "Resize", "Move", "Delete", "Hide" }
 
@@ -50,7 +47,7 @@ local actions = {
 	end,
 }
 
-function rio.menu()
+function M.menu()
 	local items, hidden = {}, {}
 	for i, op in ipairs(ops) do items[i] = op end
 	for _, w in ipairs(wm.windows()) do
@@ -71,7 +68,7 @@ end
 
 wm.onbutton(function(b)
 	if b.where == "background" then
-		if b.buttons & wm.B3 ~= 0 then rio.menu() end
+		if b.buttons & wm.B3 ~= 0 then M.menu() end
 		return true
 	end
 	if b.where == "border" then
@@ -86,4 +83,4 @@ wm.onbutton(function(b)
 	return false	-- inside a window: the core selects it, or passes the click on
 end)
 
-return rio
+return M

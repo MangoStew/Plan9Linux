@@ -48,7 +48,6 @@ answer beforehand.
 | X programs | yes | Xwayland, xwayland-satellite |
 | screen lock | yes | =p9auth=, with PAM |
 | XFCE | no | started with =p9xfce= |
-| the honeycomb rice | no | =p9rice=; its bar wants the font Iosevka Term, if you have it |
 | seatd or elogind | seatd | only if neither, nor systemd, runs |
 | udev | yes | only if none runs, as on a plain Alpine; without it no keyboard or mouse |
 

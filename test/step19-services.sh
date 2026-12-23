@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.." || exit 1
 command -v python3 >/dev/null || { echo "SKIP: no python3"; exit 0; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 export T PATH="$PWD/bin:$PATH" NAMESPACE=$T/ns P9SRV=$T/srv XDG_CONFIG_HOME=$T/conf
-unset DISPLAY WAYLAND_DISPLAY RICE_PALETTE RICE_WALLPAPER
+unset DISPLAY WAYLAND_DISPLAY
 mkdir -p "$T/ns" "$T/srv" "$T/conf/theme"
 P= Q= F= H=
 trap 'kill $P $Q $F $H 2>/dev/null; rm -rf "$T"' EXIT

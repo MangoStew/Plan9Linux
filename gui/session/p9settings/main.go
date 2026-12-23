@@ -12,8 +12,7 @@
 // Programs in windows of their own namespace (p9wm -ns) can only read them.
 //
 // What was written is kept in ~/.config/p9wm/settings; the rest comes from
-// the theme: ~/.config/theme/{current.sh,wallpaper}, else $RICE_PALETTE and
-// $RICE_WALLPAPER. The window manager is told of new colours by "do settings
+// the theme: ~/.config/theme/{current.sh,wallpaper}. The window manager is told of new colours by "do settings
 // KEY=RRGGBB ...", all of them, and of a wallpaper by "do wallpaper FILE". It ends when p9wm does.
 package main
 
@@ -45,8 +44,8 @@ func main() {
 	conf := cmp.Or(os.Getenv("XDG_CONFIG_HOME"), filepath.Join(os.Getenv("HOME"), ".config"))
 	s := &settings{
 		dir:       filepath.Join(conf, "p9wm", "settings"),
-		palette:   []string{filepath.Join(conf, "theme", "current.sh"), os.Getenv("RICE_PALETTE")},
-		wallpaper: []string{filepath.Join(conf, "theme", "wallpaper"), os.Getenv("RICE_WALLPAPER")},
+		palette:   []string{filepath.Join(conf, "theme", "current.sh")},
+		wallpaper: []string{filepath.Join(conf, "theme", "wallpaper")},
 	}
 	w, _ := wmsrv.Dial(nil)
 	s.wm = w

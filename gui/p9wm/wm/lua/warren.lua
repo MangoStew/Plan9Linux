@@ -48,6 +48,7 @@ local warren = {
 	bar = true,		-- by p9panel, floating; or your arguments for it, or false
 	osd = true,		-- by p9ui: notifications, and the volume as it changes; or false
 	notify = true,		-- start p9notify, if nobody has
+	session = true,		-- under p9run: start p9session (idle and sleep lock, your programs) and p9settings
 	-- A burrow under the pines. The blue only says "you are here". The
 	-- windows', the menus' and the bar's; what wm.style is told in init.lua wins.
 	colors = {
@@ -58,6 +59,9 @@ local warren = {
 	wallpaper = ":pines",	-- a png or jpeg; :pines is p9panel's own; false: none
 	layouts = { "dwindle", "master", "monocle", "float" },
 }
+
+local default = {}	-- the colours as they are above
+for k, v in pairs(warren.colors) do default[k] = v end
 
 local order = {}	-- tiling order
 local win = {}		-- id -> { mon, ws, float, full, w, h (as last placed) }
@@ -754,10 +758,63 @@ function warren.restyle()
 	startosd()
 end
 
+-- Colours and wallpaper: those of ~/.config/theme (current.sh, KEY=RRGGBB lines;
+-- wallpaper) for what init.lua leaves alone, then what p9settings keeps.
+local conf = os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") or "") .. "/.config"
+local names = { bg_alt = "raised", fg_dim = "dim" }	-- a theme's, and ours
+
+local function readfile(name)
+	local f = io.open(conf .. name)
+	local s = f and f:read("a")
+	if f then f:close() end
+	return s or ""
+end
+
+local function palette(name)
+	local t = {}
+	for k, v in readfile(name):gmatch("([%w_]+)=#?(%x%x%x%x%x%x)") do
+		k = names[k] or k
+		if default[k] then t[k] = v end
+	end
+	return t
+end
+
+local function exists(name)
+	local f = name and io.open(name)
+	if f then f:close() return name end
+end
+
+local mine	-- without what p9settings keeps
+local function colours()
+	if not mine then
+		local theme = palette("/theme/current.sh")
+		mine = {}
+		for k, v in pairs(warren.colors) do
+			mine[k] = v == default[k] and theme[k] or v
+		end
+	end
+	local set = palette("/p9wm/settings/colors")
+	for k, v in pairs(mine) do warren.colors[k] = set[k] or v end
+end
+
+local function wallpaper()
+	if not warren.wallpaper then return end
+	local own = warren.wallpaper ~= ":pines" and warren.wallpaper
+	warren.wallpaper = exists(readfile("/p9wm/settings/wallpaper"):match("[^\n]+"))
+		or own or exists(conf .. "/theme/wallpaper") or warren.wallpaper
+end
+
+function commands.settings()	-- p9settings, after it wrote the file
+	colours()
+	warren.restyle()
+end
+
 -- After the settings. Windows that exist (a reload) come back as they were.
 function warren.start()
 	if started then return end
 	started = true
+	colours()
+	wallpaper()
 	look()
 	outs = wm.outputs()
 	selmon = outs[1].name
@@ -787,6 +844,11 @@ function warren.start()
 	startbar()
 	if warren.notify then wm.spawn("sh -c 'p9msg -r notify/log >/dev/null 2>&1 || exec p9notify'") end
 	startosd()
+	-- p9run's own p9wm, not one inside it or for a test: those needn't lock
+	local srv = os.getenv("P9SRV")
+	if warren.session and srv and os.getenv("P9WM_SESSION") == srv then
+		wm.spawn("sh -c 'p9msg -r session/state >/dev/null 2>&1 || exec p9session p9settings'")
+	end
 	warren.arrange()
 end
 

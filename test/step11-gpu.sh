@@ -20,7 +20,7 @@ if [ -n "$P9WL_ASAN" ]; then
 	export ASAN_OPTIONS=detect_leaks=0
 fi
 mkdir -p "$T/cfg/p9wm"
-echo 'require "rio"' >"$T/cfg/p9wm/init.lua"
+cp test/gestures.lua "$T/cfg/p9wm/init.lua"
 export PATH="$T/bin:$PATH"
 P=
 trap 'kill $P 2>/dev/null; rm -rf "$T"' EXIT

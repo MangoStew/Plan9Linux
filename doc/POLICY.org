@@ -12,7 +12,7 @@ menu holds, where windows go. Lua 5.4 runs inside p9wm, on the core thread.
 3. the built-in =warren= with its keys
 
 =require= looks in =~/.config/p9wm/= first, then the built-in modules:
-=rio=, =warren=, =xfwm=, =prelude=. =p9wm -module warren= prints one, to copy and edit.
+=warren=, =xfwm=, =prelude=. =p9wm -module warren= prints one, to copy and edit.
 
 If =init.lua= fails at startup, p9wm logs the error and runs the built-in
 warren. =echo reload > /wm/ctl= (or =wm.reload()=) loads it again; when the
@@ -24,8 +24,7 @@ menu and there are no key bindings.
 * Examples
 
 #+begin_src lua
--- rio (Plan 9's overlapping windows and menu), plus two keys
-require "rio"
+-- windows where they open, and two keys: a policy from nothing
 wm.bind("super-return", function() wm.new() end)        -- centred terminal
 wm.bind("super-a", function() wm.new(0, 0, 900, 700, "acme") end)
 #+end_src
@@ -39,7 +38,8 @@ warren.keys()                     -- see warren.lua
 warren.start()                    -- after the settings
 #+end_src
 
-=gui/desktops/rice/= is warren with a look, a bar and a wallpaper: see "The honeycomb rice", below.
+Its keys: "warren's keys", below. Another modifier than super, without an =init.lua=:
+=P9WM_MOD=alt p9run= (or =ctl=).
 
 * The look
 
@@ -164,8 +164,11 @@ cat palette.sh >/wm/settings/colors     # with the full tree mounted
 p9msg -w settings/colors reset
 #+end_example
 
-It tells the policy with =do settings KEY=RRGGBB ...=; =gui/desktops/rice/init.lua= shows
-what to do with that.
+It tells the policy with =do settings KEY=RRGGBB ...= and =do wallpaper FILE=. warren
+recolours borders, menus, bar and new terminals, open ones not, and keeps it all in a reload.
+What isn't set there comes from =init.lua=, else from =~/.config/theme/current.sh=
+(=accent bg bg_alt border fg fg_dim urgent=) and =~/.config/theme/wallpaper= if they exist,
+else it is warren's own.
 
 =p9notify= is another: =/wm/notify=. A write to =send= is a notification, its
 first line the heading; one to =urgent= stays until it is dismissed.
@@ -178,7 +181,7 @@ p9msg -r notify/log                     # what you missed
 =p9ui :osd= shows them, at the top right, and a click dismisses one; warren starts both, unless
 =warren.osd= or =warren.notify= is false. To do it your own way, read =event= and write
 =dismiss ID= to =ctl=. The =/wm= of a window has =send= and
-=urgent= only. What programs send by D-Bus doesn't come here: mako shows it.
+=urgent= only. What programs send by D-Bus doesn't come here: mako shows it (a line in =~/.config/p9wm/session/run=).
 A new service in Go: package =wmsrv= does all but the files.
 
 =p9session= is =/wm/session=: it keeps the desktop's programs running (its
@@ -190,6 +193,8 @@ p9msg -r session/programs
 p9msg -f session/event                  # locked, unlocked
 p9msg -w session/ctl idle 5             # minutes; 0: never
 #+end_example
+
+warren starts it, with =p9settings=, when =p9run= started p9wm (=warren.session = false=: no).
 
 It locks after 10 minutes without a key or the mouse; the line in
 =~/.config/p9wm/session/idle= is another number of minutes. A program whose
@@ -301,39 +306,7 @@ events from then on; reads block.
 9p read wsys/event        # or: cat /wm/event, in a window of p9wm -ns
 #+end_src
 
-* The honeycomb rice
-
-p9wm with the warren window manager, its effects, bar and wallpaper.
-
-#+begin_example
-gui/desktops/rice/start        on a text VT: the real thing; in a desktop: in a window
-#+end_example
-
-To have it always, make =~/.config/p9wm/init.lua= one line:
-
-#+begin_example
-dofile("/path/to/Plan9Linux/gui/desktops/rice/init.lua")
-#+end_example
-
-- *Colours* come from =~/.config/theme/current.sh=, the wallpaper from
-  =~/.config/theme/wallpaper= (or =$RICE_WALLPAPER=); without them they are
-  warren's own, with its pines. A change of theme shows at super-shift-r.
-- *The bar*: click a workspace to go there, the layout's name for the next layout.
-- *Another modifier* than super: =P9WM_MOD=alt p9rice= (or =ctl=). Any warren
-  without a =warren.mod= of its own takes it.
-- *Notifications* of programs (D-Bus) need a daemon, such as mako, in
-  =~/.config/p9wm/session/run=.
-
-*As a login session*, for a user with none of this at home: =rice.scm=
-builds =p9rice=, which brings the fonts, a wallpaper and a
-palette, and starts =p9run=. A session bus too, if there is none. Its =#:home= links
-configs into that user's home, leaving files of their own alone.
-
-*Colours and wallpaper* can be changed while it runs, and are kept:
-=p9msg -w settings/colors accent=5891d5=, =p9msg -w settings/wallpaper FILE=;
-=reset= for the theme's again. New terminals follow; open ones don't.
-
-warren's keys, with the rice or without:
+* warren's keys
 
 | Keys (super-) |  |
 |---+---|
@@ -352,4 +325,4 @@ warren's keys, with the rice or without:
 | three fingers left, right (a touchpad) | next, previous workspace |
 | shift-r, shift-q | reload, quit |
 
-=gui/desktops/rice/init.lua= holds the look and the settings.
+In the bar: click a workspace to go there, the layout's name for the next layout.

@@ -25,5 +25,5 @@ char *wm_event(void);
 /* List the KMS outputs p9wm would use, without taking the display. */
 int wm_kmsprobe(void);
 
-/* Add a built-in Lua module (before wm_main): prelude, rio, warren, xfwm. */
+/* Add a built-in Lua module (before wm_main): prelude, warren, xfwm. */
 void policy_addmodule(const char *name, const char *src);

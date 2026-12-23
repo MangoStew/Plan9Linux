@@ -286,7 +286,7 @@ tty2).
 ** Step 4: p9wm stage 2, policy in Lua (2026-12-21)
 
 =test/step4-policy.sh=: 28/28; =step3-p9wm.sh=: 33/33 with the stage-1
-behaviour now in =rio.lua=. Guix package builds (lua-5.4 input).
+behaviour in a Lua policy, now =test/gestures.lua=. Guix package builds (lua-5.4 input).
 
 Design (reference: =doc/POLICY.org=):
 - The core offers gestures with a callback (menu, sweep, pick) or that
@@ -865,22 +865,23 @@ Costs are of one core of two; 60 Hz animations in a private headless p9wm at
 
 ** warren's dark theme (headless only, tty2 untried)
 
-- Menu text was always black, so unreadable on a dark =menu= (the rice's too):
+- Menu text was always black, so unreadable on a dark =menu=:
   now =menu= takes a text colour, else it is black or white, by the background.
 - The look is applied in =warren.start()=, by =wm.defaultstyle=, which leaves
   alone what =wm.style= was told before it; what it is told later wins anyway.
 
-** The rice on warren's bar (headless only; tty2 untried)
+** warren's bar, wallpaper and settings (headless only; tty2 untried)
 
-- Its bar, wallpaper and launcher are warren's (p9panel, p9menu). Not there:
-  notifications on the screen (p9notify keeps its log), volume, calendar, stats.
-  NEXT.org, 1a.
+- =wm.defaultstyle= marked what it set as =init.lua='s, so =warren.restyle()= never changed
+  the borders again. Found when warren took over =/wm/settings=.
+- p9session locks when idle, so warren starts it only for p9run's own p9wm
+  (=$P9WM_SESSION= is that one's =$P9SRV=): not in p9mcp's, p9desk's, or a nested one.
 - =wm.spawn= puts =exec= before the command, so of =a || b= only =a= runs:
   write =sh -c '...'=.
 - Tested in step 15, with an empty home.
 - The bar is on by default, with the workspaces as a map (=%{G:dot}=, =ring=, =line=
   in p9panel); corners, shadows, blur and 120 ms of motion, with a GPU. Not measured:
-  what they cost the weak laptop, which had none without the rice.
+  what they cost the weak laptop.
 - The wallpaper, fog over pines (Thomas Griesbeck, CC0, 1.2 MB), is embedded in
   p9panel: nothing to install or find. The terminal is foot with our background,
   see-through; =foot -C= tries the options first, as a foot too old for them won't start.

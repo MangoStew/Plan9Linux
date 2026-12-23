@@ -115,9 +115,10 @@ c new
 check "and it works"                 waitfor "rect 1 | grep -qx '14 [0-9]* 786 586'"	# with a bar or not
 stop
 
-# ---- a user config: hooks, bindings, reload ----
+# ---- a user config: a module beside it, hooks, bindings, reload ----
+cp test/gestures.lua "$T/cfg/p9wm/"
 cat >"$T/cfg/p9wm/init.lua" <<L
-require "rio"
+require "gestures"
 local f = io.open("$T/hook", "a")
 wm.on("new", function(id) f:write("new ", id, "\n"); f:flush() end)
 wm.bind("super-n", function() wm.new(100, 100, 300, 300) end)
@@ -129,15 +130,15 @@ check "user: place hook"             t "[ \"\$(rect 1)\" = '0 0 648 488' ]"
 check "user: event hook"             waitfor "grep -qx 'new 1' $T/hook"
 key 0x6E $SUPER
 check "user: binding makes a window" waitfor "[ \"\$(rect 2)\" = '100 100 300 300' ]"
-c mouse 700 100 4; c mouse 700 100 0	# rio menu: New
+c mouse 700 100 4; c mouse 700 100 0	# its menu: New
 c mouse 660 300 4; c mouse 780 420 4; c mouse 780 420 0
-check "user: rio menu New sweeps"    waitfor "[ \"\$(rect 3)\" = '660 300 780 420' ]"
+check "user: menu New sweeps"    waitfor "[ \"\$(rect 3)\" = '660 300 780 420' ]"
 echo 'this is not lua (' >"$T/cfg/p9wm/init.lua"
 check "reload: error reported"       t "c reload 2>&1 | grep -q 'init.lua:1: syntax error'"
 key 0x6E $SUPER
 check "reload: old policy kept"      waitfor "[ \$($W ls win | wc -l) = 4 ]"
 cat >"$T/cfg/p9wm/init.lua" <<'L'
-require "rio"
+require "gestures"
 wm.bind("super-n", function() wm.new(200, 200, 400, 400) end)
 wm.bind("ctl-shift-button2", function(b) wm.log("bound " .. b.where .. " " .. b.mods) end)
 L

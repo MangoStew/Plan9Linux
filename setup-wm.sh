@@ -10,7 +10,7 @@
 #   ./setup-wm.sh --reinstall    remove p9wm first, and build it all again
 #   ./setup-wm.sh --uninstall    remove p9wm, leaving the tools
 #
-#   --parts LIST    terminal,x,lock,xfce,rice; or none
+#   --parts LIST    terminal,x,lock,xfce; or none
 #                   (default: terminal,x,lock)
 #   --seat NAME     seatd or elogind, if neither runs (default: seatd);
 #                   none: leave that to me
@@ -62,7 +62,7 @@ check_options
 [ "$parts" != none ] || parts=
 parts=$(echo "$parts" | tr , ' ')
 for p in $parts; do
-	case $p in terminal|x|lock|xfce|rice) ;; *) die "no part $p (see --help)";; esac
+	case $p in terminal|x|lock|xfce) ;; *) die "no part $p (see --help)";; esac
 done
 case $seat in ''|seatd|elogind|none) ;; *) die "--seat is seatd, elogind or none";; esac
 share=$prefix/share/plan9linux
@@ -83,7 +83,7 @@ ask() {	# ask QUESTION y|n: the second is what return means
 # need, but missing in some releases) and those of each part. An empty one: this
 # distribution has no such package.
 package_names() {
-	fam= need= nice= terminal="foot" x= lock= rice=dbus seatd=seatd elogind= compiler=gcc
+	fam= need= nice= terminal="foot" x= lock= seatd=seatd elogind= compiler=gcc
 	xfce="xfce4-session xfce4-panel xfce4-settings xfce4-appfinder xfce4-notifyd xfce4-terminal adwaita-icon-theme"
 	case $like in
 	*" debian "*|*" ubuntu "*)
@@ -223,7 +223,6 @@ report() {
 	part_line x "$x"
 	part_line lock "$lock"
 	part_line xfce "$xfce"
-	part_line rice "$rice"
 }
 
 questions() {
@@ -234,7 +233,6 @@ questions() {
 		no_x || ! ask "X programs (Xwayland)?" y || parts="$parts x"
 		! ask "A screen lock, with your password (PAM)?" y || parts="$parts lock"
 		! ask "The XFCE desktop (starts with p9xfce)?" n || parts="$parts xfce"
-		! ask "The honeycomb rice, a finished look (starts with p9rice)?" n || parts="$parts rice"
 	fi
 	if wants x && no_x; then
 		[ -z "$asked" ] || warn "no X programs: this distribution doesn't package Xwayland"
@@ -277,7 +275,6 @@ plan() {	# what will be done; sets pkgs, extra
 	! wants x || optional="$optional $x"
 	! wants lock || optional="$optional $lock"
 	! wants xfce || optional="$optional $xfce"
-	! wants rice || optional="$optional $rice"
 	required=$need
 	case $seat in seatd) required="$required $seatd";; elogind) required="$required $elogind";; esac
 	if [ -n "$fam" ]; then pkgs=$(missing $required) extra=$(missing $optional); fi
@@ -394,17 +391,12 @@ build() {
 install_files() {	# under $destdir
 	step "Installing in $destdir$bin"
 	for f in p9wm p9wl p9way p9run p9msg p9panel p9menu p9ui p9desk p9session p9settings p9notify p9mcp; do put 755 out/$f "$destdir$bin/$f"; done
-	rm -f "$destdir$bin/p9auth" "$destdir$bin/p9xfce" "$destdir$bin/p9rice"
+	rm -f "$destdir$bin/p9auth" "$destdir$bin/p9xfce" "$destdir$bin/p9rice"	# p9rice: older versions had it
 	rm -rf "$destdir$share"
 	! wants lock || put 755 out/p9auth "$destdir$bin/p9auth"
 	if wants xfce; then
 		for f in init.lua session.sh; do put 644 gui/desktops/xfce/$f "$destdir$share/xfce/$f"; done
-		command_file p9xfce "p9run with the XFCE desktop" "" xfce
-	fi
-	if wants rice; then
-		put 644 gui/desktops/rice/init.lua "$destdir$share/rice/init.lua"
-		command_file p9rice "p9run with the honeycomb rice" \
-			'[ -n "$DBUS_SESSION_BUS_ADDRESS" ] || ! command -v dbus-run-session >/dev/null || bus="dbus-run-session --"' rice
+		command_file p9xfce "p9run with the XFCE desktop" xfce
 	fi
 	if [ -n "$p9src" ]; then
 		step "Installing plan9port in $destdir$plan9"
@@ -416,14 +408,12 @@ install_files() {	# under $destdir
 	fi
 }
 
-command_file() {	# command_file NAME WHAT LINE DIR
+command_file() {	# command_file NAME WHAT DIR
 	t=$(mktemp)
 	cat >"$t" <<-X
 		#!/bin/sh
 		# $2; the arguments are p9run's. Made by setup-wm.sh.
-		bus=
-		$3
-		exec \$bus $bin/p9run -init $share/$4/init.lua "\$@"
+		exec $bin/p9run -init $share/$3/init.lua "\$@"
 	X
 	put 755 "$t" "$destdir$bin/$1"
 	rm -f "$t"
@@ -502,7 +492,7 @@ root_stage() {	# run this script's root part
 # ---- main ----
 
 if on_guix && [ -z "$destdir" ] && [ $mode != build ]; then
-	die "on Guix System the package has it all: ./install.sh --wm, or rice.scm and gui/desktops/xfce/guix.scm for the desktops"
+	die "on Guix System the package has it all: ./install.sh --wm, or gui/desktops/xfce/guix.scm for XFCE"
 fi
 check_machine
 
@@ -537,5 +527,4 @@ step "Done"
 [ "$seat$udev" = noneno ] || say "Log out and in again first (if it doesn't start then: reboot)."
 say "On a text console (Ctrl-Alt-F2), run p9run. Ctrl-Alt-Backspace quits."
 ! wants xfce || say "With XFCE: p9xfce"
-! wants rice || say "With the rice: p9rice"
 say "What is missing, if anything: ./setup-wm.sh --check"

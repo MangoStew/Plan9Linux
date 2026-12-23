@@ -8,8 +8,8 @@ and tests: =NEXT.org=. Design: =doc/DESIGN.org=.
 
 =9p/= is the 9P half and has no graphics; =gui/= is everything that needs p9wm, and
 nothing in =9p/= may import it. All folders: =doc/DESIGN.org=, "Folders". =etc/= has
-p9mountd's service files; system configs load =etc/p9mountd-service.scm= and
-=rice.scm= by path, so those two don't move.
+p9mountd's service files; system configs load =etc/p9mountd-service.scm= by path, so
+it doesn't move.
 
 - =gui/p9wm/main.go=: flags, the 9P tree (=ctl=, =snarf=, =event=,
   =win/N/{ctl,label}=), starting programs (=sh -c "exec CMD"= with
@@ -37,7 +37,7 @@ p9mountd's service files; system configs load =etc/p9mountd-service.scm= and
 - =gui/p9wm/wm/loop.c=: the core thread's poll loop; requests in by eventfd, event
   lines out; picks the backend; runs the policy between rounds.
 - =gui/p9wm/wm/core.c=: windows, compositing (pixman), menu, gestures, requests.
-- =gui/p9wm/wm/lua.c=, =policy.h=: Lua host; =gui/p9wm/wm/lua/{prelude,rio,warren,xfwm}.lua=.
+- =gui/p9wm/wm/lua.c=, =policy.h=: Lua host; =gui/p9wm/wm/lua/{prelude,warren,xfwm}.lua=.
 - =gui/p9wm/panel.go=, =core.c= "panels": bars and wallpapers, windows that aren't in =wins=;
   use =anywin= for what concerns both. =gui/panel/=: the Go client, with drawing and fonts;
   =gui/panel/p9panel=: for scripts, and warren's bar. =gui/panel/p9menu=: the launcher.
@@ -115,7 +115,9 @@ p9mountd's service files; system configs load =etc/p9mountd-service.scm= and
   =contrib/= and more at the top); headless only, tty2 untried since.
 - 2026-12-23: warren (Glenda's rooms) is the default policy, with a dark look:
   a dark blue for what has the focus, and for nothing else. No windows on
-  several tags, no "view all", no several masters. rio stays built in.
+  several tags, no "view all", no several masters. The only other one is xfwm, for XFCE; the rio policy and the
+  honeycomb rice are gone, and what the rice had of its own (=/wm/settings=,
+  p9session) is warren's.
 - 2026-12-21: policy language is Lua 5.4, embedded (not a separate
   process on /wm/event): gestures need answers within one mouse event.
 - 2026-12-21: licence is MIT or public domain; reuse permissive open-source

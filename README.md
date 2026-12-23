@@ -30,7 +30,7 @@ elsewhere.
 | | |
 |---|---|
 | [INSTALL.org](doc/INSTALL.org) | installing, by script or by hand; checking; setting up other machines |
-| [POLICY.org](doc/POLICY.org) | configuring p9wm: keys, layouts, looks, in Lua; the honeycomb rice, a finished desktop |
+| [POLICY.org](doc/POLICY.org) | configuring p9wm: keys, layouts, looks, in Lua |
 | [PORTING.org](doc/PORTING.org) | making a Wayland program use p9wm's files; the XFCE desktop on p9wm |
 | [DESIGN.org](doc/DESIGN.org) | design of the core: p9d, namespaces, import/export |
 | [RENDER.org](doc/RENDER.org) | design of the renderer |
@@ -180,7 +180,7 @@ Wayland as an optional bridge (as Xwayland is for X11).
 p9wm (core, no Wayland linked)                p9wl (optional, on demand)
 ├ DRM/KMS + GBM/EGL/GLES (Mesa), libinput     ├ libwayland-server
 ├ devdraw: plan9port socket, /dev/draw (9P)   ├ one wsys window per toplevel
-├ policy: Lua (rio.lua, warren.lua)    ◄─wsys─►├ desktop protocols (panels, taskbar)
+├ policy: Lua (warren.lua, xfwm.lua)   ◄─wsys─►├ desktop protocols (panels, taskbar)
 └ /wm + per-window wsys files                 └ Xwayland on top, if wanted
 ```
 
@@ -247,11 +247,11 @@ socket, still has it all.
 ### Mechanism vs policy
 
 The core only does mechanism; where windows go is policy, replaceable
-without touching the core. "Being rio" or "being warren" is a policy choice.
+without touching the core. "Being warren" or "being XFCE's" is a policy choice.
 
 | Core (mechanism) | Policy (replaceable) |
 |---|---|
-| outputs, rendering, damage, planes | layout: floating (rio), tiled (warren) |
+| outputs, rendering, damage, planes | layout: tiled (warren), floating (xfwm) |
 | create, move, resize, stack, hide | workspaces, rules (app id -> workspace) |
 | input routing to the focused window | focus model, keys, mouse gestures |
 | /wm and wsys files, events | menus, borders, effects (Mango-style) |
@@ -267,9 +267,8 @@ without touching the core. "Being rio" or "being warren" is a policy choice.
   `echo reload > /wm/ctl`; on error the old config stays.
 - **External programs**, any language, via `/wm/event` + `/wm/ctl`: slower
   but restartable; for taskbars, pagers, rule daemons.
-- Shipped: `rio.lua` (floating, button-3 menu), `warren.lua` (the default: workspaces,
-  dwindle, master, monocle, scratchpad; dressed up in `gui/desktops/rice/`),
-  `xfwm.lua` (for XFCE). With no policy: windows open centred, click to focus.
+- Shipped: `warren.lua` (the default: workspaces, dwindle, master, monocle,
+  scratchpad, a bar) and `xfwm.lua` (for XFCE). With no policy: windows open centred, click to focus.
 
 ### Wayland bridge (p9wl)
 

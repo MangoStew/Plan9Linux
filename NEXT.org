@@ -12,7 +12,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 | 9P codec + server, =/net=, namespaces (=p9 rfork/bind/mount/...=), p9mountd | done |
 | p9mountd Shepherd service, =p9= group, user glenda on tty2 | installed via =~/.config/guix/p9.scm= |
 | p9wm stage 1: windows, rio UI, devdraw for plan9port programs, snarf | done; headless, nested, and KMS on tty2 (smooth) |
-| p9wm stage 2: Lua policy (warren default, rio), =/wm/event=, button bindings | done headless; tty2 untried |
+| p9wm stage 2: Lua policy (warren default), =/wm/event=, button bindings | done headless; tty2 untried |
 | Per-window view of =/wm= (=p9wm -ns=, p9d relay) | done, mount tested as gunter; glenda reports errors (Open 2) |
 | Several monitors, hotplug, workspaces and layouts per monitor | done headless; KMS untried with two |
 | Each window as files: mouse, cons, consctl, kbd, cursor, draw/, window, winname; =/wm/screen=; attach =new= makes a window | done headless, on a kernel mount too; tty2 untried |
@@ -22,8 +22,8 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 | =/wm/shm= (pictures in shared memory), SDL 3 and SDL 2 programs on it (=gui/ports/sdl/=), OpenGL without a copy in memory (read-back without a GPU) | done headless; tty2 untried |
 | GPU: compositing with GLES into scanout buffers, p9wl dmabufs without a copy, explicit sync, fullscreen buffers straight to the display; falls back to the CPU (=-gpu auto/on/off=) | done headless, and on the KMS code with faked commits (steps 11, 12); tty2 untried |
 | Wayland programs on =/wm= files: guide (=doc/PORTING.org=), mpv and kitty ports, =p9way= for the rest (foot, emacs), =/wm/clone= | done headless; tty2 untried |
-| Effects (=wm.style=), the warren window manager, =p9msg=, and =gui/desktops/rice/= (a look, on warren's bar and wallpaper); =rice.scm= packages it as =p9rice=, which glenda's tty2 session runs, with gunter's Guix Home programs and configs (=p9.scm=) | done headless (=test/step15-warren.sh=, and =p9rice -ns= with an empty home); tty2 untried |
-| Services: other programs' trees as =/wm/NAME= (=gui/p9wm/services.go=, =wmsrv/=): =p9settings= (colours, wallpaper), =p9notify= (=/wm/notify=); the rice follows the settings; nothing shows notifications yet | done headless (=test/step19-services.sh=, =step20-notify.sh=); settings on a kernel mount too; tty2 has run p9settings, looks unconfirmed; p9notify untried there |
+| Effects (=wm.style=), the warren window manager, =p9msg= | done headless (=test/step15-warren.sh=); tty2 untried |
+| Services: other programs' trees as =/wm/NAME= (=gui/p9wm/services.go=, =wmsrv/=): =p9settings= (colours, wallpaper), =p9notify= (=/wm/notify=); warren follows the settings, and starts p9session and p9settings under p9run | done headless (=test/step19-services.sh=, =step20-notify.sh=); settings on a kernel mount too; tty2 has run p9settings, looks unconfirmed; p9notify untried there |
 | Screen lock in p9wm's core, password by PAM (=gui/session/p9auth/p9auth.c=, =gui/p9wm/lock.go=); =p9session= (=/wm/session=): lock, log out, keeps programs running; =p9run= restarts a p9wm that dies locked | the user says the lock works on a laptop's own screen (2026-12-23); glenda's tty2 untried; a right password through the real =login= service untried |
 | XFCE 4.20, unmodified, on p9wm: panel, desktop, taskbar, pager, settings, notifications, log out (=doc/PORTING.org=, "XFCE on p9wm") | headless only (=test/step23-xfce.sh=), tty2 untried |
 | Scales: =/wm/scale=, =wm.scale= in init.lua, a number per monitor, fractions too; Wayland programs draw at it, Plan 9's by their display's dpi, menus and lock screen too | done; the user confirmed it on a laptop's own screen (2026-12-23, doc/RESULTS.org, "A weak laptop"); two monitors untried |
@@ -41,7 +41,9 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    2026-12-23. super-return
    foot, super-p p9menu (type =9term= or =acme= for Plan 9 ones), super-j/k focus, super-1..9 workspaces,
    super-t/w/m/f layouts, super-shift-q quit; button 3 on the background: a menu.
-- [X] 1b. warren without the rice on tty2: the user says it works (2026-12-23).
+- [X] 1b. warren on tty2: the user says it works (2026-12-23).
+- [ ] 1f. warren with p9session and p9settings, on tty2 (needs you): =p9msg -w settings/colors accent=5891d5=,
+   the lock after 10 idle minutes. They were the rice's until 2026-12-23. Headless only, tty2 untried.
 - [ ] 1d. p9ui, Lua for the desktop, on tty2 (needs you): super-shift-p, arrows, return, a click; then a
    script of yours (=doc/POLICY.org=). Headless only, tty2 untried. Missing: windows (panels only), pixels from
    memory, gradients, SVG files.
@@ -206,7 +208,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 |---+---+---|
 | =step1-net.sh= | =/net= on a kernel mount; needs p9mountd | 12, 14 with =-i= |
 | =step2-ns.sh= | rfork, bind, mount, unmount, ns, newns; needs p9mountd | 20 |
-| =step3-p9wm.sh= | stage 1 under rio | 33 |
+| =step3-p9wm.sh= | stage 1, with =test/gestures.lua= as the policy | 33 |
 | =step4-policy.sh= | policy and events | 44 |
 | =step5-wsys.sh= | window views, =-ns=; see its top for p9mountd | 18 with p9mountd, 13 without |
 | =step6-outputs.sh= | monitors, faked with =ctl outputs A 800x600 B 1000x700= | 32 |
@@ -218,7 +220,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step12-kms.sh= | kms.c with a faked seat and commits | 85 |
 | =step13-ports.sh= | foot, emacs, mpv, kitty by window files, kitty on the GPU too; run as step 5 | 82 |
 | =step14-views.sh= | wsyswin: a program sees only its own windows; run as step 5 |  |
-| =step15-warren.sh= | warren and the effects; needs a GPU or llvmpipe | 52 |
+| =step15-warren.sh= | warren and the effects; needs a GPU or llvmpipe | 55 |
 | =step16-remote.sh= | rcpu, rexport, reconnecting, devices, =/env=; run as step 9 | 38 |
 | =step17-x.sh= | X programs, a window's text; see its top | 19 |
 | =step18-two.sh= | step 9 and 16's main parts between two machines, by ssh to =FAR=user@host=; see its top | 30, without p9mountd there |
@@ -239,9 +241,9 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 * tty2 setup
 
 =~/.config/guix/p9.scm=, loaded by =config.scm=: user glenda, auto-login
-on tty2; =/etc/profile.d/p9-glenda.sh= runs the session (=p9rice -ns=, from =rice.scm=: p9d, then
+on tty2; =/etc/profile.d/p9-glenda.sh= runs the session (=p9run -ns=: p9d, then
 =p9wm -b kms -wl= once tty2 is in front). Apply: =sudo guix system reconfigure
 ~/.config/guix/config.scm= and =sudo herd restart term-tty2=. Logs:
 =~glenda/.local/state/p9/{p9wm,p9d}.log= (group-readable for gunter).
-Ctrl-Alt-Backspace quits to a shell; =sh $P9_SESSION= restarts. rio
-instead of warren: glenda's =~/.config/p9wm/init.lua= with =require "rio"=.
+Ctrl-Alt-Backspace quits to a shell; =sh $P9_SESSION= restarts.
+=p9.scm= also links gunter's configs, theme and wallpaper into glenda's home at each login (its =%p9-home=).
