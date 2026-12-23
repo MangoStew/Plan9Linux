@@ -33,6 +33,20 @@ end
 local own = io.open(conf .. "/foot/foot.ini")
 if own then own:close() end
 
+-- The first of these fonts that is installed: foot takes a missing one for
+-- some other, perhaps not monospaced. Nerd Fonts has Iosevka Term too, under
+-- its own name. The first, if fc-list can't tell.
+local function installed(...)
+	for _, name in ipairs{ ... } do
+		local p = io.popen("fc-list '" .. name .. "' family 2>/dev/null")
+		local some = p and p:read("l")
+		if p then p:close() end
+		if some then return name end
+	end
+	return (...)
+end
+local font = installed("Iosevka Term", "IosevkaTerm Nerd Font Mono", "DejaVu Sans Mono", "Liberation Mono")
+
 -- colours the windows, and the terminals to come: foot's own settings say
 -- how those look, until colours are set here (set).
 local function look(set)
@@ -46,12 +60,12 @@ local function look(set)
 	w.bg, w.raised, w.border, w.accent = c.bg, c.bg_alt, c.border, c.accent
 	w.fg, w.dim, w.urgent = c.fg, c.fg_dim, c.urgent
 	warren.bar = "-size 0x32 -margin 8,10,0,10 -radius 16 -pad 6 -fontsize 16 -bg " .. c.bg .. "a0"
-	warren.font = "Iosevka Term"
+	warren.font = font
 	warren.restyle()
 	local term = "foot -o colors-dark.alpha=0.74"
 	local function opt(k, v) if v then term = term .. " -o '" .. k .. "=" .. v .. "'" end end
 	if not own then	-- foot's defaults are small and plain
-		opt("font", "Iosevka Term:size=16,Symbols Nerd Font Mono:size=16")
+		opt("font", font .. ":size=16,Symbols Nerd Font Mono:size=16")
 		opt("pad", "12x10")
 	end
 	if set or not own then
