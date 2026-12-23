@@ -54,7 +54,7 @@ answer beforehand.
 |  | Handles |
 |---+---|
 | Init | systemd, OpenRC, runit, dinit, SysV; for others it prints the command to run |
-| Packages for p9wm | Debian, Ubuntu, Fedora, Arch, openSUSE, Alpine, Void and relatives |
+| Packages for p9wm | Debian, Ubuntu, Fedora, Arch, openSUSE, Alpine, Void and relatives; eweOS |
 | Guix System | installs the package, prints what the system config needs |
 | Not | NixOS, CPUs other than x86_64 |
 
@@ -373,6 +373,13 @@ sudo xbps-install -S go gcc git pkg-config perl procps-ng which \
 	foot xorg-server-xwayland xwayland-satellite
 #+end_src
 
+*eweOS* (no Xwayland there, so no X programs)
+
+#+begin_src sh
+sudo pacman -S --needed go base-devel git perl pkgconf pixman lua54 libdrm mesa libglvnd \
+	seatd libinput libxkbcommon wayland wayland-protocols linux-uapi-headers foot
+#+end_src
+
 *Another one*: a C compiler, git, perl, =which=, =wayland-scanner=, and
 whatever has these pkg-config files:
 
@@ -405,7 +412,7 @@ mkdir -p ~/.local/share/pkgconfig
 export PKG_CONFIG_PATH="$HOME/.local/share/pkgconfig"
 #+end_src
 
-*wlr-protocols*: Debian, Ubuntu, Void and openSUSE don't have it. It is only
+*wlr-protocols*: Debian, Ubuntu, Void, openSUSE and eweOS don't have it. It is only
 some XML files:
 
 #+begin_src sh
