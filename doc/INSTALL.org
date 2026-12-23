@@ -19,7 +19,7 @@ Needs Linux on x86_64 (the only CPU tried) with 9p support (=9p=, =9pnet=,
 Guix System is in regular use. =install.sh --prebuilt= (install, reinstall,
 mount =/net=, uninstall) passed in VMs of Ubuntu 24.04 (systemd) and Alpine
 3.25 (OpenRC) on 2026-12-22, and =install.sh --wm= in one of Alpine 3.25 on
-2026-12-23. Not tried: runit, dinit, SysV, and =--wm= on the other distributions.
+2026-12-23. Not tried: runit, SysV, and =--wm= on the other distributions.
 
 * The scripts
 
@@ -512,7 +512,11 @@ Ctrl-Alt-Backspace quits. The logs are in =~/.local/state/p9/=.
 - Alpine 3.25 in a VM, from a plain system (busybox, mdev): =install.sh --wm=,
   a reboot, then =p9run= on tty2 with seatd and udev: foot, wmenu, the lock with
   the user's password (2026-12-23). Without a GPU, and not on a real machine.
-- *Not tried*: part 2 on the other distributions; the runit, dinit and SysV files.
+- eweOS (musl, dinit, busybox, libudev-zero), in a container: =install.sh --wm=
+  installs the packages and builds everything, and p9wm passes the headless tests of steps
+  3, 4, 6, 7, 12, 15, 19, 21, 22, 24, 27 and 28 (2026-12-23). An earlier version runs on a real
+  laptop there, with p9mountd and seatd started by dinit; this one is untried on it.
+- *Not tried*: part 2 on the other distributions; the runit and SysV files.
 
 If you get one working, or not, please open an issue with the distribution,
 its version and the message.
