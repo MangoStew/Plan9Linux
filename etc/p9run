@@ -10,7 +10,16 @@ export PLAN9=@PLAN9@
 # foot, wmenu and the X server come last: your own, if installed, win
 export PATH="$bin:$bin/9:$PATH:$PLAN9/bin:@WLBIN@"
 export TERMINFO_DIRS="$TERMINFO_DIRS:@FOOT@/share/terminfo"	# the first, empty, is the default place
-export P9SRV="${XDG_RUNTIME_DIR:-/tmp/p9-$USER}/p9/srv"
+# Wayland needs this directory; a login without logind (Alpine's) doesn't make it
+if [ -z "$XDG_RUNTIME_DIR" ]; then
+	export XDG_RUNTIME_DIR="/tmp/xdg-$(id -u)"
+	mkdir -m 700 "$XDG_RUNTIME_DIR" 2>/dev/null
+	if [ -L "$XDG_RUNTIME_DIR" ] || [ ! -d "$XDG_RUNTIME_DIR" ] || [ ! -O "$XDG_RUNTIME_DIR" ]; then
+		echo "p9run: $XDG_RUNTIME_DIR isn't yours; set XDG_RUNTIME_DIR" >&2
+		exit 1
+	fi
+fi
+export P9SRV="$XDG_RUNTIME_DIR/p9/srv"
 log=$HOME/.local/state/p9
 mkdir -p "$P9SRV" "$log" || exit 1
 if pgrep -u "$(id -u)" -x p9wm >/dev/null; then

@@ -18,7 +18,7 @@ package main
 // host, it also gets the Plan 9 mount points: empty /net, /n, /wm and
 // /mnt/term, and
 // /srv bound to the user's p9d srv directory ($P9SRV, default
-// $XDG_RUNTIME_DIR/p9/srv), in place of the host's /srv if it has one.
+// $XDG_RUNTIME_DIR/p9/srv, else /tmp/p9-$USER/srv), in place of the host's /srv if it has one.
 // /env has a file for each environment variable, private to the namespace;
 // Linux programs have their own copies, so a change there is seen by those
 // that read the file, and by what "p9 env cmd" runs.
@@ -95,7 +95,16 @@ func srvDir() string {
 	if d := os.Getenv("XDG_RUNTIME_DIR"); d != "" {
 		return filepath.Join(d, "p9", "srv")
 	}
-	return ""
+	// p9d's own fallback. Anyone can make a directory in /tmp first: it has
+	// to be ours.
+	d := filepath.Join(os.TempDir(), "p9-"+os.Getenv("USER"), "srv")
+	for _, p := range []string{filepath.Dir(d), d} {
+		var st syscall.Stat_t
+		if syscall.Lstat(p, &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFDIR || int(st.Uid) != os.Getuid() {
+			return ""
+		}
+	}
+	return d
 }
 
 func stage2(args []string) error {
