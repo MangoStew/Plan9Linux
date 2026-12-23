@@ -163,6 +163,7 @@ void core_key(int rune, int base, int mods);	/* repeats, compose */
  * (modifiers, releases); on a press base names the key, modifiers too, if
  * a rune can (else -1). The first press comes here, not to core_key. */
 void core_keycode(int code, int down, int rune, int base, int mods);
+void core_lid(int closed);
 void core_setkeymap(char *xkbtext);	/* malloc'd; the core keeps it */
 void core_focusout(void);
 void core_quit(void);

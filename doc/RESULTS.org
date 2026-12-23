@@ -771,4 +771,122 @@ In QEMU with virtio-gpu, no GPU: busybox's login, mdev, no seat manager.
 - Alpine's xfce4-notifyd is built without Wayland.
 - 9term from the launcher or from foot fails with a =nowsys= plan9port (=9term:
   initdraw=): Wayland programs get no =wsysid=, and there is no X11 devdraw to
-  fall back on, as there is on Guix. =wsysid=p9wm/new 9term= works.
+  fall back on, as there is on Guix. Now p9wm
+  gives them =wsysid=p9wm/new=: a new window.
+
+** Step 25: a clean-up, and rude clients (headless; tty2 untried)
+
+The whole code was read for crashes, leaks and loops. =test/step25-rude.sh= does
+to p9wl and p9wm what no library does; those before failed 9 of its 11 checks.
+The one with rows shorter than the width passed then too: p9wl read up to
+48 KB past the client's memory, usually something else that was mapped.
+
+- One client could take everybody down: p9wl by hiding a popup the way SDL
+  hides a window (role objects first, then an empty commit); p9wm by a string
+  length beyond its message (libdraw's =convM2W= believes it), drawing before
+  =Tinit=, a =t= with an image that is no window, or a huge =-W= or image (memdraw
+  counts words in 32 bits). Two =Tinit= gave one connection two windows.
+- Pasting more than 16 MB hung up the program that pasted.
+- p9wm woke 125 times a second while an animation couldn't be shown (another
+  VT, no monitor, host window hidden): =animate= ran only when a frame could.
+- The cursor stayed as it was when a program went from one of its own to
+  another: =shown= pointed into the client's own copy, so it compared equal.
+- Layer surfaces that repeat a setting at each configure made p9wl configure
+  them for ever.
+- Leaks, per use: an open racing a disconnect (srv9p), the attach of a mount
+  that went away (dev/remote; =new= windows stayed), union fds into rcpu's
+  children, a thread, two files and a =/wm/event= reader per closed window
+  (p9win.c), names and polygons in devdraw.c.
+- Spins: p9win's pipe after the window went (kitty, mpv), wmsrv's event loop at
+  its end, client9p with every tag in use. rcpu polled at 5 Hz.
+- Not reproduced by a test, from reading only: the VT, cursor, nested, SDL,
+  kitty and mpv ones.
+
+** Step 26: the least busy machine (three p9d on one machine; real ones untried)
+
+=rcpu -h any= and =/srv/res=; =test/step26-any.sh=, 11 checks.
+
+- The load average alone can't choose: it takes in a new job over a minute, so
+  =make -j= would send everything to one machine. After t seconds 1-exp(-t/60)
+  of a job is in it; p9d adds the rest for the jobs it has placed itself. Six at
+  once on two equal machines went three and three.
+- p9d chooses, not p9: it sees each connection end. Two machines that ask
+  don't know of each other's jobs until the load shows them.
+- A load is kept 5 seconds, a failure 30, unless nothing else is left.
+- =make -j CC=...= needs the files by =/mnt/term=, and =</dev/null=, else each
+  job takes the terminal. Its =CC= is exported: a wrapper that uses =$CC= calls itself.
+- Not measured: whether it is faster than compiling here. Each file read or
+  written is a round trip or more.
+
+** ember instead of dwl (headless only, tty2 untried)
+
+- dwl is gone and ember is the built-in default. An =init.lua= that still
+  requires dwl gets an error in the log and the built-in ember (step 4).
+- Step 4 took the last of =ls win= for the topmost window; it is sorted by id.
+  It now clicks where the windows overlap.
+
+** A weak laptop: Celeron N4020, 4 GB, eweOS (musl, dinit)
+
+p9wm at 6ef9de6 on KMS, drawing on its UHD 600, with the rice; no logind.
+Costs are of one core of two; 60 Hz animations in a private headless p9wm at
+1366x768, on the same GPU (so without the page flips).
+
+| Load | p9wm | p9wl |
+|---+---+---|
+| nothing to draw (headless) | 0 | 0 |
+| the live desktop: rice, foot, htop, untouched | 1.2% | 0.8% |
+| OpenGL at 60 Hz: 1.6 ms of CPU a frame, 61 frames/s | 8.0% | 1.6% |
+| foot, printing 11 MB in 1.9 s | 6.2% | 3.1% |
+| OpenGL unpaced, 424 frames/s | 33% | 13% |
+
+- Memory: p9wm 78 MB, 19 of them its own, the rest mostly Mesa's; 12 MB
+  drawing on the CPU. p9wl 2 to 13 MB, p9d, p9mountd and the services 3 to 5 each.
+- =-gpu off=: the compositing costs about twice as much a frame, and OpenGL
+  programs fall to llvmpipe.
+- Steps 4, 6, 11, 22, 24 pass there; 7 but for its nested part, which
+  =setup-wm.sh='s build doesn't have (=-tags nested=); 21 needs python3.
+- With seatd and no logind nothing locked the screen before a suspend. Now
+  p9wm tells of the lid (libinput's switch; =lid 1= in =/wm/event=) and
+  p9session locks, unless there are other monitors; and it locks on waking
+  up: a timerfd with TFD_TIMER_CANCEL_ON_SET ends its wait then, and
+  CLOCK_BOOTTIME has gone ahead of CLOCK_MONOTONIC. In a VM, after S3, that
+  was within 3 ms; setting the clock alone doesn't lock.
+
+** Step 27: panels (headless only, on the CPU and a Radeon; tty2 untried)
+
+- They are windows kept out of =wins=, so no policy can tile, focus or hide them.
+- A panel isn't there, and reserves nothing, until it has drawn: windows are
+  arranged once, and an unfinished one takes no clicks.
+- devdraw keeps the pointer inside the window it tells, and drops moves if the
+  reader is behind. A bar would never have heard the pointer leave: panels
+  aren't clamped, and that record is always queued.
+- When its size changes a panel keeps its old picture, so it doesn't flash.
+- p9wl's bars and ours on one edge: ours go inside p9wl's.
+- Fonts: golang.org/x/image (BSD), vendored; no hinting, shaping or colour
+  emoji. fc-match finds them, and one for each character missing; else Go's own.
+
+** ember is warren, with a dark theme (headless only, tty2 untried)
+
+- An =init.lua= that still requires ember gets an error in the log and the
+  built-in warren, as with dwl.
+- Menu text was always black, so unreadable on a dark =menu= (the rice's too):
+  now =menu= takes a text colour, else it is black or white, by the background.
+- The look is applied in =warren.start()=, by =wm.defaultstyle=, which leaves
+  alone what =wm.style= was told before it; what it is told later wins anyway.
+
+** The rice without Quickshell (headless only; tty2 untried)
+
+- Its bar and wallpaper are warren's (p9panel); super-p is wmenu-run. The
+  package no longer pulls in Quickshell or Qt.
+- Gone with it: notifications on the screen (p9notify still keeps its log),
+  volume, calendar, stats. NEXT.org, 1a.
+- =wm.spawn= puts =exec= before the command, so of =a || b= only =a= runs:
+  write =sh -c '...'=.
+- Tested in step 15, with an empty home.
+- The bar is on by default, with the workspaces as a map (=%{G:dot}=, =ring=, =line=
+  in p9panel); corners, shadows, blur and 120 ms of motion, with a GPU. Not measured:
+  what they cost the weak laptop, which had none without the rice.
+- The wallpaper, fog over pines (Thomas Griesbeck, CC0, 1.2 MB), is embedded in
+  p9panel: nothing to install or find. The terminal is foot with our background,
+  see-through; =foot -C= tries the options first, as a foot too old for them won't start.
+- A dark accent needs light text on it: menus, bar and launcher choose by brightness.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,7 +57,7 @@ func word(s string) (string, string) {
 	return s, ""
 }
 
-// quoted is word, or a string in rc's quotes: 'a b', with ” for one.
+// quoted is word, or a string in rc's quotes: 'a b', where a doubled quote is one.
 func quoted(s string) (string, string) {
 	s = strings.TrimLeft(s, " \t\n")
 	if !strings.HasPrefix(s, "'") {
@@ -110,14 +111,10 @@ func signed(sign, neg, abs, pos int) int {
 func parseWctl(s string, r, screen rect) (wctlMsg, error) {
 	m := wctlMsg{}
 	w, s := word(s)
-	for _, c := range wctlCmds {
-		if w == c {
-			m.cmd = c
-		}
-	}
-	if m.cmd == "" {
+	if !slices.Contains(wctlCmds, w) {
 		return m, errWctlCmd
 	}
+	m.cmd = w
 	if m.cmd == "new" { // rio's size; without -r and the like the policy decides
 		r = rect{32, 32, 32 + min(600, screen.x1-screen.x0), 32 + min(400, screen.y1-screen.y0)}
 	}
@@ -151,11 +148,7 @@ func parseWctl(s string, r, screen rect) (wctlMsg, error) {
 			s = strings.TrimLeft(rest, " \t]")
 			continue
 		}
-		known := false
-		for _, n := range wctlNums {
-			known = known || n == p
-		}
-		if !known {
+		if !slices.Contains(wctlNums, p) {
 			break
 		}
 		n, sign, more, err := number(rest)

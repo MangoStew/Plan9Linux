@@ -1,5 +1,6 @@
 /* p9wm: vendored from plan9port src/cmd/devdraw/devdraw.c (MIT, see p9p-LICENSE).
- * Added: draw_freeclient at the end. */
+ * Changed: draw_freeclient at the end; the 'w' message; limits, and leaks per
+ * message, since here one process serves every client for days. */
 /*
  * /dev/draw simulator -- handles the messages prepared by the draw library.
  * Doesn't simulate the file system part, just the messages.
@@ -373,6 +374,7 @@ drawdelname(Client *client, DName *name)
 {
 	int i;
 
+	free(name->name);
 	i = name-client->name;
 	memmove(name, name+1, (client->nname-(i+1))*sizeof(DName));
 	client->nname--;
@@ -461,6 +463,7 @@ drawfreedimage(Client *client, DImage *dimage)
 			_freememimage(l);
 	}
     Return:
+	free(dimage->name);
 	free(dimage->fchar);
 	free(dimage);
 }
@@ -747,6 +750,9 @@ draw_datawrite(Client *client, void *v, int n)
 				}
 				continue;
 			}
+			/* memdraw counts its words in 32 bits */
+			if(Dx(r) > 0 && Dy(r) > 0 && (vlong)Dx(r)*Dy(r) > 1<<28)
+				goto Edrawmem;
 			i = allocmemimage(r, chan);
 			if(i == 0)
 				goto Edrawmem;
@@ -839,7 +845,7 @@ draw_datawrite(Client *client, void *v, int n)
 			drawpoint(&p, a+9);
 			e0 = BGLONG(a+17);
 			e1 = BGLONG(a+21);
-			if(e0<0 || e1<0){
+			if(e0<0 || e1<0 || e0>1<<16 || e1>1<<16){	/* it walks the axes */
 				err = "invalid ellipse semidiameter";
 				goto error;
 			}
@@ -978,6 +984,7 @@ draw_datawrite(Client *client, void *v, int n)
 			for(c=0; c<a[1]; c++) {
 				switch(a[2+c]) {
 				default:
+					free(fmtstrflush(&fmt));
 					err = "unknown query";
 					goto error;
 				case 'd':	/* dpi */
@@ -988,6 +995,7 @@ draw_datawrite(Client *client, void *v, int n)
 					break;
 				}
 			}
+			free(client->readdata);
 			client->readdata = (uchar*)fmtstrflush(&fmt);
 			if(client->readdata == nil)
 				goto Enomem;
@@ -1228,11 +1236,12 @@ draw_datawrite(Client *client, void *v, int n)
 				q = p;
 				oesize = esize;
 				u = drawcoord(u, a+n, ox, &p.x);
-				if(!u)
+				if(u)
+					u = drawcoord(u, a+n, oy, &p.y);
+				if(!u){
+					free(pp);
 					goto Eshortdraw;
-				u = drawcoord(u, a+n, oy, &p.y);
-				if(!u)
-					goto Eshortdraw;
+				}
 				ox = p.x;
 				oy = p.y;
 				if(doflush){
@@ -1416,7 +1425,7 @@ draw_datawrite(Client *client, void *v, int n)
 				goto error;
 			}
 			for(j=1; j<nw; j++)
-				if(lp[j]->layer->screen != lp[0]->layer->screen){
+				if(lp[j]->layer == nil || lp[j]->layer->screen != lp[0]->layer->screen){
 					err = "images not on same screen";
 					free(lp);
 					goto error;

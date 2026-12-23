@@ -188,13 +188,25 @@ draw_pollfds(struct pollfd *p, int max)
 	return n;
 }
 
+/* wm_main polls 256 files: more clients than this would never be heard. */
+enum { Maxconns = 240 };
+
 static void
 newconn(void)
 {
-	int fd;
+	int fd, n;
 	Conn *c;
 
+	n = 0;
+	for(c = conns; c; c = c->next)
+		n++;
 	while((fd = unixaccept(lfd)) >= 0){
+		if(n >= Maxconns){
+			fprint(2, "p9wm: too many clients\n");
+			close(fd);
+			continue;
+		}
+		n++;
 		c = mallocz(sizeof *c, 1);
 		c->c.rfd = c->c.wfd = fd;
 		c->c.displaydpi = 100;
@@ -267,7 +279,7 @@ draw_send(Client *cl, uchar *p, int n)
 	c = (Conn*)cl;
 	if(c->hungup)
 		return;
-	if(c->olen + n > Maxqueue){
+	if(c->olen > Maxqueue){		/* one large reply (a snarf) may always wait */
 		fprint(2, "p9wm: client not reading; hanging up\n");
 		draw_hangup(c);
 		return;
@@ -282,11 +294,61 @@ draw_send(Client *cl, uchar *p, int n)
 		draw_hangup(c);
 }
 
+/* convM2W believes the lengths in a message: are they within its len bytes? */
+static int
+goodmsg(uchar *p, u32int len)
+{
+	u32int n, off;
+	int i, nstr;
+
+	if(len < 6)
+		return 0;
+	nstr = 0;
+	switch(p[5]){
+	case Tinit:
+		nstr = 2;
+		break;
+	case Tlabel:
+	case Tctxt:
+	case Twrsnarf:
+		nstr = 1;
+		break;
+	case Twrdraw:
+		if(len < 10)
+			return 0;
+		GET(p+6, n);
+		return n <= len-10;
+	case Trddraw:
+		return len >= 10;
+	case Tmoveto:
+		return len >= 14;
+	case Tbouncemouse:
+		return len >= 18;
+	case Tresize:
+		return len >= 22;
+	case Tcursor:
+		return len >= 79;
+	case Tcursor2:
+		return len >= 343;
+	}
+	off = 6;
+	for(i = 0; i < nstr; i++){
+		if(len - off < 4)
+			return 0;
+		GET(p+off, n);
+		off += 4;
+		if(n > len - off)
+			return 0;
+		off += n;
+	}
+	return 1;
+}
+
 /* Read what is there; run every complete message. 0 = keep, -1 = close. */
 static int
 readconn(Conn *c)
 {
-	int n, m;
+	int n, off;
 	u32int len;
 	Wsysmsg w;
 
@@ -302,29 +364,32 @@ readconn(Conn *c)
 	if(n < 0)
 		return errno == EAGAIN || errno == EINTR ? 0 : -1;
 	c->len += n;
-	while(c->len >= 4){
-		GET(c->buf, len);
+	for(off = 0; c->len - off >= 4; off += len){
+		GET(c->buf+off, len);
 		if(len < 4 || len > 64*1024*1024){
 			fprint(2, "p9wm: bad message length %ud\n", len);
 			return -1;
 		}
-		if(c->len < len){
-			if(len > c->nbuf){
-				c->nbuf = len;
-				c->buf = realloc(c->buf, c->nbuf);
-			}
+		if(c->len - off < len)
 			break;
-		}
-		if(convM2W(c->buf, len, &w) <= 0){
+		if(!goodmsg(c->buf+off, len) || convM2W(c->buf+off, len, &w) <= 0){
 			fprint(2, "p9wm: cannot convert message\n");
 			return -1;
 		}
 		srv_runmsg(&c->c, &w);
 		if(c->hungup)
 			return -1;
-		m = len;
-		memmove(c->buf, c->buf+m, c->len-m);
-		c->len -= m;
+	}
+	if(off > 0){
+		memmove(c->buf, c->buf+off, c->len-off);
+		c->len -= off;
+	}
+	if(c->len >= 4){	/* room for all of the next one */
+		GET(c->buf, len);
+		if(len > c->nbuf){
+			c->nbuf = len;
+			c->buf = realloc(c->buf, c->nbuf);
+		}
 	}
 	return 0;
 }
@@ -332,7 +397,7 @@ readconn(Conn *c)
 void
 draw_dispatch(struct pollfd *p, int n)
 {
-	Conn *c, *next;
+	Conn *c;
 	int i;
 
 	/* conns may change while running messages: match by fd. */
@@ -343,14 +408,12 @@ draw_dispatch(struct pollfd *p, int n)
 			newconn();
 			continue;
 		}
-		for(c = conns; c; c = next){
-			next = c->next;
+		for(c = conns; c; c = c->next)
 			if(c->fd == p[i].fd){
 				if((p[i].revents & POLLOUT) && writeconn(c) < 0
 				|| (p[i].revents & (POLLIN|POLLHUP|POLLERR)) && readconn(c) < 0)
 					freeconn(c);
 				break;
 			}
-		}
 	}
 }

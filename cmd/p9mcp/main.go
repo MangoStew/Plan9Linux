@@ -28,6 +28,7 @@ import (
 
 	"plan9linux/client9p"
 	"plan9linux/proto"
+	"plan9linux/wmsrv"
 )
 
 type request struct {
@@ -59,12 +60,12 @@ func num(d string) obj { return obj{"type": "integer", "description": d} }
 func flg(d string) obj { return obj{"type": "boolean", "description": d} }
 
 var tools = []tool{
-	{"start", "Start a private headless p9wm (dwl policy) and attach to it, replacing one started before.", obj{
+	{"start", "Start a private headless p9wm (warren policy) and attach to it, replacing one started before.", obj{
 		"size":    str("screen size, default 1024x768"),
 		"wayland": flg("run the Wayland bridge too (foot, wmenu); default true"),
 		"ns":      flg("run programs in namespaces with /wm (needs p9d and p9mountd)"),
 		"term":    str("command for new Plan 9 windows, default 9term"),
-		"init":    str("policy file instead of the built-in dwl"),
+		"init":    str("policy file instead of the built-in warren"),
 	}, nil, start},
 	{"attach", "Attach to a p9wm that is already running, such as the user's own session. Input then goes to that screen.", obj{
 		"srv": str("its srv directory (p9wm -srv), default $P9SRV or $XDG_RUNTIME_DIR/p9/srv"),
@@ -188,12 +189,18 @@ func dial(srv string) error {
 	if err != nil {
 		return err
 	}
-	conn, err = client9p.Dial(c)
+	n, err := client9p.Dial(c)
 	if err != nil {
+		c.Close()
 		return err
 	}
-	root, err = conn.Attach(os.Getenv("USER"), "")
-	return err
+	r, err := n.Attach(os.Getenv("USER"), "")
+	if err != nil {
+		n.Close()
+		return err
+	}
+	conn, root = n, r
+	return nil
 }
 
 func start(a *args) ([]obj, error) {
@@ -262,10 +269,7 @@ func attach(a *args) ([]obj, error) {
 	stop(nil)
 	srv := a.Srv
 	if srv == "" {
-		srv = os.Getenv("P9SRV")
-	}
-	if srv == "" {
-		srv = filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "p9", "srv")
+		srv = wmsrv.SrvDir()
 	}
 	if err := dial(srv); err != nil {
 		return nil, err

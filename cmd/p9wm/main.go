@@ -3,7 +3,7 @@
 // Command p9wm is a window system for plan9port programs (9term, acme,
 // sam): CPU rendering on a VT (-b kms), nested in a Wayland desktop
 // (-tags nested) or headless. Its policy (menus, keys, placement, layout)
-// is Lua: ~/.config/p9wm/init.lua, else the built-in dwl; rio is built in
+// is Lua: ~/.config/p9wm/init.lua, else the built-in warren; rio is built in
 // too (see -module).
 //
 // It posts its file tree in the srv directory as "wsys":
@@ -17,7 +17,7 @@
 //	                      lock (then only the user's password unlocks: lock.go)
 //	event          read: one line per event, from the open on: new N,
 //	               close N, focus N, label N text, geom N x0 y0 x1 y1,
-//	               hide N, unhide N, locked 0|1, nolock WHY, output add|change|del NAME WxH x y
+//	               panel new N, panel close N, hide N, unhide N, locked 0|1, nolock WHY, lid 1|0 (closed, open), output add|change|del NAME WxH x y
 //	outputs        one line per monitor: name minx miny maxx maxy, then 1
 //	               if the pointer is on it, else 0
 //	scale          one line per monitor: name and how large things are to be,
@@ -26,7 +26,7 @@
 //	idle           milliseconds since the last input; then the window whose
 //	               program is watched (a film: that counts as input), or 0
 //	locked         1 if the screen is, else 0
-//	status         a line the policy keeps for bars (ember: JSON)
+//	status         a line the policy keeps for bars (warren: JSON)
 //	snarf          the snarf buffer (nested: the desktop's clipboard)
 //	win/N/ctl      read: minx miny maxx maxy current|notcurrent visible|hidden
 //	               write: move x y | resize minx miny maxx maxy | top |
@@ -35,6 +35,7 @@
 //	win/N/label    the window's label
 //	win/N/wdir     its directory: as written, else its first program's
 //	wsys/N/        rio's name for that: the files as window N's program has them
+//	panel/         bars, wallpapers, launchers: what isn't a window: panel.go
 //	kbdin          write: type into the current window
 //	win/N/{mouse,cons,text,consctl,kbd,cursor,winname,window,shm,draw}
 //	               the window's devices, see files.go
@@ -60,8 +61,8 @@
 // does. So a program, on this machine or another, needs no p9wm to start it.
 //
 // With -wl, Wayland programs run too: p9wl (p9wl/p9wl.c) is started beside
-// p9wm, and each of their windows is a window here like any other. X programs too, through xwayland-satellite
-// (xwayland.go).
+// p9wm, and each of their windows is a window here like any other. X programs
+// too, through xwayland-satellite (xwayland.go).
 //
 // That is all of the session, for window managers, panels and the like. A
 // second tree, "wsyswin", has only what a program needs for its own windows:
@@ -85,6 +86,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -94,13 +96,14 @@ import (
 	"plan9linux/proto"
 	"plan9linux/srv9p"
 	"plan9linux/wm"
+	"plan9linux/wmsrv"
 )
 
 var (
 	drawname = flag.String("name", "p9wm", "devdraw socket name in plan9port's namespace dir")
 	term     = flag.String("term", "9term", "command New runs in a window")
 	ns       = flag.Bool("ns", false, "run each window's program in its own namespace, the window's files on /wm (no setuid programs there: sudo won't work)")
-	wl       = flag.Bool("wl", false, "run Wayland programs too, through p9wl; dwl then uses foot and wmenu-run")
+	wl       = flag.Bool("wl", false, "run Wayland programs too, through p9wl; warren then uses foot and wmenu-run")
 	xwl      = flag.Bool("x", true, "with -wl, X programs too, if "+xsat+" and Xwayland are installed")
 	auth     = flag.String("auth", "", "program that checks the password to unlock (default: p9auth)")
 	lockFile = flag.String("lockfile", "", "file that exists while the screen is locked; with it there, start locked")
@@ -116,26 +119,16 @@ func namespace() string {
 	return filepath.Join("/tmp", "ns."+os.Getenv("USER")+"."+strings.ReplaceAll(d, "/", "_"))
 }
 
-func defaultSrv() string {
-	if d := os.Getenv("P9SRV"); d != "" {
-		return d
-	}
-	if d := os.Getenv("XDG_RUNTIME_DIR"); d != "" {
-		return filepath.Join(d, "p9", "srv")
-	}
-	return filepath.Join(os.TempDir(), "p9-"+os.Getenv("USER"), "srv")
-}
-
 func main() {
 	backend := flag.String("b", defaultBackend(), "backend: kms (own a VT), nested (Wayland window) or headless")
 	size := flag.String("size", "1024x768", "screen size (headless; first nested size)")
 	out := flag.String("o", "", "headless: write each frame to this PPM file")
-	srvDir := flag.String("srv", defaultSrv(), "directory to post wsys in")
+	srvDir := flag.String("srv", wmsrv.SrvDir(), "directory to post wsys in")
 	gpu := flag.String("gpu", cmp.Or(os.Getenv("P9WM_GPU"), "auto"), "draw on the GPU: auto (kms only, if it has one), on, off; default: $P9WM_GPU")
 	probe := flag.Bool("probe", false, "kms: list the outputs, try the GPU, and exit, showing nothing")
 	timeout := flag.Duration("timeout", 0, "quit after this long (a safety net when trying -b kms)")
 	init := flag.String("init", "", "policy file instead of ~/.config/p9wm/init.lua (none: no policy)")
-	module := flag.String("module", "", "print a built-in policy module (prelude, rio, dwl, ember) and exit")
+	module := flag.String("module", "", "print a built-in policy module (prelude, rio, warren, xfwm) and exit")
 	flag.Parse()
 
 	if *module != "" {
@@ -252,6 +245,9 @@ func events() {
 		}
 		f := strings.Fields(ev)
 		if len(f) < 2 {
+			if ev == "status " { // the policy cleared it
+				broadcast(ev)
+			}
 			continue
 		}
 		if f[0] == "spawn" { // spawn command: a Wayland program, usually
@@ -296,16 +292,26 @@ func events() {
 				wm.Request(fmt.Sprintf("wctl %d delete", id))
 			}
 		case "close":
-			procMu.Lock()
-			c := procs[id]
-			delete(procs, id)
-			procMu.Unlock()
-			if c != nil && c.Process != nil {
-				syscall.Kill(-c.Process.Pid, syscall.SIGHUP)
+			closed(id)
+		case "panel": // panel new|close N
+			if f[1] == "close" && len(f) == 3 {
+				id, _ = strconv.Atoi(f[2])
+				closed(id)
 			}
-			forget(id)
 		}
 	}
+}
+
+// closed: window or panel id is gone, and its program is to go.
+func closed(id int) {
+	procMu.Lock()
+	c := procs[id]
+	delete(procs, id)
+	procMu.Unlock()
+	if c != nil && c.Process != nil {
+		syscall.Kill(-c.Process.Pid, syscall.SIGHUP)
+	}
+	forget(id)
 }
 
 // mountView has a program see its own windows on /wm (view.go), then runs
@@ -383,6 +389,7 @@ func serve(path string) {
 			Get: func() (string, error) { return readImage(0) }},
 		&winsDir{path: srv9p.NewPath()},
 		&wsysDir{winsDir{path: srv9p.NewPath()}},
+		newPanelsDir(),
 		kbdinFile(),
 		kbdtapFile(),
 		cloneFile(func() (int, error) {
@@ -436,10 +443,6 @@ func writeCtl(msg string) error {
 	}
 	if msg == "lock" {
 		return lock()
-	}
-	if strings.HasPrefix(msg, "key ") || strings.HasPrefix(msg, "do ") {
-		_, err := wm.Request("ctl " + msg) // keep the text as is
-		return err
 	}
 	_, err := wm.Request("ctl " + msg)
 	return err
@@ -503,12 +506,10 @@ func windowID(name string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	for _, i := range ids {
-		if i == id {
-			return id, nil
-		}
+	if !slices.Contains(ids, id) {
+		return 0, srv9p.ErrNotFound
 	}
-	return 0, srv9p.ErrNotFound
+	return id, nil
 }
 
 func (d *winsDir) List() ([]srv9p.Node, error) {
@@ -649,9 +650,12 @@ type ownWindow struct {
 	id int
 }
 
-func (w *ownWindow) Detach() {
-	wm.Request(fmt.Sprintf("wctl %d delete", w.id))
-	programEnded(w.id)
+func (w *ownWindow) Detach() { deleteOwn(w.id) }
+
+// deleteOwn deletes a window whose program is whoever made it by its files.
+func deleteOwn(id int) {
+	wm.Request(fmt.Sprintf("wctl %d delete", id))
+	programEnded(id)
 }
 
 // newRequest is the core's request for an attach as new, whose parameters
@@ -689,10 +693,12 @@ func newView(args []string, shared []srv9p.Node) (srv9p.Node, error) {
 	}
 	id, _ := strconv.Atoi(s)
 	if err := settle(id, m); err != nil {
+		deleteOwn(id)
 		return nil, err
 	}
 	v, err := winView(s, shared)
 	if err != nil {
+		deleteOwn(id)
 		return nil, err
 	}
 	return &ownWindow{v.(*rootDir), id}, nil

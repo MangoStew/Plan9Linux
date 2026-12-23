@@ -81,7 +81,7 @@ ask() {	# ask QUESTION y|n: the second is what return means
 # need, but missing in some releases) and those of each part. An empty one: this
 # distribution has no such package.
 package_names() {
-	fam= need= nice= terminal="foot wmenu" x= lock= rice= seatd=seatd elogind=
+	fam= need= nice= terminal="foot wmenu" x= lock= rice=dbus seatd=seatd elogind=
 	xfce="xfce4-session xfce4-panel xfce4-settings xfce4-appfinder xfce4-notifyd xfce4-terminal adwaita-icon-theme"
 	case $like in
 	*" debian "*|*" ubuntu "*)
@@ -107,7 +107,7 @@ package_names() {
 		need="git pkgconf perl procps-ng which pixman lua54 libdrm mesa libglvnd seatd libinput libxkbcommon
 			wayland wayland-protocols wlr-protocols"
 		nice="ttf-dejavu"
-		x="xorg-xwayland xwayland-satellite" lock=pam elogind=elogind rice="quickshell dbus"
+		x="xorg-xwayland xwayland-satellite" lock=pam elogind=elogind
 		[ "$init" = systemd ] || { seatd="seatd seatd-$init"; elogind="elogind elogind-$init"; }	# Artix
 		xfce="$xfce xfdesktop thunar dbus";;
 	*" suse "*|*" opensuse "*)
@@ -136,7 +136,7 @@ package_names() {
 			libglvnd-devel mesa-dri libseat-devel libinput-devel eudev-libudev-devel libxkbcommon-devel
 			wayland-devel wayland-protocols"
 		nice="wlr-protocols dejavu-fonts-ttf"
-		x="xorg-server-xwayland xwayland-satellite" lock=pam-devel elogind="elogind dbus" rice="quickshell dbus"
+		x="xorg-server-xwayland xwayland-satellite" lock=pam-devel elogind="elogind dbus"
 		xfce="$xfce xfdesktop Thunar dbus";;
 	esac
 	# a compiler, unless there is one already, or $CC names one
@@ -218,12 +218,7 @@ questions() {
 		! ask "X programs (Xwayland)?" y || parts="$parts x"
 		! ask "A screen lock, with your password (PAM)?" y || parts="$parts lock"
 		! ask "The XFCE desktop (starts with p9xfce)?" n || parts="$parts xfce"
-		if [ -n "$rice" ] || have quickshell; then
-			! ask "The honeycomb rice, a Quickshell desktop (starts with p9rice)?" n || parts="$parts rice"
-		fi
-	fi
-	if wants rice && [ -z "$rice" ] && ! have quickshell; then
-		die "the rice needs quickshell, which this distribution doesn't package"
+		! ask "The honeycomb rice, a finished look (starts with p9rice)?" n || parts="$parts rice"
 	fi
 
 	if [ -n "$(seat_now)" ]; then seat=none
@@ -361,7 +356,7 @@ build() {
 	step "Building p9wm and what goes with it"
 	mkdir -p out
 	CGO_ENABLED=0 GOTOOLCHAIN=local "$go" build -trimpath -o out/ \
-		./cmd/p9msg ./cmd/p9session ./cmd/p9settings ./cmd/p9notify ./cmd/p9mcp
+		./cmd/p9msg ./cmd/p9panel ./cmd/p9session ./cmd/p9settings ./cmd/p9notify ./cmd/p9mcp
 	CGO_ENABLED=1 CGO_CFLAGS="-I$p9build/include -O2" CGO_LDFLAGS="-L$p9build/lib" \
 		GOTOOLCHAIN=local "$go" build -trimpath -o out/ ./cmd/p9wm
 	sh p9wl/build.sh out/p9wl
@@ -377,7 +372,7 @@ build() {
 
 install_files() {	# under $destdir
 	step "Installing in $destdir$bin"
-	for f in p9wm p9wl p9way p9run p9msg p9session p9settings p9notify p9mcp; do put 755 out/$f "$destdir$bin/$f"; done
+	for f in p9wm p9wl p9way p9run p9msg p9panel p9session p9settings p9notify p9mcp; do put 755 out/$f "$destdir$bin/$f"; done
 	rm -f "$destdir$bin/p9auth" "$destdir$bin/p9xfce" "$destdir$bin/p9rice"
 	rm -rf "$destdir$share"
 	! wants lock || put 755 out/p9auth "$destdir$bin/p9auth"
@@ -386,9 +381,9 @@ install_files() {	# under $destdir
 		command_file p9xfce "p9run with the XFCE desktop" "" xfce
 	fi
 	if wants rice; then
-		for f in contrib/rice/init.lua contrib/rice/shell.sh contrib/rice/shell/*; do put 644 "$f" "$destdir$share/${f#contrib/}"; done
+		put 644 contrib/rice/init.lua "$destdir$share/rice/init.lua"
 		command_file p9rice "p9run with the honeycomb rice" \
-			'[ -n "$DBUS_SESSION_BUS_ADDRESS" ] || bus="dbus-run-session --"' rice
+			'[ -n "$DBUS_SESSION_BUS_ADDRESS" ] || ! command -v dbus-run-session >/dev/null || bus="dbus-run-session --"' rice
 	fi
 	if [ -n "$p9src" ]; then
 		step "Installing plan9port in $destdir$plan9"
@@ -503,7 +498,7 @@ if [ $mode = install ] && [ -z "$destdir" ]; then
 fi
 
 if [ -n "$prebuilt" ]; then
-	for f in p9wm p9wl p9way p9run p9msg p9session p9settings p9notify p9mcp; do
+	for f in p9wm p9wl p9way p9run p9msg p9panel p9session p9settings p9notify p9mcp; do
 		[ -x out/$f ] || [ $f = p9run ] || die "--prebuilt: no out/$f"
 	done
 	[ -x out/p9auth ] || ! wants lock || die "--prebuilt: no out/p9auth; build it, or leave out the part lock"

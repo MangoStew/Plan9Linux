@@ -1,6 +1,6 @@
 #!/bin/sh
 # Step-7 test, headless: Wayland programs through p9wl. Real foot and wmenu
-# under dwl, keys, mouse, snarf, closing, monitors, and p9wl dying.
+# under warren, keys, mouse, snarf, closing, monitors, and p9wl dying.
 #   ./dev.sh ./build.sh && ./dev.sh test/step7-wayland.sh
 # P9WL_ASAN=1 tests a p9wl built with the address sanitizer.
 cd "$(dirname "$0")/.." || exit 1
@@ -21,7 +21,8 @@ fi
 # a menu of one command, so that wmenu's choice is known
 printf '#!/bin/sh\nsh -c "$(echo foot | wmenu -p run:)" &\n' >"$T/bin/menu"; chmod +x "$T/bin/menu"
 mkdir -p "$T/cfg/p9wm"
-printf 'local dwl = require "dwl"\ndwl.menu = "menu"\ndwl.keys()\n' >"$T/cfg/p9wm/init.lua"
+warren() { echo "local e = require 'warren'; e.gap, e.edge, e.split, e.menu, e.bar, e.wallpaper, e.term = 0, 0, 0.55, 'menu', false, false, 'foot'; $1 e.keys() e.start()"; }
+warren >"$T/cfg/p9wm/init.lua"
 export PATH="$T/bin:$PATH"
 P=
 trap 'kill $P 2>/dev/null; rm -rf "$T"' EXIT
@@ -62,7 +63,9 @@ sleep 0.3
 c key fo
 key 0xA
 check "menu starts a second foot"  waitfor "[ \"\$(wins)\" = '1 2' ]"
-check "dwl tiles both"             waitfor "[ \"\$(rect 2)\" = '0 0 563 768' ] && [ \"\$(rect 1)\" = '563 0 1024 768' ]"
+check "warren tiles both"           waitfor "[ \"\$(rect 1)\" = '0 0 563 768' ] && [ \"\$(rect 2)\" = '563 0 1024 768' ]"
+key 0x0A $((SUPER|SHIFT))
+check "super-shift-return: to the front" waitfor "[ \"\$(rect 2)\" = '0 0 563 768' ] && [ \"\$(rect 1)\" = '563 0 1024 768' ]"
 check "the new one has focus"      test "$(cur)" = 2
 sleep 0.5
 typ 'echo two >$T/out3'
@@ -101,18 +104,18 @@ check "and back to tiled"          waitfor "[ \"\$(rect 2)\" = '0 0 563 768' ]"
 
 # beside a Plan 9 window
 c new sleep 600
-check "a Plan 9 window tiles too"  waitfor "[ \$(cur) = 3 ] && [ \"\$(rect 3)\" = '0 0 563 768' ]"
+check "a Plan 9 window tiles too"  waitfor "[ \$(cur) = 3 ] && [ \"\$(rect 3)\" = '563 0 1024 384' ]"
 rm -f $T/out5
 typ 'echo leak >$T/out5'; sleep 0.5
 check "its keys don't leak"        test ! -e $T/out5
 key 0x63 $((SUPER|SHIFT))
 check "it closes"                  waitfor "[ \"\$(wins)\" = '1 2' ]"
 
-# tags hide and show
+# workspaces hide and show
 key 0x32 $SUPER
-check "tag 2 is empty"             waitfor "[ \$(cur) = 0 ]"
+check "workspace 2 is empty"       waitfor "[ \$(cur) = 0 ]"
 key 0x31 $SUPER
-check "tag 1 has them back"        waitfor "[ \$(cur) != 0 ]"
+check "workspace 1 has them back"  waitfor "[ \$(cur) != 0 ]"
 
 # monitors
 c outputs A 1024x768 B 800x600
@@ -140,7 +143,7 @@ check "and foot works"             waitfor "[ -n \"\$(wins)\" ]"
 if grep -q . "$T/bin/p9wm" && [ -z "$NONEST" ]; then
 	key 0x63 $((SUPER|SHIFT)); waitfor "[ -z \"\$(wins)\" ]"
 	mkdir -p $T/in/srv $T/in/ns $T/in/cfg/p9wm
-	printf 'local dwl = require "dwl"\ndwl.mod = "alt"\ndwl.menu = "menu"\ndwl.keys()\n' >$T/in/cfg/p9wm/init.lua
+	warren 'e.mod = "alt";' >$T/in/cfg/p9wm/init.lua
 	cat >$T/bin/inner <<-X
 		#!/bin/sh
 		export NAMESPACE=$T/in/ns P9SRV=$T/in/srv P9WM_INIT=$T/in/cfg/p9wm/init.lua
@@ -202,6 +205,13 @@ if $CC -O1 -I$T -o $T/bin/bartest test/bartest.c $T/layer.c $T/xdg.c $($PKG_CONF
 	kill $(cat $T/bar.left) $(cat $T/bar.wall)
 	check "all gone"                   waitfor "[ \"\$(rect $N)\" = '0 0 1024 768' ]"
 fi
+old=" $(wins) "
+key 0xA $SUPER
+new() { for i in $(wins); do case $old in *" $i "*) ;; *) echo $i;; esac; done; }
+waitfor "[ -n \"\$(new)\" ]"; F=$(new)
+sleep 0.5
+typ 'DEVDRAW=/none 9term sleep 600 &'
+check "9term from foot: its own window" waitfor "[ \"\$(new | wc -l)\" = 2 ] && [ \"\$(new | grep -vx '$F' | xargs -I{} $W read win/{}/label | cut -c1-4)\" != p9wl ]"
 c quit; wait $P; r=$?; P=
 check "quit"                       test $r = 0
 check "p9wl left with it"          waitfor "! pgrep -f '$T/ns/p9wm.wl'"

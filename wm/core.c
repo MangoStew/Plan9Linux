@@ -9,7 +9,7 @@
  * so moving a window needs no client redraw.
  *
  * Mechanism only: what a click or a key does, where a window goes and
- * what the menu holds is policy (lua.c: rio.lua, dwl.lua). The core
+ * what the menu holds is policy (lua.c: rio.lua, warren.lua). The core
  * offers the gestures (menu, sweep, pick, move, edge drag), reports
  * events, and without a policy opens windows centred and focuses on click.
  */
@@ -52,6 +52,8 @@ struct Buf {
 	Buf	*next;
 };
 
+enum { Maxdim = 16384 };	/* memdraw counts an image's words in 32 bits */
+
 typedef struct Part Part;
 struct Part {
 	Buf	*b;
@@ -76,14 +78,36 @@ struct Ext {
 	int	awake;		/* it is watched: not idle while it shows */
 };
 
+/* A bar, a wallpaper, a menu: a window that isn't in wins, so the policy
+ * never hears of it. Made with "panel new", set up with "panel N ...". */
+enum { Lback, Lbottom, Ltop, Lover };	/* the first two are below the windows */
+enum { Atop = 1, Abottom = 2, Aleft = 4, Aright = 8 };
+enum { Kbdnone, Kbdclick, Kbdall };
+enum { Maxin = 32 };
+typedef struct Panel Panel;
+struct Panel {
+	int	layer;
+	int	anchor;
+	int	w, h;		/* 0: as large as there is room */
+	int	margin[4];	/* top right bottom left */
+	int	reserve;	/* windows and other panels leave this; < 0: it minds no others */
+	int	kbd;
+	int	nin;		/* where it takes the mouse: -1 all of it, or these */
+	Rectangle in[Maxin];
+	char	out[32];	/* its monitor; */
+	int	named;		/* nowhere without that one */
+	int	away;		/* it isn't plugged in */
+	int	fresh;		/* nothing drawn yet: not there */
+};
+
 struct Win {
 	int	id;
+	Panel	*p;		/* nil: an ordinary window */
 	Rectangle r;		/* outer, screen coordinates */
 	char	*label;
 	int	hidden;
 	Conn	*conn[Maxconn];	/* client stack; the last one draws */
 	int	nconn;
-	int	hadconn;
 	Ext	*ext;
 	int	full;		/* fullscreen: content is a monitor's */
 	int	anim;		/* how it is moving on the screen (Aopen...), */
@@ -99,6 +123,7 @@ struct Win {
 enum {
 	Idle,
 	Overgrab,	/* buttons went down in an overlay: it gets all */
+	Panelgrab,	/* the same, a panel */
 	Grab,		/* buttons went down in the current window: it gets all */
 	Swallow,	/* ignore everything until the buttons are up */
 	Menumode,	/* the button that opened it held, menu shown */
@@ -135,6 +160,9 @@ struct Ghost {
 	Tex	*tex;
 	Rectangle r;
 	uint	t0;
+	int	opaque;
+	int	panel;		/* no border; it slides */
+	Point	slide;
 	Ghost	*next;
 };
 static Ghost *ghosts;
@@ -143,6 +171,10 @@ static Win **wins;		/* stacking order, bottom to top */
 static int nwin;
 static int nextid = 1;
 static Win *cur;		/* current (focused) window */
+static Win **panels;		/* oldest first */
+static int npanel;
+static Win *hover;		/* the panel the pointer is in */
+static Win *clickedpan;		/* the panel with Kbdclick that has the keyboard */
 
 static Memimage *back;		/* what the output shows */
 static Rectangle dirty;		/* damage since the last frame */
@@ -150,7 +182,8 @@ static int quitting;
 static Memsubfont *menufont, *lockfont;
 
 static Memimage *black, *white, *red, *bgcol, *titlecol, *lighttitlecol;
-static Memimage *menuback, *menuhigh, *menubord;
+static Memimage *menuback, *menuhigh, *menubord, *menuink;
+static int menuclose;	/* the chosen item's colour is dark if the others' is */
 
 static struct {
 	int state;
@@ -215,6 +248,14 @@ static void ghost(Win*);
 static void bufunuse(Buf*);
 static void dmadrop(Conn*);
 static int barhidden(Ext*);
+static int panelthere(Win*);
+static Win *panelat(Point);
+static Win *winat(Point);
+static void updatecursor(void);
+static void tomouse(Win*, Point, int, uint);
+static Win *kbdpanel(void);
+static void placepanels(int);
+static void paneldrew(Win*);
 static Output *outat(Rectangle);
 static Output *outof(Win*);
 static void paintconn(Target*, Conn*);
@@ -237,6 +278,13 @@ static void hidecursor(void);
 
 static char *status;		/* the policy's (setstatus) */
 static int defaultplace;	/* cascade counter for centred windows */
+
+/* Windows and then panels, by number: nil after the last. */
+static Win*
+anywin(int i)
+{
+	return i < nwin ? wins[i] : i - nwin < npanel ? panels[i-nwin] : nil;
+}
 
 /* An event line: to Go (/wm/event) and to the policy. */
 static void
@@ -261,7 +309,6 @@ static Rectangle outrect(Output*);
 static Output *curout(void);
 static int timesof(Output*);
 static void newcontent(Win*);
-static Output *outof(Win*);
 static void reshape(Win*, Rectangle);
 
 /* Finish the pending gesture: tell the policy (result nil = cancelled). */
@@ -326,7 +373,7 @@ mkcursor(Cursor *c, ushort *bits)
 	}
 }
 
-static Cursor *shown;		/* nil: p9wl's */
+static Cursor *shown;		/* a copy: clients change theirs in place. nil: p9wl's */
 static int shownext;
 static int shownk;		/* and how many times its size */
 
@@ -336,6 +383,7 @@ static void
 showcursor(Cursor *c)
 {
 	static u32int pix[Maxcurk*16*Maxcurk*16];
+	static Cursor copy;
 	u32int v;
 	int x, y, i, k;
 
@@ -346,7 +394,8 @@ showcursor(Cursor *c)
 		k = Maxcurk;
 	if(shown && k == shownk && memcmp(shown, c, sizeof *c) == 0)
 		return;
-	shown = c;
+	copy = *c;
+	shown = &copy;
 	shownk = k;
 	shownext = 0;
 	for(y = 0; y < 16*k; y++)
@@ -481,20 +530,20 @@ blittex(Point o, Rectangle clip, Tex **t, Rectangle *stale, u32int *pix, int w, 
 
 /* c's screen image, its corner at o. */
 static void
-blitconn(Point o, Rectangle clip, Conn *c)
+blitconn(Point o, Rectangle clip, Conn *c, int op)
 {
 	Memimage *m;
 
 	m = c->c.screenimage;
 	if(ongpu && c->dcur && c->dcur->tex){
-		if(c->dcur->w < Dx(m->r) || c->dcur->h < Dy(m->r))
+		if(op == PIXMAN_OP_SRC && (c->dcur->w < Dx(m->r) || c->dcur->h < Dy(m->r)))
 			fill(rectaddpt(m->r, o), clip, white);
-		gpu_draw(c->dcur->tex, o.x, o.y, clip.min.x, clip.min.y, clip.max.x, clip.max.y, 0);
+		gpu_draw(c->dcur->tex, o.x, o.y, clip.min.x, clip.min.y, clip.max.x, clip.max.y, op == PIXMAN_OP_OVER);
 	}else if(ongpu)
 		blittex(o, clip, &c->tex, &c->stale, wordaddr(m, m->r.min), Dx(m->r), Dy(m->r),
-			m->width*4, PIXMAN_OP_SRC);
+			m->width*4, op);
 	else
-		blitpix(o, clip, wordaddr(m, m->r.min), Dx(m->r), Dy(m->r), m->width*4, PIXMAN_OP_SRC);
+		blitpix(o, clip, wordaddr(m, m->r.min), Dx(m->r), Dy(m->r), m->width*4, op);
 }
 
 static void
@@ -543,7 +592,7 @@ blitpart(Point o, Rectangle clip, Part *p, int op)
 	y = p->sy/256;
 	s = pixman_image_create_bits(op == PIXMAN_OP_OVER ? PIXMAN_a8r8g8b8 : PIXMAN_x8r8g8b8,
 		(p->sx+p->sw+255)/256 - x, (p->sy+p->sh+255)/256 - y,
-		(uint32_t*)(b->pix + (size_t)y*b->stride) + x, b->stride);
+		(uint32_t*)((uchar*)b->pix + (size_t)y*b->stride) + x, b->stride);
 	d = pixman_image_create_bits(PIXMAN_x8r8g8b8, Dx(back->r), Dy(back->r),
 		(uint32_t*)wordaddr(back, back->r.min), back->width*4);
 	pixman_transform_init_scale(&t, pixman_double_to_fixed(p->sw/256./p->w), pixman_double_to_fixed(p->sh/256./p->h));
@@ -590,7 +639,7 @@ outline(Rectangle r, int w, Rectangle clip, Memimage *c)
 static Rectangle
 content(Win *w)
 {
-	return insetrect(w->r, Bw);
+	return w->p ? w->r : insetrect(w->r, Bw);
 }
 
 static Conn*
@@ -699,7 +748,7 @@ drawmenu(Rectangle clip)
 		p.x = (ir.min.x + ir.max.x - ui.mk*memsubfontwidth(menufont, s).x)/2;
 		p.y = ir.min.y + ui.mk*Mvspace/2;
 		back->clipr = clip;
-		bigstring(p, i == ui.mhit ? menuback : black, menufont, s, ui.mk);
+		bigstring(p, i == ui.mhit && !menuclose ? menuback : menuink, menufont, s, ui.mk);
 		back->clipr = back->r;
 	}
 }
@@ -852,6 +901,38 @@ view(Win *w, double *alpha)
 	return between(w->from, r, t);
 }
 
+/* Which edge a panel belongs to: anchored there and not at the opposite one,
+ * and to both of the others or neither; 0: none. */
+static int
+paneledge(Panel *p)
+{
+	int v, h;
+
+	v = p->anchor & (Atop|Abottom);
+	h = p->anchor & (Aleft|Aright);
+	if((v == Atop || v == Abottom) && (h == 0 || h == (Aleft|Aright)))
+		return v;
+	if((h == Aleft || h == Aright) && (v == 0 || v == (Atop|Abottom)))
+		return h;
+	return 0;
+}
+
+/* Panels come from a little beyond their edge. */
+static Point
+panelslide(Win *w)
+{
+	enum { Far = 24 };
+
+	if(w->p->layer != Lback)
+		switch(paneledge(w->p)){
+		case Atop:	return Pt(0, -min(Dy(w->r), Far));
+		case Abottom:	return Pt(0, min(Dy(w->r), Far));
+		case Aleft:	return Pt(-min(Dx(w->r), Far), 0);
+		case Aright:	return Pt(min(Dx(w->r), Far), 0);
+		}
+	return ZP;
+}
+
 /* w goes somewhere, in the way how says. Call it before w->r changes. */
 static void
 moved(Win *w, int how)
@@ -867,7 +948,9 @@ moved(Win *w, int how)
 			return;		/* it goes to its new place */
 		w->from = view(w, &a);
 		w->fromalpha = a;
-	}else
+	}else if(w->p)
+		w->slide = how == Ahide ? mulpt(panelslide(w), -1) : panelslide(w);
+	else
 		w->slide = slide;
 	w->anim = how;
 	w->anim0 = fxnow = wm_msec();
@@ -884,7 +967,7 @@ ghost(Win *w)
 	Ext *e;
 	int i;
 
-	if(!animated() || w->hidden || w->full || !haspicture(w) || quitting)
+	if(!animated() || w->hidden || w->full || !haspicture(w) || quitting || w->p && !panelthere(w))
 		return;
 	e = w->ext;
 	c = top(w);
@@ -899,7 +982,7 @@ ghost(Win *w)
 	gpu_clear();
 	ongpu = 1;
 	if(e == nil)
-		blitconn(ZP, Rect(0, 0, Dx(content(w)), Dy(content(w))), c);
+		blitconn(ZP, Rect(0, 0, Dx(content(w)), Dy(content(w))), c, PIXMAN_OP_SRC);
 	else if(e->npart == 0)
 		blitbuf(ZP, Rect(0, 0, Dx(content(w)), Dy(content(w))), &e->own, PIXMAN_OP_SRC);
 	else for(i = 0; i < e->npart; i++)
@@ -910,6 +993,11 @@ ghost(Win *w)
 	g->tex = target_tex(t);
 	g->r = w->r;
 	g->t0 = wm_msec();
+	g->opaque = !w->p && !(style.alpha && (e || c->alpha));
+	if(w->p){
+		g->panel = 1;
+		g->slide = panelslide(w);
+	}
 	g->next = ghosts;
 	ghosts = g;
 }
@@ -938,17 +1026,16 @@ animate(void)
 
 	fxnow = wm_msec();
 	if(!animated()){
-		for(i = 0; i < nwin; i++)
-			if(wins[i]->anim){
-				damagewin(wins[i]->seen);
-				damagewin(wins[i]->r);
-				wins[i]->anim = 0;
+		for(i = 0; (w = anywin(i)) != nil; i++)
+			if(w->anim){
+				damagewin(w->seen);
+				damagewin(w->r);
+				w->anim = 0;
 			}
 		noghosts();
 		return;
 	}
-	for(i = 0; i < nwin; i++){
-		w = wins[i];
+	for(i = 0; (w = anywin(i)) != nil; i++){
 		if(w->anim == 0)
 			continue;
 		if(w->anim == Aopen && !haspicture(w) && (int)(fxnow - w->anim0) < 700 && ease(w->anim0) == 0)
@@ -976,11 +1063,12 @@ int
 core_animwait(void)
 {
 	int i;
+	Win *w;
 
 	if(ghosts)
 		return 8;
-	for(i = 0; i < nwin; i++)
-		if(wins[i]->anim)
+	for(i = 0; (w = anywin(i)) != nil; i++)
+		if(w->anim)
 			return 8;
 	return -1;
 }
@@ -1025,6 +1113,58 @@ seethrough(Ext *e)
 	return 0;
 }
 
+/* The same of a Plan 9 window's picture; what means its alpha. */
+static int
+connthrough(Conn *c)
+{
+	Memimage *m;
+	int x, y;
+
+	if(c == nil || (m = c->c.screenimage) == nil)
+		return 0;
+	if(c->dcur)
+		return c->dcur->tex && !c->dcur->solid;
+	for(y = 0; y < 8; y++)
+		for(x = 0; x < 32; x++)
+			if(*wordaddr(m, Pt((2*x+1)*Dx(m->r)/64, (2*y+1)*Dy(m->r)/16))>>24 < 0xFF)
+				return 1;
+	return 0;
+}
+
+static int
+winthrough(Win *w)
+{
+	Conn *c;
+
+	if(!style.alpha || w->full)
+		return 0;
+	if(w->ext)
+		return w->ext->pw && seethrough(w->ext);
+	return (c = top(w)) != nil && c->alpha && connthrough(c);
+}
+
+/* A Plan 9 window's picture on the GPU, up to date, w by h; or nil. */
+static Tex*
+conntex(Conn *c, int *w, int *h)
+{
+	Memimage *m;
+
+	if(c->dcur && c->dcur->tex){
+		*w = c->dcur->w;
+		*h = c->dcur->h;
+		return c->dcur->tex;
+	}
+	m = c->c.screenimage;
+	if(c->tex == nil || Dx(c->stale) > 0){
+		tex_upload(&c->tex, (uint32_t*)wordaddr(m, m->r.min), m->width*4, Dx(m->r), Dy(m->r),
+			c->stale.min.x, c->stale.min.y, c->stale.max.x, c->stale.max.y);
+		c->stale = ZR;
+	}
+	*w = Dx(m->r);
+	*h = Dy(m->r);
+	return c->tex;
+}
+
 static double
 opacity(Win *w)
 {
@@ -1036,7 +1176,13 @@ static int
 winblurs(Win *w)
 {
 	return style.blur && !w->full && (!w->hidden || w->anim)
-		&& (opacity(w) < 1 || style.alpha && w->ext && w->ext->pw && seethrough(w->ext));
+		&& (opacity(w) < 1 || winthrough(w));
+}
+
+static int
+panelblurs(Win *w)
+{
+	return style.blur && w->p->layer != Lback && panelthere(w) && connthrough(top(w));
 }
 
 static int
@@ -1058,8 +1204,12 @@ blurgrow(Rectangle r)
 		return r;
 	do{
 		was = r;
-		for(i = 0; i < nwin + next; i++){
-			if(i < nwin){
+		for(i = 0; i < nwin + next + npanel; i++){
+			if(i >= nwin + next){
+				if(!panelblurs(panels[i-nwin-next]))
+					continue;
+				b = view(panels[i-nwin-next], &a);
+			}else if(i < nwin){
 				if(!winblurs(wins[i]))
 					continue;
 				b = view(wins[i], &a);
@@ -1135,7 +1285,7 @@ fxwin(Win *w, Rectangle clip)
 	Rectangle r, cr;
 	Shape out, in;
 	double a, kx, ky, rad, dst[4], src[4];
-	int c[4], through, opaque, act;
+	int c[4], through, opaque, act, tw, th;
 	u32int *col;
 	Conn *cn;
 	Tex *t;
@@ -1157,7 +1307,7 @@ fxwin(Win *w, Rectangle clip)
 		return;
 	if(style.shadow > 0 && !w->full)
 		gpu_shadow(&out, style.shadow, style.shadowx, style.shadowy, style.shadowcolor, c);
-	through = w->ext && style.alpha && !w->full && w->ext->pw && seethrough(w->ext);
+	through = winthrough(w);
 	opaque = !through;
 	if(winblurs(w)){
 		in.alpha = out.alpha;
@@ -1186,27 +1336,16 @@ fxwin(Win *w, Rectangle clip)
 		gpu_ring(&in, 1e6, argb(white), argb(white), 0, 0, c);
 		return;
 	}
-	if(cn->dcur && cn->dcur->tex){
-		t = cn->dcur->tex;
-		src[2] = cn->dcur->w;
-		src[3] = cn->dcur->h;
-		if(src[2] < Dx(m->r) || src[3] < Dy(m->r))
-			gpu_ring(&in, 1e6, argb(white), argb(white), 0, 0, c);
-	}else{
-		if(cn->tex == nil || Dx(cn->stale) > 0){
-			tex_upload(&cn->tex, (uint32_t*)wordaddr(m, m->r.min), m->width*4, Dx(m->r), Dy(m->r),
-				cn->stale.min.x, cn->stale.min.y, cn->stale.max.x, cn->stale.max.y);
-			cn->stale = ZR;
-		}
-		t = cn->tex;
-		src[2] = Dx(m->r);
-		src[3] = Dy(m->r);
-	}
+	t = conntex(cn, &tw, &th);
+	src[2] = tw;
+	src[3] = th;
+	if(tw < Dx(m->r) || th < Dy(m->r))
+		gpu_ring(&in, 1e6, argb(white), argb(white), 0, 0, c);
 	src[0] = src[1] = 0;
 	dst[0] = cr.min.x; dst[1] = cr.min.y;
 	dst[2] = src[2]*kx; dst[3] = src[3]*ky;
 	if(t)
-		gpu_shaped(t, dst, src, &in, 1, c);
+		gpu_shaped(t, dst, src, &in, opaque, c);
 }
 
 static void
@@ -1221,9 +1360,18 @@ fxghosts(Rectangle clip)
 	c[0] = clip.min.x; c[1] = clip.min.y; c[2] = clip.max.x; c[3] = clip.max.y;
 	for(g = ghosts; g; g = g->next){
 		t = ease(g->t0);
-		r = between(g->r, insetrect(g->r, min(Dx(g->r), Dy(g->r))/12), t);
+		r = g->panel ? rectaddpt(g->r, Pt(g->slide.x*t, g->slide.y*t))
+			: between(g->r, insetrect(g->r, min(Dx(g->r), Dy(g->r))/12), t);
 		if(g->tex == nil || t >= 1 || !rectXrect(r, clip))
 			continue;
+		if(g->panel){
+			s = shape(r, 0, 1-t);
+			dst[0] = r.min.x; dst[1] = r.min.y; dst[2] = Dx(r); dst[3] = Dy(r);
+			src[0] = src[1] = 0;
+			src[2] = Dx(r); src[3] = Dy(r);
+			gpu_shaped(g->tex, dst, src, &s, 0, c);
+			continue;
+		}
 		s = shape(r, style.radius, 1-t);
 		if(Bw > 0)
 			gpu_ring(&s, Bw + 0.5, style.inactive[0] ? style.inactive[0] : argb(lighttitlecol),
@@ -1235,7 +1383,7 @@ fxghosts(Rectangle clip)
 		dst[0] = cr.min.x; dst[1] = cr.min.y; dst[2] = Dx(cr); dst[3] = Dy(cr);
 		src[0] = src[1] = 0;
 		src[2] = Dx(g->r) - 2*Bw; src[3] = Dy(g->r) - 2*Bw;
-		gpu_shaped(g->tex, dst, src, &s, !style.alpha, c);
+		gpu_shaped(g->tex, dst, src, &s, g->opaque, c);
 	}
 }
 
@@ -1255,6 +1403,44 @@ fxover(Ext *e, Rectangle clip)
 	c[0] = clip.min.x; c[1] = clip.min.y; c[2] = clip.max.x; c[3] = clip.max.y;
 	s = shape(r, 0, 1);
 	gpu_blur(&s, style.blur, t, r.min.x, r.min.y, c);
+}
+
+static void
+drawpanels(int layer, Rectangle clip, int fx)
+{
+	int i, tw, th, c[4];
+	Win *w;
+	Conn *cn;
+	Tex *t;
+	Rectangle r, v;
+	Shape s;
+	double a, dst[4], src[4];
+
+	for(i = 0; i < npanel; i++){
+		w = panels[i];
+		if(w->p->layer != layer || w->hidden && !w->anim || !panelthere(w)
+		|| (cn = top(w)) == nil || cn->c.screenimage == nil)
+			continue;
+		r = view(w, &a);
+		v = r;
+		if(!rectclip(&v, clip) || !rectclip(&v, back->r) || Dx(v) <= 0 || Dy(v) <= 0)
+			continue;
+		if(fx && (a < 1 || panelblurs(w)) && (t = conntex(cn, &tw, &th)) != nil){
+			c[0] = v.min.x; c[1] = v.min.y; c[2] = v.max.x; c[3] = v.max.y;
+			s = shape(r, 0, a);
+			if(panelblurs(w))
+				gpu_blur(&s, style.blur, t, r.min.x, r.min.y, c);
+			if(a < 1){
+				dst[0] = r.min.x; dst[1] = r.min.y;
+				src[0] = src[1] = 0;
+				dst[2] = src[2] = tw;
+				dst[3] = src[3] = th;
+				gpu_shaped(t, dst, src, &s, 0, c);
+				continue;
+			}
+		}
+		blitconn(r.min, v, cn, PIXMAN_OP_OVER);
+	}
 }
 
 /* Nothing about the look needs more than render does by itself. */
@@ -1286,6 +1472,8 @@ render(Rectangle r)
 	for(i = 0; i < next; i++)
 		if(exts[i]->w == nil && exts[i]->under)
 			blitext(overrect(exts[i]), r, exts[i], PIXMAN_OP_OVER);
+	drawpanels(Lback, r, fx);
+	drawpanels(Lbottom, r, fx);
 	for(i = 0; i < nwin; i++){
 		w = wins[i];
 		if(fx){
@@ -1309,18 +1497,20 @@ render(Rectangle r)
 
 			vr = cr;
 			if(rectclip(&vr, r) && rectclip(&vr, back->r))
-				blitconn(cr.min, vr, c);
+				blitconn(cr.min, vr, c, PIXMAN_OP_SRC);
 		}		else
 			fill(cr, r, white);
 	}
 	if(fx)
 		fxghosts(r);
+	drawpanels(Ltop, r, fx);
 	for(i = 0; i < next; i++)
 		if(exts[i]->w == nil && !exts[i]->under && !barhidden(exts[i])){
 			if(fx)
 				fxover(exts[i], r);
 			blitext(overrect(exts[i]), r, exts[i], PIXMAN_OP_OVER);
 		}
+	drawpanels(Lover, r, fx);
 	if(Dx(ui.out) > 0)
 		outline(ui.out, Selborder, r, red);
 	if(ui.state == Menumode){
@@ -1365,6 +1555,22 @@ barhidden(Ext *e)
 	return w && w->full && rectinrect(e->r, content(w));
 }
 
+/* It has something to show and a monitor to show it on; whether it is hidden
+ * is another matter. As bars do, one of the top layer gives way to a
+ * fullscreen window. */
+static int
+panelthere(Win *w)
+{
+	Win *t;
+
+	if(w->p->away || w->p->fresh || w->nconn == 0)
+		return 0;
+	if(w->p->layer != Ltop || w->p->kbd == Kbdall)
+		return 1;
+	t = topon(w->r);
+	return !(t && t->full && rectinrect(w->r, content(t)));
+}
+
 Scanbuf*
 core_scanout(int x, int y, int wd, int ht)
 {
@@ -1387,6 +1593,10 @@ core_scanout(int x, int y, int wd, int ht)
 	for(i = 0; i < next; i++)
 		if(exts[i]->w == nil && !exts[i]->under && exts[i]->pw && !barhidden(exts[i])
 		&& rectXrect(overrect(exts[i]), o))
+			return nil;
+	for(i = 0; i < npanel; i++)
+		if(panels[i]->p->layer >= Ltop && (!panels[i]->hidden || panels[i]->anim)
+		&& panelthere(panels[i]) && rectXrect(panels[i]->r, o))
 			return nil;
 	b = nil;
 	if(w->ext){
@@ -1445,14 +1655,15 @@ core_nogpu(void)
 {
 	int i, j;
 	Buf *b;
+	Win *w;
 
 	if(!gpu_up())
 		return;
-	for(i = 0; i < nwin; i++)
-		for(j = 0; j < wins[i]->nconn; j++){
-			dmadrop(wins[i]->conn[j]);
-			tex_free(wins[i]->conn[j]->tex);
-			wins[i]->conn[j]->tex = nil;
+	for(i = 0; (w = anywin(i)) != nil; i++)
+		for(j = 0; j < w->nconn; j++){
+			dmadrop(w->conn[j]);
+			tex_free(w->conn[j]->tex);
+			w->conn[j]->tex = nil;
 		}
 	for(i = 0; i < next; i++){
 		tex_free(exts[i]->own.tex);
@@ -1470,8 +1681,8 @@ core_nogpu(void)
 	target_free(shot);
 	shot = nil;
 	noghosts();
-	for(i = 0; i < nwin; i++)
-		wins[i]->anim = 0;
+	for(i = 0; (w = anywin(i)) != nil; i++)
+		w->anim = 0;
 	gpu_off();
 	ext_send("nodmabuf");
 	fprint(2, "p9wm: drawing on the CPU\n");
@@ -1487,7 +1698,7 @@ paintconn(Target *t, Conn *c)
 	m = c->c.screenimage;
 	gpu_begin(t, 0, 0);
 	ongpu = 1;
-	blitconn(ZP, Rect(0, 0, Dx(m->r), Dy(m->r)), c);
+	blitconn(ZP, Rect(0, 0, Dx(m->r), Dy(m->r)), c, PIXMAN_OP_SRC);
 	ongpu = 0;
 	gpu_end(0);
 }
@@ -1498,12 +1709,13 @@ shmshown(void)
 {
 	int i;
 	Conn *c;
+	Win *w;
 
-	for(i = 0; i < nwin; i++){
-		c = top(wins[i]);
-		if(c && c->shmwait && !wins[i]->hidden){
+	for(i = 0; (w = anywin(i)) != nil; i++){
+		c = top(w);
+		if(c && c->shmwait && !w->hidden){
 			c->shmwait = 0;
-			wm_emit("shown %d %d %u", wins[i]->id, c->keys, c->shmseq);
+			wm_emit("shown %d %d %u", w->id, c->keys, c->shmseq);
 		}
 	}
 }
@@ -1518,9 +1730,11 @@ core_frame(void)
 			backend->nogpu();
 		core_nogpu();
 	}
-	if(back == nil || !backend->ready())
+	if(back == nil)
 		return;
-	animate();
+	animate();		/* even if it can't be shown: core_animwait waits for its end */
+	if(!backend->ready())
+		return;
 	if(Dx(dirty) <= 0)
 		return;
 	r = blurgrow(dirty);
@@ -1545,7 +1759,8 @@ core_damageall(void)
 
 static Output outs[Maxout];
 static int nout;
-static Rectangle outuse[Maxout];	/* what bars leave of each */
+static Rectangle outuse[Maxout];	/* what bars leave of each, */
+static Rectangle extuse[Maxout];	/* and p9wl's bars alone */
 
 /* Where the policy wants monitors, plugged in or not (wm.arrange). */
 static struct {
@@ -1764,10 +1979,326 @@ core_extuse(int n, int x0, int y0, int x1, int y1)
 
 	r = Rect(x0, y0, x1, y1);
 	if(n < 0 || n >= nout || Dx(r) < Minw || Dy(r) < Minh || !rectinrect(r, outrect(&outs[n]))
-	|| eqrect(r, outuse[n]))
+	|| eqrect(r, extuse[n]))
 		return;
-	outuse[n] = r;
-	event("output change %s %dx%d %d %d", outs[n].name, outs[n].w, outs[n].h, outs[n].x, outs[n].y);
+	extuse[n] = r;
+	placepanels(1);
+}
+
+/* ---- panels ---- */
+
+static Output*
+panelout(Panel *p)
+{
+	Output *o;
+
+	o = findout(outs, nout, p->out);
+	return o || p->named || nout == 0 ? o : &outs[0];
+}
+
+static int
+panelsize(int want, int room)
+{
+	return max(1, min(want > 0 ? want : room, Maxdim));
+}
+
+/* Where on a, between margins m0 and m1, n long: at the low end, at the high
+ * end, or in the middle. */
+static int
+panelpos(int a0, int a1, int m0, int m1, int n, int lo, int hi)
+{
+	if(lo && !hi)
+		return a0 + m0;
+	if(hi && !lo)
+		return a1 - m1 - n;
+	return (a0 + m0 + a1 - m1 - n)/2;
+}
+
+static void
+panelmove(Win *w, Rectangle r)
+{
+	int resized;
+
+	if(eqrect(r, w->r))
+		return;
+	resized = Dx(r) != Dx(w->r) || Dy(r) != Dy(w->r);
+	damagewin(w->r);
+	w->r = r;
+	damagewin(r);
+	if(resized)
+		newcontent(w);
+}
+
+/* Put the panels where they belong: each edge's, oldest first, inwards from
+ * p9wl's bars; then those that reserve nothing, in what is left. If tell,
+ * the policy hears which monitors have another room for windows now. */
+static void
+placepanels(int tell)
+{
+	Rectangle use[Maxout], a, r;
+	Win *w;
+	Panel *p;
+	Output *o;
+	int i, n, pass, k, wd, ht, res;
+
+	for(n = 0; n < nout; n++)
+		use[n] = extuse[n];
+	for(pass = 0; pass < 2; pass++)
+		for(i = 0; i < npanel; i++){
+			w = panels[i];
+			p = w->p;
+			res = p->reserve > 0 && paneledge(p);
+			if(res != (pass == 0))
+				continue;
+			o = panelout(p);
+			if(p->away != (o == nil)){
+				p->away = o == nil;
+				damagewin(w->r);
+			}
+			if(o == nil)
+				continue;
+			n = o - outs;
+			a = p->reserve < 0 ? outrect(o) : use[n];
+			wd = panelsize(p->w, Dx(a) - p->margin[1] - p->margin[3]);
+			ht = panelsize(p->h, Dy(a) - p->margin[0] - p->margin[2]);
+			r.min.x = panelpos(a.min.x, a.max.x, p->margin[3], p->margin[1], wd, p->anchor&Aleft, p->anchor&Aright);
+			r.min.y = panelpos(a.min.y, a.max.y, p->margin[0], p->margin[2], ht, p->anchor&Atop, p->anchor&Abottom);
+			r.max = addpt(r.min, Pt(wd, ht));
+			panelmove(w, r);
+			if(!res || w->hidden || p->fresh || w->nconn == 0)
+				continue;
+			a = use[n];
+			k = p->reserve;
+			switch(paneledge(p)){
+			case Atop:	a.min.y += k + p->margin[0]; break;
+			case Abottom:	a.max.y -= k + p->margin[2]; break;
+			case Aleft:	a.min.x += k + p->margin[3]; break;
+			case Aright:	a.max.x -= k + p->margin[1]; break;
+			}
+			if(Dx(a) >= Minw && Dy(a) >= Minh)
+				use[n] = a;
+		}
+	for(n = 0; n < nout; n++){
+		if(eqrect(use[n], outuse[n]))
+			continue;
+		outuse[n] = use[n];
+		if(tell)
+			event("output change %s %dx%d %d %d", outs[n].name, outs[n].w, outs[n].h, outs[n].x, outs[n].y);
+	}
+	updatecursor();
+}
+
+static Win*
+newpanel(void)
+{
+	Win *w;
+
+	w = mallocz(sizeof *w, 1);
+	w->p = mallocz(sizeof *w->p, 1);
+	w->id = nextid++;
+	w->label = strdup("");
+	w->r = Rect(0, 0, 1, 1);
+	w->p->layer = Ltop;
+	w->p->w = w->p->h = 1;
+	w->p->nin = -1;
+	w->p->fresh = 1;
+	strcpy(w->p->out, curout()->name);
+	panels = realloc(panels, (npanel+1)*sizeof panels[0]);
+	panels[npanel++] = w;
+	wm_emit("panel new %d", w->id);
+	return w;
+}
+
+/* The first picture, or the first since it was made: now it is there. */
+static void
+paneldrew(Win *w)
+{
+	if(!w->p->fresh)
+		return;
+	w->p->fresh = 0;
+	placepanels(1);
+	if(!w->hidden)
+		moved(w, Ashow);
+	damagewin(w->r);
+}
+
+static char *layernames[] = { "background", "bottom", "top", "overlay" };
+static char *kbdnames[] = { "none", "click", "exclusive" };
+static char *anchornames[] = { "top", "bottom", "left", "right" };
+
+static int
+lookname(char *s, char **l, int n)
+{
+	while(--n >= 0)
+		if(strcmp(s, l[n]) == 0)
+			break;
+	return n;
+}
+
+/* One setting: 0, or -1 if it makes no sense. */
+static int
+panelset(Panel *p, int nf, char **f)
+{
+	int i, k, v[4*Maxin];
+	char *e;
+
+	if(strcmp(f[0], "layer") == 0 && nf == 2)
+		return (p->layer = lookname(f[1], layernames, nelem(layernames)));
+	if(strcmp(f[0], "keyboard") == 0 && nf == 2)
+		return (p->kbd = lookname(f[1], kbdnames, nelem(kbdnames)));
+	if(strcmp(f[0], "anchor") == 0){
+		p->anchor = 0;
+		for(i = 1; i < nf; i++){
+			if((k = lookname(f[i], anchornames, nelem(anchornames))) < 0)
+				return -1;
+			p->anchor |= 1<<k;
+		}
+		return 0;
+	}
+	if(strcmp(f[0], "output") == 0 && nf == 2){
+		if(strlen(f[1]) >= sizeof p->out)
+			return -1;
+		p->named = strcmp(f[1], "*") != 0;
+		if(p->named)
+			strcpy(p->out, f[1]);
+		return 0;
+	}
+	if(strcmp(f[0], "input") == 0 && nf == 2 && (strcmp(f[1], "all") == 0 || strcmp(f[1], "none") == 0)){
+		p->nin = f[1][0] == 'a' ? -1 : 0;
+		return 0;
+	}
+	if(nf-1 > nelem(v))
+		return -1;
+	for(i = 1; i < nf; i++){
+		v[i-1] = strtol(f[i], &e, 10);
+		if(e == f[i] || *e || v[i-1] < -Maxdim || v[i-1] > Maxdim)
+			return -1;
+	}
+	if(strcmp(f[0], "size") == 0 && nf == 3 && v[0] >= 0 && v[1] >= 0){
+		p->w = v[0];
+		p->h = v[1];
+		return 0;
+	}
+	if(strcmp(f[0], "margin") == 0 && nf == 5){
+		memmove(p->margin, v, sizeof p->margin);
+		return 0;
+	}
+	if(strcmp(f[0], "reserve") == 0 && nf == 2){
+		p->reserve = v[0];
+		return 0;
+	}
+	if(strcmp(f[0], "input") == 0 && nf > 1 && nf%4 == 1){
+		p->nin = (nf-1)/4;
+		for(i = 0; i < p->nin; i++)
+			p->in[i] = Rect(v[4*i], v[4*i+1], v[4*i+2], v[4*i+3]);
+		return 0;
+	}
+	return -1;
+}
+
+/* panel N SETTING ; SETTING ...: all or none of it. Without: what they are. */
+static char*
+panelreq(Win *w, int nf, char **f)
+{
+	Panel p;
+	Fmt fmt;
+	int i, n;
+
+	p = *w->p;
+	if(nf == 0){
+		fmtstrinit(&fmt);
+		fmtprint(&fmt, "layer %s\nanchor", layernames[p.layer]);
+		for(i = 0; i < nelem(anchornames); i++)
+			if(p.anchor & 1<<i)
+				fmtprint(&fmt, " %s", anchornames[i]);
+		fmtprint(&fmt, "\nsize %d %d\nmargin %d %d %d %d\nreserve %d\nkeyboard %s\ninput",
+			p.w, p.h, p.margin[0], p.margin[1], p.margin[2], p.margin[3], p.reserve, kbdnames[p.kbd]);
+		if(p.nin <= 0)
+			fmtprint(&fmt, p.nin < 0 ? " all" : " none");
+		for(i = 0; i < p.nin; i++)
+			fmtprint(&fmt, " %d %d %d %d", p.in[i].min.x, p.in[i].min.y, p.in[i].max.x, p.in[i].max.y);
+		fmtprint(&fmt, "\noutput %s\n", p.out);
+		return fmtstrflush(&fmt);
+	}
+	for(; nf > 0; nf -= n+1, f += n+1){
+		for(n = 0; n < nf && strcmp(f[n], ";") != 0; n++)
+			;
+		if(n > 0 && panelset(&p, n, f) < 0)
+			return reply("!bad panel setting: %s", f[0]);
+	}
+	if(clickedpan == w && p.kbd != Kbdclick)
+		clickedpan = nil;
+	*w->p = p;
+	placepanels(1);
+	damagewin(w->r);
+	return reply("");
+}
+
+static Win*
+panelin(int layer, Point p)
+{
+	int i, j;
+	Win *w;
+
+	for(i = npanel-1; i >= 0; i--){
+		w = panels[i];
+		if(w->p->layer != layer || w->hidden || !ptinrect(p, w->r) || !panelthere(w))
+			continue;
+		if(w->p->nin < 0)
+			return w;
+		for(j = 0; j < w->p->nin; j++)
+			if(ptinrect(subpt(p, w->r.min), w->p->in[j]))
+				return w;
+	}
+	return nil;
+}
+
+/* The panel that has the mouse at p, if nothing over it does. */
+static Win*
+panelat(Point p)
+{
+	Win *w;
+	Ext *e;
+
+	if(npanel == 0)
+		return nil;
+	if((w = panelin(Lover, p)) != nil)
+		return w;
+	e = overat(p);
+	if(e && !e->under)
+		return nil;
+	if((w = panelin(Ltop, p)) != nil)
+		return w;
+	if(winat(p))
+		return nil;
+	if((w = panelin(Lbottom, p)) != nil)
+		return w;
+	return e ? nil : panelin(Lback, p);
+}
+
+/* The panel that has the keyboard. */
+static Win*
+kbdpanel(void)
+{
+	int i;
+	Win *w;
+
+	for(i = npanel-1; i >= 0; i--){
+		w = panels[i];
+		if(!w->hidden && panelthere(w) && (w->p->kbd == Kbdall || w == clickedpan))
+			return w;
+	}
+	return nil;
+}
+
+/* The pointer is in w (nil: in none). The one it left hears where it went. */
+static void
+panelmouse(Win *w, Point p, int b, uint ms)
+{
+	if(hover && hover != w)
+		tomouse(hover, p, 0, ms);
+	hover = w;
+	tomouse(w, p, b, ms);
 }
 
 void
@@ -1812,7 +2343,8 @@ core_outputs(const Output *no, int n)
 	memmove(outs, no, n*sizeof outs[0]);
 	nout = n;
 	for(i = 0; i < nout; i++)
-		outuse[i] = outrect(&outs[i]);	/* p9wl will tell again */
+		extuse[i] = outrect(&outs[i]);	/* p9wl will tell again */
+	placepanels(0);
 	for(i = 0; i < nold; i++)
 		if(findout(outs, nout, old[i].name) == nil)
 			event("output del %s %dx%d %d %d", old[i].name, old[i].w, old[i].h, old[i].x, old[i].y);
@@ -1850,9 +2382,11 @@ winid(int id)
 {
 	int i;
 
-	for(i = 0; i < nwin; i++)
-		if(wins[i]->id == id)
-			return wins[i];
+	Win *w;
+
+	for(i = 0; (w = anywin(i)) != nil; i++)
+		if(w->id == id)
+			return w;
 	return nil;
 }
 
@@ -1871,6 +2405,7 @@ static void
 updatecursor(void)
 {
 	Conn *c;
+	Win *w;
 
 	if(lk.on){
 		hidecursor();
@@ -1889,6 +2424,10 @@ updatecursor(void)
 		showcursor(&boxcursor);
 		return;
 	}
+	if((w = panelat(ui.xy)) != nil){
+		showcursor((c = top(w)) != nil && c->hascursor ? &c->cursor : nil);
+		return;
+	}
 	if(overat(ui.xy) || cur && cur->ext && !cur->hidden && ptinrect(ui.xy, content(cur))){
 		showextcursor();
 		return;
@@ -1905,6 +2444,7 @@ focus(Win *w)
 	Conn *c;
 
 	clicked = 0;
+	clickedpan = nil;
 	if(w == cur)
 		return;
 	if(cur){
@@ -1917,6 +2457,20 @@ focus(Win *w)
 		damagewin(w->r);
 	event("focus %d", w ? w->id : 0);
 	updatecursor();
+}
+
+/* The one with the focus goes: the next on top gets it. */
+static void
+focusnext(void)
+{
+	int i;
+
+	cur = nil;
+	for(i = nwin-1; i >= 0; i--)
+		if(!wins[i]->hidden){
+			focus(wins[i]);
+			break;
+		}
 }
 
 static void
@@ -1952,10 +2506,17 @@ clientimage(Win *w)
 {
 	Memimage *m;
 
-	m = allocmemimage(Rect(0, 0, Dx(content(w)), Dy(content(w))), XRGB32);
+	m = allocmemimage(Rect(0, 0, Dx(content(w)), Dy(content(w))), w->p ? ARGB32 : XRGB32);
 	if(m)
-		memfillcolor(m, DWhite);
+		memfillcolor(m, w->p ? DTransparent : DWhite);
 	return m;
+}
+
+/* devdraw keeps the pointer in here; a panel is to know that it went. */
+static Rectangle
+mouserect(Memimage *m, Win *w)
+{
+	return w->p ? Rect(-2*Maxdim, -2*Maxdim, 2*Maxdim, 2*Maxdim) : m->r;
 }
 
 static Win*
@@ -1979,7 +2540,7 @@ newwin(Rectangle r)
 static int
 goodrect(Rectangle r)
 {
-	return Dx(r) >= Minw && Dy(r) >= Minh && rectXrect(r, back->r);
+	return Dx(r) >= Minw && Dy(r) >= Minh && Dx(r) <= Maxdim && Dy(r) <= Maxdim && rectXrect(r, back->r);
 }
 
 /* A new window's place (outer rectangle) for content dx by dy: the
@@ -2036,15 +2597,20 @@ reshape(Win *w, Rectangle r)
 static void
 newcontent(Win *w)
 {
-	int i;
-	Memimage *m;
+	int i, y;
+	Memimage *m, *old;
+	Rectangle r;
 	Conn *c;
 
 	for(i = 0; i < w->nconn; i++){
 		c = w->conn[i];
-		if(c->c.screenimage == nil || (m = clientimage(w)) == nil)
+		if((old = c->c.screenimage) == nil || (m = clientimage(w)) == nil)
 			continue;
-		c->c.mouserect = m->r;
+		r = m->r;
+		if(w->p && rectclip(&r, old->r))	/* no gap until it draws */
+			for(y = r.min.y; y < r.max.y; y++)
+				memmove(byteaddr(m, Pt(r.min.x, y)), byteaddr(old, Pt(r.min.x, y)), 4*Dx(r));
+		c->c.mouserect = mouserect(m, w);
 		c->stale = m->r;
 		gfx_replacescreenimage(&c->c, m);	/* queues a resize for the client */
 	}
@@ -2243,12 +2809,13 @@ static char*
 idle(void)
 {
 	int i;
+	Win *w;
 
 	if(!lk.on)	/* nobody sees it then */
-		for(i = 0; i < nwin; i++)
-			if(watched(wins[i])){
+		for(i = 0; (w = anywin(i)) != nil; i++)
+			if(watched(w)){
 				active();
-				return reply("0 %d", wins[i]->id);
+				return reply("0 %d", w->id);
 			}
 	return reply("%ud 0", wm_msec() - lastinput);
 }
@@ -2284,6 +2851,16 @@ delwin(Win *w)
 			nwin--;
 			break;
 		}
+	for(i = 0; i < npanel; i++)
+		if(panels[i] == w){
+			memmove(panels+i, panels+i+1, (npanel-i-1)*sizeof panels[0]);
+			npanel--;
+			break;
+		}
+	if(hover == w)
+		hover = nil;
+	if(clickedpan == w)
+		clickedpan = nil;
 	damagewin(w->r);
 	if(ui.w == w){
 		ui.w = nil;
@@ -2293,22 +2870,21 @@ delwin(Win *w)
 			uidone(nil);
 		}
 	}
-	if(cur == w){
-		cur = nil;
-		for(i = nwin-1; i >= 0; i--)
-			if(!wins[i]->hidden){
-				focus(wins[i]);
-				break;
-			}
-	}
-	event("close %d", w->id);
-	if(desktop)
+	if(cur == w)
+		focusnext();
+	if(w->p){
+		wm_emit("panel close %d", w->id);
+		placepanels(1);
+	}else
+		event("close %d", w->id);
+	if(desktop && !w->p)
 		ext_send("untask %d", w->id);
 	if(w->ext){
 		w->ext->w = nil;
 		extfree(w->ext);
 	}
 	free(w->label);
+	free(w->p);
 	free(w);
 	updatecursor();
 }
@@ -2316,28 +2892,33 @@ delwin(Win *w)
 static void
 hide(Win *w)
 {
-	int i;
-
 	if(w->hidden)
 		return;
 	unwatch(w);
 	moved(w, Ahide);
 	w->hidden = 1;
 	damagewin(w->r);
-	event("hide %d", w->id);
-	if(cur == w){
-		cur = nil;
-		for(i = nwin-1; i >= 0; i--)
-			if(!wins[i]->hidden){
-				focus(wins[i]);
-				break;
-			}
+	if(w->p){
+		placepanels(1);
+		return;
 	}
+	event("hide %d", w->id);
+	if(cur == w)
+		focusnext();
 }
 
 static void
 show(Win *w)
 {
+	if(w->p){
+		if(!w->hidden)
+			return;
+		w->hidden = 0;
+		placepanels(1);
+		moved(w, Ashow);
+		damagewin(w->r);
+		return;
+	}
 	if(w->hidden){
 		event("unhide %d", w->id);
 		moved(w, Ashow);
@@ -2350,7 +2931,28 @@ static void
 unhide(Win *w)
 {
 	show(w);
-	focus(w);
+	if(!w->p)
+		focus(w);
+}
+
+static void
+labelled(Win *w)
+{
+	if(!w->p)
+		event("label %d %s", w->id, w->label);
+}
+
+/* A copy of a label: /wm lists windows by lines. */
+static char*
+oneline(const char *s)
+{
+	char *t, *p;
+
+	t = strdup((char*)s);
+	for(p = t; *p; p++)
+		if(*p == '\n')
+			*p = ' ';
+	return t;
 }
 
 /* ---- devdraw hooks (draw.c) ---- */
@@ -2361,9 +2963,13 @@ core_attach(Conn *c, char *label, char *winsize)
 	Win *w;
 	Memimage *m;
 	Rectangle r;
-	int havemin;
+	int havemin, new;
 	char *p;
 
+	if(c->win || c->c.screenimage){
+		werrstr("already attached");
+		return nil;
+	}
 	w = nil;
 	if(c->c.wsysid && c->c.wsysid[0] >= '0' && c->c.wsysid[0] <= '9')
 		w = winid(atoi(c->c.wsysid));
@@ -2371,10 +2977,13 @@ core_attach(Conn *c, char *label, char *winsize)
 	c->keys = p ? atoi(p+6) : 0;
 	if(w && (w->nconn >= Maxconn || w->ext))
 		w = nil;
-	if(w == nil){
+	new = w == nil;
+	if(new){
 		r = ZR;
 		havemin = 0;
-		if(winsize && winsize[0] && parsewinsize(winsize, &r, &havemin) < 0){
+		if(winsize && winsize[0] && parsewinsize(winsize, &r, &havemin) < 0
+		|| Dx(r) < 0 || Dy(r) < 0 || Dx(r) > Maxdim-2*Bw || Dy(r) > Maxdim-2*Bw
+		|| havemin && (Dx(r) == 0 || Dy(r) == 0)){
 			r = ZR;
 			havemin = 0;
 		}
@@ -2386,20 +2995,21 @@ core_attach(Conn *c, char *label, char *winsize)
 	}
 	m = clientimage(w);
 	if(m == nil){
+		if(new)
+			delwin(w);
 		werrstr("out of memory");
 		return nil;
 	}
-	c->c.mouserect = m->r;
+	c->c.mouserect = mouserect(m, w);
 	c->stale = m->r;
 	c->win = w;
 	if(nout > 0)
 		c->c.displaydpi = dpiof(w);
 	w->conn[w->nconn++] = c;
-	w->hadconn = 1;
 	if(label && label[0]){
 		free(w->label);
-		w->label = strdup(label);
-		event("label %d %s", w->id, label);
+		w->label = oneline(label);
+		labelled(w);
 	}
 	damagewin(w->r);
 	updatecursor();
@@ -2450,6 +3060,8 @@ core_flush(Conn *c, Rectangle r)
 
 	w = c->win;
 	addrect(&c->stale, r);
+	if(w && w->p && top(w) == c)
+		paneldrew(w);
 	if(c->dcur){		/* it draws in memory again */
 		c->dcur = nil;
 		if(w)
@@ -2468,8 +3080,8 @@ core_setlabel(Conn *c, char *label)
 	if(c->win == nil)
 		return;
 	free(c->win->label);
-	c->win->label = strdup(label);
-	event("label %d %s", c->win->id, label);
+	c->win->label = oneline(label);
+	labelled(c->win);
 }
 
 void
@@ -2486,7 +3098,7 @@ core_setcursor(Conn *c, Cursor *cur)
 void
 core_topwin(Conn *c)
 {
-	if(c->win == nil)
+	if(c->win == nil || c->win->p)
 		return;
 	if(c->win->hidden)
 		unhide(c->win);
@@ -2500,7 +3112,7 @@ core_resizewin(Conn *c, Rectangle r)
 	Win *w;
 
 	w = c->win;
-	if(w == nil)
+	if(w == nil || w->p)
 		return;
 	r = Rect(w->r.min.x, w->r.min.y, w->r.min.x + Dx(r) + 2*Bw, w->r.min.y + Dy(r) + 2*Bw);
 	if(goodrect(r))
@@ -2514,7 +3126,7 @@ core_resizeimg(Conn *c)
 
 	if(c->win == nil || (m = clientimage(c->win)) == nil)
 		return;
-	c->c.mouserect = m->r;
+	c->c.mouserect = mouserect(m, c->win);
 	c->stale = m->r;
 	gfx_replacescreenimage(&c->c, m);
 }
@@ -2601,7 +3213,7 @@ shmdrop(Conn *c)
 
 /*
  * shm N SESSION ...: size | buf FD w h stride | show [x0 y0 x1 y1] | drop
- *	| dmabuf (above) | show SLOT | awake 0|1
+ *	| dmabuf (above) | show SLOT | awake 0|1 | alpha 0|1
  * The pixels are copied during show, so the program may draw again as soon
  * as it is answered, and the window keeps its picture without it.
  */
@@ -2632,6 +3244,11 @@ shm(Win *w, int session, int nf, char **f)
 		c->awake = atoi(f[1]) != 0;
 		return reply("");
 	}
+	if(nf == 2 && strcmp(f[0], "alpha") == 0){
+		c->alpha = atoi(f[1]) != 0;
+		damagewin(w->r);
+		return reply("");
+	}
 	if(nf >= 7 && strcmp(f[0], "dmabuf") == 0)
 		return dmabuf(c, nf, f);
 	if(nf == 2 && strcmp(f[0], "show") == 0){
@@ -2639,6 +3256,8 @@ shm(Win *w, int session, int nf, char **f)
 		if(i < 0 || i >= nelem(c->dma) || c->dma[i] == nil)
 			return reply("!no such buffer");
 		c->dcur = c->dma[i];
+		if(w->p && top(w) == c)
+			paneldrew(w);
 		if(!w->hidden && top(w) == c)
 			damage(content(w));
 		c->shmwait = 1;
@@ -2699,7 +3318,7 @@ kbdext(void)
 {
 	int i;
 
-	if(lk.on)
+	if(lk.on || kbdpanel())
 		return nil;
 	for(i = next-1; i >= 0; i--)
 		if(exts[i]->w == nil && exts[i]->pw && (exts[i]->kbd == 1 || exts[i]->kbd && exts[i]->s == clicked))
@@ -2707,13 +3326,23 @@ kbdext(void)
 	return cur && !cur->hidden ? cur->ext : nil;
 }
 
-/* The Plan 9 client that has the keyboard, if one does. */
+/* The Plan 9 window that has it, if one does: a panel before the current. */
+static Win*
+kbdwin(void)
+{
+	Win *w;
+
+	w = kbdpanel();
+	return w ? w : cur;
+}
+
 static Conn*
 kbdconn(void)
 {
 	Conn *c;
+	Win *w;
 
-	if(lk.on || kbdext() || cur == nil || (c = top(cur)) == nil || c->c.screenimage == nil)
+	if(lk.on || kbdext() || (w = kbdwin()) == nil || (c = top(w)) == nil || c->c.screenimage == nil)
 		return nil;
 	return c;
 }
@@ -2750,8 +3379,11 @@ keyfocus(void)
 static void
 tapwindow(void)
 {
-	if(cur && cur->id != tapwin){
-		tapwin = cur->id;
+	Win *w;
+
+	w = kbdwin();
+	if(w && w->id != tapwin){
+		tapwin = w->id;
 		wm_emit("tap z %d", tapwin);
 	}
 }
@@ -2814,7 +3446,7 @@ tapkey(int nf, char **f)
 	int l[nelem(held)], n, i;
 
 	keyfocus();
-	if((c = kbdconn()) == nil || tapped && cur->id != tapwin)
+	if((c = kbdconn()) == nil || tapped && kbdwin()->id != tapwin)
 		return reply("");	/* meant for the window before */
 	n = 0;
 	for(i = 1; i < nf && n < nelem(l); i++)
@@ -2910,11 +3542,12 @@ core_extflush(void)
 	Point d;
 	Ext *e;
 	Output *o;
+	Win *w;
 
 	keyfocus();
 	if(nout > 0 && ui.state != Moving)	/* not halfway */
-		for(i = 0; i < nwin; i++)
-			setdpi(wins[i]);
+		for(i = 0; (w = anywin(i)) != nil; i++)
+			setdpi(w);
 	if(!ext_up())
 		return;
 	if(outsdirty){
@@ -3238,16 +3871,12 @@ void
 core_exttitle(int s, const char *title)
 {
 	Ext *e;
-	char *p;
 
 	e = extof(s);
 	if(e == nil || e->w == nil)
 		return;
 	free(e->w->label);
-	e->w->label = strdup((char*)title);
-	for(p = e->w->label; *p; p++)
-		if(*p == '\n')
-			*p = ' ';
+	e->w->label = oneline(title);
 	event("label %d %s", e->w->id, e->w->label);
 }
 
@@ -3408,7 +4037,7 @@ uicancel(void)
 	setout(ZR);
 	if(ui.state == Menumode)
 		damage(ui.mr);
-	if(ui.state != Idle && ui.state != Grab)
+	if(ui.state != Idle && ui.state != Grab && ui.state != Panelgrab)
 		ui.state = (ui.b & 7) ? Swallow : Idle;
 	uidone(nil);
 }
@@ -3476,7 +4105,7 @@ drag(int id, int state)
 	Point c;
 
 	w = winid(id);
-	if(lk.on || w == nil || w->hidden || (ui.b & 7) == 0)
+	if(lk.on || w == nil || w->p || w->hidden || (ui.b & 7) == 0)
 		return 0;
 	uicancel();
 	ui.w = w;
@@ -3529,6 +4158,34 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 	if(lk.on)
 		return;
 	down = b & ~ob & 7;	/* newly pressed real buttons */
+
+	w = ui.state == Idle ? panelat(p) : ui.state == Panelgrab ? ui.w : nil;
+	if(w){
+		if(extmouse)
+			extmouseto(nil, p, b, ms);
+		if(down && ui.state == Idle){
+			ui.state = Panelgrab;
+			ui.w = w;
+			clicked = 0;
+			clickedpan = w->p->kbd == Kbdclick ? w : nil;
+			if(next > 0)
+				ext_send("outside");
+		}
+		panelmouse(w, p, b, ms);
+		if((b & 7) == 0){
+			ui.state = Idle;
+			ui.w = nil;
+		}
+		updatecursor();
+		return;
+	}
+	if(hover)
+		panelmouse(nil, p, b, ms);
+	if(down && ui.state == Idle && (w = kbdpanel()) != nil){	/* it may want to go now */
+		tomouse(w, p, b, ms);
+		tomouse(w, p, 0, ms);
+		clickedpan = nil;
+	}
 
 	over = ui.state == Idle ? overat(p) : nil;
 	if(over || ui.state == Overgrab){
@@ -3784,6 +4441,7 @@ void
 core_focusout(void)
 {
 	Conn *c;
+	Win *w;
 
 	ext_send("release");	/* we won't see the keys go up */
 	lk.nmods = 0;
@@ -3792,7 +4450,7 @@ core_focusout(void)
 	if(tapped && keyconn)
 		tapstate('K');
 	putkey(keyconn, Keynone);
-	if(cur && (c = top(cur)))
+	if((w = kbdwin()) != nil && (c = top(w)))
 		gfx_abortcompose(&c->c);
 }
 
@@ -3842,6 +4500,13 @@ lockon(void)
 	event("locked 1");
 	updatecursor();
 	core_damageall();
+}
+
+/* A laptop's lid: p9session locks. */
+void
+core_lid(int closed)
+{
+	event("lid %d", closed);
 }
 
 /* The password was right. */
@@ -4091,6 +4756,8 @@ wctl(Win *w, int nf, char **f)
 
 	if(nf == 0)
 		return reply("!empty wctl message");
+	if(w->p && strcmp(f[0], "hide") && strcmp(f[0], "unhide") && strcmp(f[0], "show") && strcmp(f[0], "delete"))
+		return reply("!it is a panel: see its ctl");
 	if(strcmp(f[0], "move") == 0 && nf == 3){
 		r = rectaddpt(rectsubpt(w->r, w->r.min), Pt(atoi(f[1]), atoi(f[2])));
 		if(!rectXrect(r, back->r))
@@ -4247,7 +4914,7 @@ imageto(char *path, Win *w)
 		free(tmp);
 		return -1;
 	}
-	sprint(hdr, "%11s %11d %11d %11d %11d ", "x8r8g8b8", r.min.x, r.min.y, r.max.x, r.max.y);
+	sprint(hdr, "%11s %11d %11d %11d %11d ", w && w->p ? "a8r8g8b8" : "x8r8g8b8", r.min.x, r.min.y, r.max.x, r.max.y);
 	n = 4*Dx(r);
 	ok = write(fd, hdr, 5*12) == 5*12;
 	for(y = 0; ok && y < Dy(r); y++)
@@ -4280,6 +4947,10 @@ ctl(int nf, char **f, char *rest)
 		s = smprint("do %s", rest);
 		policy_event(s);
 		free(s);
+		return reply("");
+	}
+	if(strcmp(f[0], "lid") == 0 && nf == 2){	/* for tests */
+		core_lid(atoi(f[1]) != 0);
 		return reply("");
 	}
 	if(strcmp(f[0], "rune") == 0 && (nf == 2 || nf == 3)){
@@ -4380,14 +5051,21 @@ recolor(Memimage *m, u32int argb)
 	memfillcolor(m, argb<<8 | 0xFF);
 }
 
+/* Whether white shows better on it than black. */
+static int
+dark(u32int c)
+{
+	return (c>>16 & 0xFF)*299 + (c>>8 & 0xFF)*587 + (c & 0xFF)*114 < 128*1000;
+}
+
 /* style NAME VALUE...: see doc/POLICY.org */
 static char*
 setstyle(int nf, char **f)
 {
-	u32int c[3];
+	u32int c[4];
 	int i, n;
 
-	for(i = 0; i < 3; i++)
+	for(i = 0; i < 4; i++)
 		c[i] = nf > i+1 ? color(f[i+1]) : 0;
 	if(strcmp(f[0], "border") == 0 && nf == 2){
 		n = within(f[1], 0, 32);
@@ -4410,10 +5088,12 @@ setstyle(int nf, char **f)
 		recolor(lighttitlecol, c[0]);
 	}else if(strcmp(f[0], "background") == 0 && nf == 2 && c[0])
 		recolor(bgcol, c[0]);
-	else if(strcmp(f[0], "menu") == 0 && nf == 4 && c[0] && c[1] && c[2]){
+	else if(strcmp(f[0], "menu") == 0 && (nf == 4 || nf == 5 && c[3]) && c[0] && c[1] && c[2]){
 		recolor(menuback, c[0]);
 		recolor(menuhigh, c[1]);
 		recolor(menubord, c[2]);
+		menuclose = dark(c[0]) == dark(c[1]);
+		recolor(menuink, nf == 5 ? c[3] : dark(c[0]) ? 0xFFFFFFFF : 0xFF000000);
 	}else if(strcmp(f[0], "radius") == 0 && nf == 2)
 		style.radius = within(f[1], 0, 200);
 	else if(strcmp(f[0], "shadow") == 0 && (nf == 2 || nf == 5 && c[1])){
@@ -4470,10 +5150,11 @@ attached(int session)
 {
 	int i, j, n, now;
 	Conn *c;
+	Win *w;
 
-	for(i = 0; i < nwin; i++)
-		for(j = 0; j < wins[i]->nconn; j++){
-			c = wins[i]->conn[j];
+	for(i = 0; (w = anywin(i)) != nil; i++)
+		for(j = 0; j < w->nconn; j++){
+			c = w->conn[j];
 			if(c->keys != session)
 				continue;
 			qlock(&drawlk);
@@ -4488,7 +5169,7 @@ attached(int session)
 char*
 core_request(const char *req)
 {
-	char *s, *f[1+3*4*Maxout], *rest, *out;
+	char *s, *f[256], *rest, *out;
 	int nf, i;
 	Win *w;
 	Fmt fmt;
@@ -4514,6 +5195,18 @@ core_request(const char *req)
 		for(i = 0; i < nwin; i++)
 			fmtprint(&fmt, "%s%d", i ? " " : "", wins[i]->id);
 		out = fmtstrflush(&fmt);
+	}else if(strcmp(f[0], "panels") == 0 && nf == 1){
+		fmtstrinit(&fmt);
+		for(i = 0; i < npanel; i++)
+			fmtprint(&fmt, "%s%d", i ? " " : "", panels[i]->id);
+		out = fmtstrflush(&fmt);
+	}else if(strcmp(f[0], "panel") == 0 && nf >= 2){
+		if(strcmp(f[1], "new") == 0)
+			out = back ? reply("%d", newpanel()->id) : reply("!no screen");
+		else if((w = winid(atoi(f[1]))) == nil || w->p == nil)
+			out = reply("!no such panel");
+		else
+			out = panelreq(w, nf-2, f+2);
 	}else if(strcmp(f[0], "wins") == 0){
 		/* one line per window, bottom to top:
 		 * id minx miny maxx maxy current hidden label */
@@ -4631,7 +5324,7 @@ core_request(const char *req)
 		out = reply("!no such window");
 	else if(strcmp(f[0], "wctl") == 0 && nf >= 2)
 		out = wctl(w, nf-2, f+2);
-	else if(strcmp(f[0], "task") == 0 && nf == 4){
+	else if(strcmp(f[0], "task") == 0 && nf == 4 && !w->p){
 		/* task N MAX MIN: have taskbars show it so */
 		ext_send("task %d %d %d %d %.1000s", w->id, w->ext ? w->ext->s : 0, atoi(f[2]) | atoi(f[3])<<1
 			| (w == cur)<<2 | w->full<<3, (int)(outof(w) - outs), w->label[0] ? w->label : "window");
@@ -4650,14 +5343,14 @@ core_request(const char *req)
 			out = reply("%d", w->nconn);
 	}else if(strcmp(f[0], "wread") == 0 && nf == 2)
 		out = reply("%11d %11d %11d %11d %s %s ", w->r.min.x, w->r.min.y,
-			w->r.max.x, w->r.max.y, w == cur ? "current" : "notcurrent",
+			w->r.max.x, w->r.max.y, w == (w->p ? kbdpanel() : cur) ? "current" : "notcurrent",
 			w->hidden ? "hidden" : "visible");
 	else if(strcmp(f[0], "label") == 0 && nf == 2)
 		out = reply("%s", w->label);
 	else if(strcmp(f[0], "setlabel") == 0 && nf >= 2){
 		free(w->label);
 		w->label = strdup(after(req, s, f[1]));
-		event("label %d %s", w->id, w->label);
+		labelled(w);
 		out = reply("");
 	}else if(strcmp(f[0], "exec") == 0 && nf >= 2){
 		/* run a command (default: the terminal) in window N; Go does it */
@@ -4687,6 +5380,7 @@ core_init(const char *drawname)
 	menuback = col(0xEAFFFFFF);
 	menuhigh = col(DDarkgreen);
 	menubord = col(DMedgreen);
+	menuink = col(DBlack);
 	mkcursor(&crosscursor, crossbits);
 	mkcursor(&boxcursor, boxbits);
 	mkcursor(&sightcursor, sightbits);

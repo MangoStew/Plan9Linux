@@ -19,8 +19,8 @@
 // started again; one that exits with 0 is done. They end with p9wm.
 //
 // It locks when nobody has touched anything for a while, unless a window
-// shows what is watched, like a film (/wm/idle), and before the machine
-// sleeps (sleep.go). The minutes are in ~/.config/p9wm/session/idle; 10
+// shows what is watched, like a film (/wm/idle), before the machine sleeps
+// (sleep.go), and when the lid closes or the machine wakes up (wake.go). The minutes are in ~/.config/p9wm/session/idle; 10
 // without it.
 //
 // It is p9wm that locks the screen (cmd/p9wm/lock.go), so nothing that
@@ -83,6 +83,8 @@ func (s *session) told(line string) {
 		s.locked = line == "locked 1"
 		s.events.Send(s.state())
 		s.poke()
+	case line == "lid 1":
+		go s.lidClosed()
 	case strings.HasPrefix(line, "nolock "): // the lock key: nobody else to tell
 		go s.complain(strings.TrimPrefix(line, "nolock "))
 	}
@@ -274,6 +276,11 @@ func main() {
 	}
 	go s.watchIdle()
 	go beforeSleep(s.lockForSleep)
+	go afterSleep(func() {
+		if err := s.wm.Ctl("lock"); err != nil {
+			s.complain("the machine slept, and the screen can't lock: " + err.Error())
+		}
+	})
 
 	files := func() []srv9p.Node {
 		return []srv9p.Node{

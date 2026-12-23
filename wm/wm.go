@@ -29,7 +29,7 @@ import (
 )
 
 // Run runs the core on the calling goroutine's locked OS thread until it
-// quits. backend is "nested" or "headless"; drawname names the devdraw
+// quits. backend is "kms", "nested" or "headless"; drawname names the devdraw
 // socket in plan9port's namespace directory; arg is passed to the backend.
 func Run(backend string, w, h int, drawname, arg string) error {
 	runtime.LockOSThread()
@@ -77,8 +77,8 @@ func Event() (string, bool) {
 	return s, true
 }
 
-// The policy modules built into p9wm: prelude (always run first), dwl
-// (the default) and rio. A file of the same name in ~/.config/p9wm wins.
+// The policy modules built into p9wm: prelude (always run first), warren
+// (the default), rio and xfwm. A file of the same name in ~/.config/p9wm wins.
 //
 //go:embed lua/*.lua
 var modules embed.FS
@@ -102,7 +102,7 @@ func addModules() error {
 	return nil
 }
 
-// Module returns a built-in policy module's source (for p9wm -dump).
+// Module returns a built-in policy module's source (for p9wm -module).
 func Module(name string) ([]byte, error) {
 	return modules.ReadFile("lua/" + name + ".lua")
 }

@@ -20,17 +20,8 @@ import (
 
 	"plan9linux/client9p"
 	"plan9linux/proto"
+	"plan9linux/wmsrv"
 )
-
-func srvDir() string {
-	if d := os.Getenv("P9SRV"); d != "" {
-		return d
-	}
-	if d := os.Getenv("XDG_RUNTIME_DIR"); d != "" {
-		return filepath.Join(d, "p9", "srv")
-	}
-	return filepath.Join(os.TempDir(), "p9-"+os.Getenv("USER"), "srv")
-}
 
 func main() {
 	log.SetFlags(0)
@@ -42,7 +33,7 @@ func main() {
 	if (*read == "" && *follow == "") == (flag.NArg() == 0) {
 		log.Fatal("usage: p9msg MESSAGE... | -r FILE | -f FILE | -w FILE TEXT...")
 	}
-	nc, err := net.Dial("unix", filepath.Join(srvDir(), "wsys"))
+	nc, err := net.Dial("unix", filepath.Join(wmsrv.SrvDir(), "wsys"))
 	if err != nil {
 		log.Fatal(err)
 	}

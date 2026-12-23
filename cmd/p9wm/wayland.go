@@ -102,7 +102,8 @@ func spawn(cmd string) error {
 	if *ns {
 		c = exec.Command("p9", "rfork", "sh", "-c", mountView+cmd)
 	}
-	c.Env = childEnv()
+	// a Plan 9 program that it starts, as wmenu does, gets a new window
+	c.Env = append(childEnv(), "wsysid="+*drawname+"/new")
 	if *ns {
 		c.Env = append(c.Env, "wmpass="+newPass(0))
 	}

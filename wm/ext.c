@@ -186,19 +186,10 @@ void
 ext_sendtext(const char *msg, const char *text)
 {
 	int fd;
-	size_t n;
 
-	if(cfd < 0 || text == NULL)
+	if(cfd < 0 || text == NULL || (fd = ext_memfd(text, strlen(text) + 1)) < 0)
 		return;
-	n = strlen(text) + 1;
-	fd = memfd_create("p9wm", MFD_CLOEXEC);
-	if(fd < 0)
-		return;
-	if(write(fd, text, n) == (ssize_t)n){
-		va_list none;
-		memset(&none, 0, sizeof none);
-		vsend(fd, msg, none);
-	}
+	ext_sendfd(fd, "%s", msg);
 	close(fd);
 }
 

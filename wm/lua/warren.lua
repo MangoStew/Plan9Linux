@@ -1,0 +1,747 @@
+-- warren: a tiling window manager with workspaces; the p9wm default.
+--
+-- Each monitor has workspaces 1-9 of its own, and each workspace its own
+-- layout: dwindle (every window halves what is left), master (one large, the
+-- rest stacked), monocle, float. It tells bars what it does in /wm/status,
+-- and does what they say: p9msg do view 3.
+-- Keys (mod is super; warren.mod):
+--	mod-return	terminal	mod-shift-c	close the window
+--	mod-p	launcher	mod-s	scratchpad: a terminal that comes and goes
+--	mod-j, mod-k	focus next/previous	mod-arrows	focus that way
+--	mod-shift-j, -k	move it along the order	mod-shift-arrows	swap that way
+--	mod-shift-return	to the front	mod-h, mod-l	first split smaller/larger
+--	mod-1..9	workspace	mod-shift-1..9	send the window there
+--	mod-tab	the last workspace	mod-[, mod-]	previous/next one
+--	mod-space	next layout	mod-t, mod-w, mod-m, mod-f	dwindle, master, monocle, float
+--	mod-shift-space	float or tile the window	mod-e	fullscreen
+--	mod-minus, mod-equal	gaps smaller/larger
+--	mod-comma, mod-period	focus the monitor left/right (shift: send)
+--	mod-shift-l	lock	mod-shift-r	reload	mod-shift-q	quit
+-- mod-button1 moves, mod-button3 resizes (they float it), mod-button2 tiles.
+--
+-- In ~/.config/p9wm/init.lua:
+--	local warren = require "warren"
+--	warren.gap = 12		-- and so on, then
+--	warren.keys()
+--	warren.start()
+
+local warren = {
+	mod = "super",
+	gap = 14,		-- between windows, and half of that...
+	edge = 7,		-- ...plus this at the monitor's edges
+	split = 0.5,		-- the first window's share
+	layout = "dwindle",
+	slide = 0.12,		-- how far workspaces slide, of the monitor's width
+	term = nil,		-- a Wayland program with p9wm -wl, else p9wm's -term; nil: foot, in our colours
+	scratch = nil,		-- nil: term
+	menu = nil,		-- a command (needs p9wm -wl) or a function; nil: wmenu-run, in our colours
+	bar = true,		-- by p9panel, floating; or your arguments for it, or false
+	-- A burrow under the pines. The blue only says "you are here". The
+	-- windows', the menus' and the bar's; what wm.style is told in init.lua wins.
+	colors = {
+		bg = "1b1916", raised = "292520", border = "3d372f",	-- raised: menus
+		dim = "948a7b", fg = "e8e4d0", accent = "336b78",
+		ok = "99b86a", warn = "e0b45c", urgent = "d9705f",	-- for a bartext of yours
+	},
+	wallpaper = ":pines",	-- a png or jpeg; :pines is p9panel's own; false: none
+	layouts = { "dwindle", "master", "monocle", "float" },
+}
+
+local order = {}	-- tiling order
+local win = {}		-- id -> { mon, ws, float, full, w, h (as last placed) }
+local mons = {}		-- monitor name -> { ws, last, layout = { ws -> name } }
+local outs = {}		-- plugged in
+local selmon, sel
+local scratch		-- the scratchpad's window; its ws is 0 when put away
+local wantscratch	-- the next window is it
+local started
+
+local function out(name)
+	for i, o in ipairs(outs) do
+		if o.name == name then return o, i end
+	end
+end
+
+local function mon(name)
+	if not mons[name] then mons[name] = { ws = 1, last = 1, layout = {} } end
+	return mons[name]
+end
+
+local function layoutof(name)
+	local m = mon(name)
+	return m.layout[m.ws] or warren.layout
+end
+
+local function monof(id) return out(win[id].mon) and win[id].mon or outs[1].name end
+
+local function visible(id)
+	return win[id] and win[id].ws == mon(monof(id)).ws
+end
+
+local function shown(name)
+	local t = {}
+	for _, id in ipairs(order) do
+		if visible(id) and monof(id) == name then t[#t+1] = id end
+	end
+	return t
+end
+
+local function tiled(name)
+	local t = {}
+	if layoutof(name) == "float" then return t end
+	for _, id in ipairs(shown(name)) do
+		if not win[id].float and not win[id].full then t[#t+1] = id end
+	end
+	return t
+end
+
+local function index(id)
+	for i, x in ipairs(order) do if x == id then return i end end
+end
+
+local function outat(x, y)
+	for _, o in ipairs(outs) do
+		if x >= o.x0 and x < o.x1 and y >= o.y0 and y < o.y1 then return o.name end
+	end
+end
+
+local function place(id, r)
+	local g = warren.gap / 2
+	local x0, y0 = math.floor(r[1] + g), math.floor(r[2] + g)
+	local x1, y1 = math.floor(r[3] - g), math.floor(r[4] - g)
+	win[id].w, win[id].h = x1 - x0, y1 - y0
+	wm.resize(id, x0, y0, x1, y1)
+end
+
+local arrangers = {}
+
+function arrangers.dwindle(ids, r)
+	for i, id in ipairs(ids) do
+		if i == #ids then return place(id, r) end
+		local a, b = { table.unpack(r) }, { table.unpack(r) }
+		local share = i == 1 and warren.split or 0.5
+		if r[3] - r[1] >= r[4] - r[2] then
+			a[3] = r[1] + (r[3] - r[1]) * share
+			b[1] = a[3]
+		else
+			a[4] = r[2] + (r[4] - r[2]) * share
+			b[2] = a[4]
+		end
+		place(id, a)
+		r = b
+	end
+end
+
+function arrangers.master(ids, r)
+	if #ids == 0 then return end
+	if #ids == 1 then return place(ids[1], r) end
+	local x = r[1] + (r[3] - r[1]) * warren.split
+	place(ids[1], { r[1], r[2], x, r[4] })
+	local h = (r[4] - r[2]) / (#ids - 1)
+	for i = 2, #ids do
+		place(ids[i], { x, r[2] + (i-2)*h, r[3], r[2] + (i-1)*h })
+	end
+end
+
+function arrangers.monocle(ids, r)
+	for _, id in ipairs(ids) do place(id, r) end
+	if sel and visible(sel) and not win[sel].float then wm.raise(sel) end
+end
+
+function arrangers.float() end
+
+-- status: one line of JSON for bars
+
+local function quote(s)
+	return '"' .. s:gsub('[%c"\\]', function(c) return string.format("\\u%04x", c:byte()) end) .. '"'
+end
+
+local laststatus, bar
+local function status()
+	local ms = {}
+	for _, o in ipairs(outs) do
+		local m = mon(o.name)
+		local n = { 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+		for id, w in pairs(win) do
+			if monof(id) == o.name and w.ws > 0 then n[w.ws] = n[w.ws] + 1 end
+		end
+		ms[#ms+1] = string.format('%s:{"workspace":%d,"layout":%s,"windows":[%s]}',
+			quote(o.name), m.ws, quote(layoutof(o.name)), table.concat(n, ","))
+	end
+	local w = sel and wm.window(sel)
+	local where = {}	-- for ourselves, after a reload
+	for _, id in ipairs(order) do
+		where[#where+1] = string.format('"%d %d%s"', id, win[id].ws, win[id].float and " float" or "")
+	end
+	local s = string.format('{"monitor":%s,"window":%d,"title":%s,"monitors":{%s},"where":[%s]}',
+		quote(selmon), w and w.id or 0, quote(w and w.label or ""), table.concat(ms, ","), table.concat(where, ","))
+	if s ~= laststatus then
+		laststatus = s
+		wm.status(s)
+		bar()
+	end
+end
+
+-- The bar: a line for p9panel, which has the language. Set warren.bartext to
+-- say something else; it gets the monitor's name. Ours has the burrow's map:
+-- rooms joined by tunnels, full if there are windows, and where you are.
+
+-- What shows on colour k: our text's, or the background's.
+local function light(k)
+	local r, g, b = k:gsub("^#", ""):match("^(%x%x)(%x%x)(%x%x)")
+	return r and (299*tonumber(r, 16) + 587*tonumber(g, 16) + 114*tonumber(b, 16)) / 1000 or 0
+end
+local function ink(k)
+	local c = warren.colors
+	local fg, bg = light(c.fg), light(c.bg)
+	return (math.abs(light(k) - fg) > math.abs(light(k) - bg) and c.fg or c.bg):gsub("^#", ""):sub(1, 6)
+end
+
+local function plaintext(s) return (s:gsub("%%", "%%%%")) end
+
+function warren.bartext(name)
+	local m, c, n, t = mon(name), warren.colors, {}, {}
+	for id, w in pairs(win) do
+		if monof(id) == name then n[w.ws] = true end
+	end
+	local last = m.ws	-- one room past those in use: the next to dig
+	for i = 1, 9 do if n[i] then last = math.max(last, i) end end
+	for i = 1, math.min(last + 1, 9) do
+		local room
+		if i == m.ws then
+			local here = name == selmon and c.accent or c.dim
+			room = string.format("%%{F%s}%%{P%s}%d%%{P-}", ink(here), here, i)
+		else
+			room = string.format("%%{F%s}%%{G:%s}", n[i] and c.fg or c.dim, n[i] and "dot" or "ring")
+		end
+		t[#t+1] = string.format("%%{A:on %s view %d}%s%s%%{F-}%%{A}", name, i,
+			i > 1 and "%{F" .. c.border .. "}%{G:line}" or "", room)
+	end
+	local w = sel and name == selmon and wm.window(sel)
+	return table.concat(t)
+		.. "%{c}" .. plaintext(w and w.label or "")
+		.. string.format("%%{r}%%{A:on %s layout}%%{F%s}%s%%{F-}%%{A}   %%{D:%%a %%d %%b  %%H:%%M}", name, c.dim, layoutof(name))
+end
+
+local lastbar
+function bar(again)
+	if not warren.bar then return end
+	local s = "bar "
+	for _, o in ipairs(outs) do s = s .. "%{S:" .. o.name .. "}" .. warren.bartext(o.name) end
+	if again or s ~= lastbar then
+		lastbar = s
+		wm.tell(s)
+	end
+end
+
+local function quoted(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
+
+-- Those of before a reload go; the new ones ask for what to show (commands).
+local haswall
+local function startwall()
+	wm.tell("wallpaper quit")
+	haswall = warren.wallpaper and true or false
+	if haswall then wm.spawn("p9panel -tell wallpaper -image " .. quoted(warren.wallpaper)) end
+end
+local function startbar()
+	wm.tell("bar quit")
+	if warren.bar then
+		local more = type(warren.bar) == "string" and warren.bar
+			or "-size 0x32 -margin 10,14,0,14 -radius 16 -pad 8 -bg " .. warren.colors.bg:gsub("^#", ""):sub(1, 6) .. "d0"
+		wm.spawn(string.format("p9panel -tell bar -do -fg %s -bg %s %s", warren.colors.fg, warren.colors.bg, more))
+	end
+end
+
+local function raisefloating()
+	for _, id in ipairs(order) do
+		if visible(id) and win[id].float and id ~= sel then wm.raise(id) end
+	end
+	for _, id in ipairs(order) do
+		if visible(id) and win[id].full and id ~= sel then wm.raise(id) end
+	end
+	if sel and visible(sel) and (win[sel].float or win[sel].full or layoutof(selmon) == "float") then
+		wm.raise(sel)
+	end
+end
+
+function warren.arrange()
+	if #outs == 0 then return end
+	local now = {}
+	for _, w in ipairs(wm.windows()) do now[w.id] = w end
+	for _, id in ipairs(order) do
+		local w = now[id]
+		if w and w.hidden and visible(id) then wm.unhide(id)
+		elseif w and not w.hidden and not visible(id) then wm.hide(id) end
+		-- what no layout places still belongs on its monitor
+		local o = out(monof(id))
+		if w and visible(id) and not win[id].full and (win[id].float or layoutof(o.name) == "float")
+		and outat((w.x0 + w.x1) // 2, (w.y0 + w.y1) // 2) ~= o.name then
+			wm.moveto(id, math.max(o.x0, (o.x0 + o.x1 - (w.x1 - w.x0)) // 2),
+				math.max(o.y0, (o.y0 + o.y1 - (w.y1 - w.y0)) // 2))
+		end
+	end
+	if not (sel and visible(sel) and monof(sel) == selmon) then
+		sel = nil
+		for _, w in ipairs(wm.windows()) do	-- the topmost there
+			if visible(w.id) and monof(w.id) == selmon then sel = w.id end
+		end
+	end
+	for _, o in ipairs(outs) do
+		local e = warren.edge
+		arrangers[layoutof(o.name)](tiled(o.name),
+			{ o.use.x0 + e, o.use.y0 + e, o.use.x1 - e, o.use.y1 - e })
+	end
+	if sel then wm.focus(sel) else wm.unfocus() end
+	raisefloating()
+	status()
+end
+
+local function select(id)
+	sel = id
+	selmon = monof(id)
+end
+
+local function focus(id)
+	select(id)
+	wm.focus(id)
+	if layoutof(selmon) == "monocle" then wm.raise(id) end
+	raisefloating()
+	status()
+end
+
+-- workspaces
+
+function warren.view(n)
+	local m = mon(selmon)
+	n = math.tointeger(n)
+	if not n or n < 1 or n > 9 or n == m.ws then return end
+	local o = out(selmon)
+	wm.slide(math.floor((o.x1 - o.x0) * warren.slide) * (n > m.ws and 1 or -1), 0)
+	m.last, m.ws = m.ws, n
+	sel = nil
+	warren.arrange()
+	wm.slide(0, 0)
+end
+
+function warren.viewlast() warren.view(mon(selmon).last) end
+function warren.cycle(d) warren.view((mon(selmon).ws - 1 + d) % 9 + 1) end
+
+function warren.send(n)
+	n = math.tointeger(n)
+	if not sel or not n or n < 1 or n > 9 or win[sel].ws == n then return end
+	if sel == scratch then scratch = nil end
+	win[sel].ws = n
+	sel = nil
+	warren.arrange()
+end
+
+-- the windows of a workspace
+
+function warren.focusnext(d)
+	local ids = shown(selmon)
+	for i, id in ipairs(ids) do
+		if id == sel then return focus(ids[(i - 1 + d) % #ids + 1]) end
+	end
+	if ids[1] then focus(ids[1]) end
+end
+
+-- The nearest window to that side of the current one.
+local function toward(dir)
+	local me = sel and wm.window(sel)
+	if not me then return end
+	local best, bestd
+	for _, w in ipairs(wm.windows()) do
+		if w.id ~= sel and visible(w.id) then
+			local dx = (w.x0 + w.x1 - me.x0 - me.x1) / 2
+			local dy = (w.y0 + w.y1 - me.y0 - me.y1) / 2
+			local along = ({ left = -dx, right = dx, up = -dy, down = dy })[dir]
+			local across = (dir == "left" or dir == "right") and math.abs(dy) or math.abs(dx)
+			if along > 0 and (not bestd or along + 2*across < bestd) then
+				best, bestd = w.id, along + 2*across
+			end
+		end
+	end
+	return best
+end
+
+function warren.focusto(dir)
+	local id = toward(dir)
+	if id then focus(id) end
+end
+
+function warren.swapto(dir)
+	local id = toward(dir)
+	if not id or win[id].float or win[sel].float or monof(id) ~= monof(sel) then return end
+	local i, j = index(sel), index(id)
+	order[i], order[j] = order[j], order[i]
+	warren.arrange()
+end
+
+function warren.shift(d)
+	local ids = tiled(selmon)
+	for i, id in ipairs(ids) do
+		if id == sel and #ids > 1 then
+			local a, b = index(id), index(ids[(i - 1 + d) % #ids + 1])
+			order[a], order[b] = order[b], order[a]
+			return warren.arrange()
+		end
+	end
+end
+
+function warren.zoom()
+	if not sel or win[sel].float then return end
+	table.insert(order, 1, table.remove(order, index(sel)))
+	warren.arrange()
+end
+
+function warren.setsplit(d)
+	warren.split = math.min(0.85, math.max(0.15, warren.split + d))
+	warren.arrange()
+end
+
+function warren.setgap(d)
+	warren.gap = math.min(80, math.max(0, warren.gap + d))
+	warren.arrange()
+end
+
+function warren.setlayout(name)
+	if not arrangers[name] then return end
+	local m = mon(selmon)
+	m.layout[m.ws] = name
+	warren.arrange()
+end
+
+function warren.nextlayout()
+	for i, l in ipairs(warren.layouts) do
+		if l == layoutof(selmon) then return warren.setlayout(warren.layouts[i % #warren.layouts + 1]) end
+	end
+	warren.setlayout(warren.layouts[1])
+end
+
+function warren.setfloating(id, on)
+	if not win[id] or win[id].float == on then return end
+	win[id].float = on
+	warren.arrange()
+end
+
+function warren.togglefloating(id)
+	id = id or sel
+	if id then warren.setfloating(id, not win[id].float) end
+end
+
+function warren.full() if sel then wm.full(sel) end end
+function warren.close() if sel then wm.delete(sel) end end
+
+function warren.drag(b, gesture)
+	local id = b.id
+	if not win[id] or win[id].full then return end
+	focus(id)
+	if layoutof(selmon) ~= "float" then warren.setfloating(id, true) end
+	wm.raise(id)
+	gesture(id)
+end
+
+-- monitors
+
+local function nextmon(d)
+	local _, i = out(selmon)
+	return outs[(i - 1 + d) % #outs + 1].name
+end
+
+function warren.focusmon(d)
+	selmon, sel = nextmon(d), nil
+	warren.arrange()
+end
+
+function warren.sendmon(d)
+	if not sel or #outs < 2 then return end
+	win[sel].mon = nextmon(d)
+	win[sel].ws = mon(win[sel].mon).ws
+	sel = nil
+	warren.arrange()
+end
+
+-- programs
+
+local function run(cmd)
+	if wm.wayland and cmd then return wm.spawn(cmd) end
+	wm.new()
+end
+
+-- foot in our colours, or as it is if it is too old to know these options.
+local function term()
+	if warren.term then return warren.term end
+	local c = warren.colors
+	local o = string.format("-o colors-dark.alpha=0.82 -o colors-dark.background=%s -o colors-dark.foreground=%s",
+		c.bg:gsub("^#", ""):sub(1, 6), c.fg:gsub("^#", ""):sub(1, 6))
+	return "sh -c 'foot -C " .. o .. " 2>/dev/null && exec foot " .. o .. "; exec foot'"
+end
+
+function warren.terminal() run(term()) end
+
+function warren.launcher()
+	if type(warren.menu) == "function" then warren.menu()
+	elseif wm.wayland then
+		local c = warren.colors
+		wm.spawn(warren.menu or string.format("wmenu-run -N %s -n %s -M %s -m %s -S %s -s %s",
+			c.raised, c.fg, c.raised, c.fg, c.accent, ink(c.accent)))
+	end
+end
+
+function warren.scratchpad()
+	if not scratch then
+		wantscratch = true
+		return run(warren.scratch or term())
+	end
+	local w = win[scratch]
+	if visible(scratch) and sel == scratch then
+		w.ws, sel = 0, nil
+	else
+		w.mon, w.ws = selmon, mon(selmon).ws
+		sel = scratch
+	end
+	local o = out(selmon)
+	wm.slide(0, -(o.y1 - o.y0) // 6 * (w.ws == 0 and -1 or 1))
+	warren.arrange()
+	wm.slide(0, 0)
+end
+
+-- What bars may ask: do NAME [ARG]
+
+local commands = {
+	view = warren.view, send = warren.send, last = warren.viewlast,
+	cycle = function(d) warren.cycle(tonumber(d) or 1) end,
+	layout = function(l) if l then warren.setlayout(l) else warren.nextlayout() end end,
+	close = warren.close, terminal = warren.terminal, scratchpad = warren.scratchpad,
+	full = warren.full, float = function() warren.togglefloating() end,
+	gap = function(n) warren.setgap((tonumber(n) or warren.gap) - warren.gap) end,
+	reload = function() wm.reload() end, quit = function() wm.quit() end,
+	bar = function() bar(true) end,
+	wallpaper = function(f)
+		if f then warren.wallpaper = f end
+		if not warren.wallpaper then return end
+		if haswall then wm.tell("wallpaper " .. warren.wallpaper) else startwall() end
+	end,
+	monitor = function(name)
+		if out(name) and name ~= selmon then selmon, sel = name, nil; warren.arrange() end
+	end,
+}
+warren.commands = commands
+function commands.on(text)	-- on MONITOR COMMAND [ARG]
+	local name, cmd, arg = (text or ""):match("^(%S+)%s+(%S+)%s*(.*)$")
+	if not commands[cmd] then return wm.log("do: on what?") end
+	commands.monitor(name)
+	commands[cmd](arg ~= "" and arg or nil)
+end
+
+wm.on("do", function(text)
+	local name, arg = text:match("^(%S+)%s*(.-)%s*$")
+	local fn = commands[name]
+	if not fn then return wm.log("do: no command " .. tostring(name)) end
+	fn(arg ~= "" and arg or nil)
+end)
+
+-- events
+
+local function add(id, w)
+	win[id] = { mon = w and outat((w.x0 + w.x1) // 2, (w.y0 + w.y1) // 2) or selmon, ws = 1, float = false, full = false }
+	table.insert(order, id)
+end
+
+wm.on("new", function(id)
+	if win[id] then return end
+	add(id)
+	win[id].mon, win[id].ws = selmon, mon(selmon).ws
+	-- next to the current one, which it halves
+	local i = sel and index(sel)
+	if i then table.insert(order, i + 1, table.remove(order)) end
+	if wantscratch then
+		wantscratch, scratch = nil, id
+		win[id].float = true
+		local o = out(selmon).use
+		local w, h = (o.x1 - o.x0) * 0.62 // 1, (o.y1 - o.y0) * 0.6 // 1
+		local x, y = (o.x0 + o.x1 - w) // 2, o.y0 + (o.y1 - o.y0) * 0.12 // 1
+		wm.resize(id, x, y, x + w, y + h)
+	end
+	sel = id
+	warren.arrange()
+end)
+
+wm.on("close", function(id)
+	if not win[id] then return end
+	table.remove(order, index(id))
+	win[id] = nil
+	if id == scratch then scratch = nil end
+	if id == sel then sel = nil end
+	warren.arrange()
+end)
+
+wm.on("focus", function(id)
+	if id ~= 0 and win[id] and id == wm.current() and id ~= sel then
+		select(id)
+		raisefloating()
+		status()
+	end
+end)
+
+wm.on("label", function() status() end)
+
+wm.on("full", function(id, on)
+	if not win[id] then return end
+	win[id].full = on == 1
+	warren.arrange()
+end)
+
+wm.on("output", function()
+	outs = wm.outputs()
+	if not out(selmon) then selmon = sel and monof(sel) or outs[1].name end
+	warren.arrange()
+end)
+
+wm.on("geom", function(id, x0, y0, x1, y1)
+	local w = win[id]
+	if not w or w.full then return end
+	if not w.float and layoutof(monof(id)) ~= "float" then
+		-- a tiled window that its program resized floats
+		local now = w.w and wm.window(id)
+		if now and (now.x1 - now.x0 ~= w.w or now.y1 - now.y0 ~= w.h) then
+			w.float = true
+			warren.arrange()
+		end
+		return
+	end
+	local name = outat((x0 + x1) // 2, (y0 + y1) // 2)
+	if name and name ~= w.mon and visible(id) then	-- dragged to another monitor
+		w.mon, w.ws = name, mon(name).ws
+		if id == sel then selmon = name end
+		status()
+	end
+end)
+
+wm.onplace(function()
+	local o = (out(selmon) or outs[1]).use
+	local w, h = o.x1 - o.x0, o.y1 - o.y0
+	return o.x0 + w // 5, o.y0 + h // 6, o.x1 - w // 5, o.y1 - h // 6
+end)
+
+wm.onbutton(function(b)
+	if b.where == "background" then
+		local name = outat(b.x, b.y)
+		if name and name ~= selmon then
+			selmon, sel = name, nil
+			warren.arrange()
+		end
+		if b.buttons & wm.B3 ~= 0 then
+			wm.menu({ "terminal", "next layout", "reload", "quit" }, function(i)
+				if i then ({ warren.terminal, warren.nextlayout, wm.reload, wm.quit })[i]() end
+			end)
+		end
+		return true
+	end
+	if b.where == "border" then
+		focus(b.id)
+		if win[b.id].float or layoutof(monof(b.id)) == "float" then
+			if b.buttons & wm.B1 ~= 0 then wm.edge(b.id) else wm.move(b.id) end
+		end
+		return true
+	end
+	if b.id ~= sel and win[b.id] then	-- the click goes on to focus it
+		focus(b.id)
+	end
+	return false
+end)
+
+function warren.keys()
+	local function bind(k, fn) wm.bind(warren.mod .. "-" .. k, fn) end
+	bind("return", warren.terminal)
+	bind("p", warren.launcher)
+	bind("s", warren.scratchpad)
+	bind("shift-c", warren.close)
+	bind("j", function() warren.focusnext(1) end)
+	bind("k", function() warren.focusnext(-1) end)
+	bind("shift-j", function() warren.shift(1) end)
+	bind("shift-k", function() warren.shift(-1) end)
+	for _, d in ipairs{ "left", "right", "up", "down" } do
+		bind(d, function() warren.focusto(d) end)
+		bind("shift-" .. d, function() warren.swapto(d) end)
+	end
+	bind("shift-return", warren.zoom)
+	bind("h", function() warren.setsplit(-0.05) end)
+	bind("l", function() warren.setsplit(0.05) end)
+	for i = 1, 9 do
+		bind(tostring(i), function() warren.view(i) end)
+		bind("shift-" .. i, function() warren.send(i) end)
+	end
+	bind("tab", warren.viewlast)
+	bind("[", function() warren.cycle(-1) end)
+	bind("]", function() warren.cycle(1) end)
+	bind("space", warren.nextlayout)
+	bind("t", function() warren.setlayout("dwindle") end)
+	bind("w", function() warren.setlayout("master") end)
+	bind("m", function() warren.setlayout("monocle") end)
+	bind("f", function() warren.setlayout("float") end)
+	bind("shift-space", function() warren.togglefloating() end)
+	bind("e", warren.full)
+	bind("=", function() warren.setgap(4) end)
+	wm.bind(warren.mod .. "-minus", function() warren.setgap(-4) end)
+	bind(",", function() warren.focusmon(-1) end)
+	bind(".", function() warren.focusmon(1) end)
+	bind("shift-,", function() warren.sendmon(-1) end)
+	bind("shift-.", function() warren.sendmon(1) end)
+	bind("button1", function(b) warren.drag(b, wm.move) end)
+	bind("button2", function(b) if win[b.id] then warren.togglefloating(b.id) end end)
+	bind("button3", function(b) warren.drag(b, wm.edge) end)
+	bind("shift-r", wm.reload)
+	bind("shift-l", wm.lock)
+	bind("shift-q", wm.quit)
+end
+
+local function look()
+	local c = warren.colors
+	wm.defaultstyle{ border = 2, radius = 12, anim = 120, alpha = true, blur = 2,
+		shadow = { 26, "00000090", 0, 8 }, opacity = { 1, 0.95 }, active = c.accent, inactive = c.border,
+		background = c.bg, menu = { c.raised, c.accent, c.border, c.fg } }
+end
+
+-- After a change of warren.colors or warren.bar.
+function warren.restyle()
+	if not started then return end
+	look()
+	startbar()
+end
+
+-- After the settings. Windows that exist (a reload) come back as they were.
+function warren.start()
+	if started then return end
+	started = true
+	look()
+	outs = wm.outputs()
+	selmon = outs[1].name
+	local old = wm.req("status") or ""
+	for name, ws in old:gmatch('"([^"]-)":{"workspace":(%d)') do mon(name).ws = tonumber(ws) end
+	for _, w in ipairs(wm.windows()) do
+		add(w.id, w)
+		win[w.id].ws = mon(win[w.id].mon).ws
+		if w.current then select(w.id) end
+	end
+	local was = {}
+	for id, ws, float in old:gmatch('"(%d+) (%d)( ?%a*)"') do
+		id = tonumber(id)
+		if win[id] then
+			win[id].ws, win[id].float = tonumber(ws), float ~= ""
+			if ws == "0" then scratch = id end
+			was[#was+1] = id
+		end
+	end
+	for _, id in ipairs(order) do	-- in their old order, then any others
+		local known
+		for _, x in ipairs(was) do known = known or x == id end
+		if not known then was[#was+1] = id end
+	end
+	order = was
+	startwall()
+	startbar()
+	warren.arrange()
+end
+
+return warren

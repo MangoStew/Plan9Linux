@@ -1,0 +1,178 @@
+package panel
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/gofont/goregular"
+	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/font/sfnt"
+)
+
+// Font is an outline font at a size, with others for what it hasn't got.
+type Font struct {
+	Ascent, Descent float64 // pixels, both positive
+
+	name  string
+	size  float64
+	mu    sync.Mutex // a face is for one user at a time
+	faces []face
+	runes map[rune]glyph
+	buf   sfnt.Buffer
+}
+
+type face struct {
+	font.Face
+	f    *sfnt.Font
+	file string
+}
+
+type glyph struct {
+	face font.Face
+	r    rune
+	adv  float64
+}
+
+// OpenFont finds a font by its name as fontconfig knows them ("Iosevka:bold"),
+// or by its file's; size is in pixels. Without fontconfig, or a font, it is Go's own.
+func OpenFont(name string, size float64) (*Font, error) {
+	f := &Font{name: name, size: size, runes: map[rune]glyph{}}
+	var err error
+	if strings.HasPrefix(name, "/") {
+		err = f.add(name, 0)
+	} else {
+		f.match("")
+	}
+	if len(f.faces) == 0 && err == nil {
+		err = f.parse(goregular.TTF, 0, "")
+	}
+	if err != nil {
+		return nil, err
+	}
+	m := f.faces[0].Metrics()
+	f.Ascent, f.Descent = float64(m.Ascent)/64, float64(m.Descent)/64
+	return f, nil
+}
+
+// match adds fontconfig's choice for f, given one more condition.
+func (f *Font) match(more string) bool {
+	out, err := exec.Command("fc-match", "-f", "%{index} %{file}", f.name+":scalable=true"+more).Output()
+	if err != nil {
+		return false
+	}
+	var index int
+	n, file, _ := strings.Cut(string(out), " ")
+	if _, err := fmt.Sscan(n, &index); err != nil || file == "" {
+		return false
+	}
+	for _, have := range f.faces {
+		if have.file == file {
+			return false
+		}
+	}
+	return f.add(file, index&0xFFFF) == nil // above are the named instances
+}
+
+func (f *Font) add(file string, index int) error {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	return f.parse(b, index, file)
+}
+
+func (f *Font) parse(b []byte, index int, file string) error {
+	c, err := opentype.ParseCollection(b)
+	if err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	s, err := c.Font(index)
+	if err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	fc, err := opentype.NewFace(s, &opentype.FaceOptions{Size: f.size, DPI: 72, Hinting: font.HintingNone})
+	if err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	f.faces = append(f.faces, face{fc, s, file})
+	return nil
+}
+
+func (f *Font) find(r rune) (glyph, bool) {
+	for _, c := range f.faces {
+		if i, err := c.f.GlyphIndex(&f.buf, r); err == nil && i != 0 {
+			if a, ok := c.GlyphAdvance(r); ok {
+				return glyph{c.Face, r, float64(a) / 64}, true
+			}
+		}
+	}
+	return glyph{}, false
+}
+
+func (f *Font) glyph(r rune) glyph {
+	if g, ok := f.runes[r]; ok {
+		return g
+	}
+	g, ok := f.find(r)
+	if !ok && r >= ' ' && f.match(fmt.Sprintf(":charset=%x", r)) {
+		g, ok = f.find(r)
+	}
+	if !ok { // nobody has it: the first one's box
+		a, _ := f.faces[0].GlyphAdvance(r)
+		g = glyph{f.faces[0].Face, r, float64(a) / 64}
+	}
+	f.runes[r] = g
+	return g
+}
+
+// each calls do for s's glyphs, and gives its width.
+func (f *Font) each(s string, do func(g glyph, x float64)) float64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	x := 0.0
+	var last glyph
+	for _, r := range s {
+		g := f.glyph(r)
+		if last.face != nil && last.face == g.face {
+			x += float64(g.face.Kern(last.r, r)) / 64
+		}
+		if do != nil {
+			do(g, x)
+		}
+		x += g.adv
+		last = g
+	}
+	return x
+}
+
+// Width is how far s goes.
+func (f *Font) Width(s string) float64 { return f.each(s, nil) }
+
+// Fit is s, or as much of it as is no wider than w, with a … for the rest.
+func (f *Font) Fit(s string, w float64) string {
+	if f.Width(s) <= w {
+		return s
+	}
+	r := []rune(s)
+	lo, hi := 0, len(r) // so many fit; so many don't
+	for lo+1 < hi {
+		if m := (lo + hi) / 2; f.Width(string(r[:m])+"…") <= w {
+			lo = m
+		} else {
+			hi = m
+		}
+	}
+	if lo == 0 {
+		return ""
+	}
+	return strings.TrimRight(string(r[:lo]), " ") + "…"
+}
+
+// Middle is the baseline for text in the middle of y0 to y1.
+func (f *Font) Middle(y0, y1 float64) float64 {
+	return float64(int((y0+y1+f.Ascent-f.Descent)/2 + 0.5))
+}

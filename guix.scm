@@ -1,5 +1,5 @@
 ;; Guix package for all of Plan9Linux, built from this checkout: p9wm, p9wl,
-;; p9way, p9mcp, p9msg and p9run, with links to the tools of guix-tools.scm.
+;; p9way, p9mcp, p9msg, p9panel and p9run, with links to the tools of guix-tools.scm.
 ;;   guix build -f guix.scm          build
 ;;   guix package -f guix.scm        install into your profile
 ;; For /net, mounts and namespaces alone, use guix-tools.scm instead.
@@ -33,7 +33,8 @@
              (string-prefix? "/." rel)          ; .git, .claude, .#lock files
              (string-prefix? "/#" rel)
              (string-suffix? ".md" rel)
-             (string-suffix? ".org" rel)
+             (and (string-suffix? ".org" rel)    ; not vendor/golang.org
+                  (eq? 'regular (stat:type stat)))
              (string-suffix? "~" rel)))))
 
 (package
@@ -54,7 +55,7 @@
           (lambda* (#:key import-path #:allow-other-keys)
             (with-directory-excursion (string-append "src/" import-path)
               (setenv "CGO_ENABLED" "0")
-              (invoke "go" "install" "-trimpath" "./cmd/p9mcp" "./cmd/p9msg" "./cmd/p9settings" "./cmd/p9notify" "./cmd/p9session")
+              (invoke "go" "install" "-trimpath" "./cmd/p9mcp" "./cmd/p9msg" "./cmd/p9panel" "./cmd/p9settings" "./cmd/p9notify" "./cmd/p9session")
               ;; p9wm: cgo, linking plan9port's libraries; KMS and
               ;; headless backends (nested is for development only).
               (let ((plan9 #$(file-append plan9port "/plan9")))

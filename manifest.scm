@@ -26,7 +26,7 @@
        "wayland"
        "wayland-protocols"
        "wlr-protocols" ; layer-shell, for launchers and bars
-       "foot"          ; Wayland terminal: dwl's default, and a test client
+       "foot"          ; Wayland terminal: warren's default, and a test client
        "wmenu"         ; launcher (layer-shell)
        "xorg-server-xwayland" ; X11 apps on top of p9wl
        "coreutils"

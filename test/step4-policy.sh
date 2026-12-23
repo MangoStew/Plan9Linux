@@ -1,7 +1,7 @@
 #!/bin/sh
 # Step-4 (p9wm stage 2) test, headless: the Lua policy and /wm/event.
 #   ./dev.sh ./build.sh && ./dev.sh test/step4-policy.sh
-# Runs p9wm three times: no policy, dwl with its keys, and a user
+# Runs p9wm four times: no policy, warren (the default), a broken and a user
 # init.lua (bindings, hooks, reload, a broken reload).
 cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
@@ -47,61 +47,72 @@ echo 'move 20 20' | $W write win/2/ctl
 check "event: label, hide, geom"     waitfor "grep -qx 'label 2 label two' $T/ev && grep -qx 'hide 2' $T/ev && grep -qx 'geom 2 20 20 310 310' $T/ev"
 stop
 
-# ---- dwl: the default, no init.lua ----
+# ---- warren: the default, no init.lua ----
+# gap 8 and edge 8: a window alone is 12 from each side, neighbours 8 apart
 start
-check "dwl: the built-in default"    t "grep -q 'policy dwl (built in)' $T/log"
+check "warren: the built-in default"  t "grep -q 'policy warren (built in)' $T/log"
+stop
+echo "local w = require 'warren'; w.bar, w.wallpaper, w.gap, w.edge = false, false, 8, 8; w.keys(); w.start()" >"$T/plain.lua"
+start -init "$T/plain.lua"
 c new; c new; c new
-# newest on top of the stack: 3 is master; 800*0.55 = 440
-check "dwl: master"                  waitfor "[ \"\$(rect 3)\" = '0 0 440 600' ]"
-check "dwl: stack"                   t "[ \"\$(rect 2)\" = '440 0 800 300' ] && [ \"\$(rect 1)\" = '440 300 800 600' ]"
-check "dwl: new window has focus"    t "[ \$(field 3 5) = current ]"
-key 0x6A $SUPER				# super-j
-check "dwl: super-j focuses next"    waitfor "[ \$(field 2 5) = current ]"
-key 0x0A $((SUPER|SHIFT))		# super-shift-return: zoom
-check "dwl: zoom to master"          waitfor "[ \"\$(rect 2)\" = '0 0 440 600' ]"
-key 0x6C $SUPER				# super-l: mfact .60
-check "dwl: super-l widens master"   waitfor "[ \"\$(rect 2)\" = '0 0 480 600' ]"
+check "warren: dwindle"               waitfor "[ \"\$(rect 1)\" = '12 12 396 588' ] && [ \"\$(rect 2)\" = '404 12 788 296' ] && [ \"\$(rect 3)\" = '404 304 788 588' ]"
+check "warren: new window has focus"  t "[ \$(field 3 5) = current ]"
+key 0x6B $SUPER				# super-k
+check "warren: super-k focuses previous" waitfor "[ \$(field 2 5) = current ]"
+key 0x0A $((SUPER|SHIFT))		# super-shift-return: to the front
+check "warren: zoom to the front"     waitfor "[ \"\$(rect 2)\" = '12 12 396 588' ]"
+key 0x6C $SUPER				# super-l: split .55
+check "warren: super-l widens the first" waitfor "[ \"\$(rect 2)\" = '12 12 435 588' ]"
 key 0x6D $SUPER				# super-m: monocle
-check "dwl: monocle"                 waitfor "[ \"\$(rect 1)\" = '0 0 800 600' ] && [ \"\$(rect 3)\" = '0 0 800 600' ]"
-key 0x74 $SUPER				# super-t: tile
-key 0x32 $((SUPER|SHIFT))		# super-shift-2: window 2 to tag 2
-check "dwl: tag hides the window"    waitfor "[ \$(field 2 6) = hidden ] && [ \"\$(rect 3)\" = '0 0 480 600' ]"
-key 0x32 $SUPER				# super-2: view tag 2
-check "dwl: view tag 2"              waitfor "[ \$(field 2 6) = visible ] && [ \$(field 1 6) = hidden ] && [ \"\$(rect 2)\" = '0 0 800 600' ]"
-key 0x30 $SUPER				# super-0: all
-check "dwl: view all"                waitfor "[ \$(field 1 6) = visible ] && [ \$(field 3 6) = visible ]"
-key 0x63 $((SUPER|SHIFT))		# super-shift-c: delete the focused
-check "dwl: delete retiles"          waitfor "[ \$($W ls win | wc -l) = 2 ]"
-# super-drag: tiled windows are now 3 (or 1) as master and the other
-key 0x74 $SUPER
-A=$($W ls win | tr -d ' ' | head -1) B=$($W ls win | tr -d ' ' | tail -1)
-[ "$(rect $A | cut -d' ' -f1)" = 0 ] || { x=$A; A=$B; B=$x; }	# A: master
+check "warren: monocle"               waitfor "[ \"\$(rect 1)\" = '12 12 788 588' ] && [ \"\$(rect 3)\" = '12 12 788 588' ]"
+key 0x74 $SUPER				# super-t: dwindle
+key 0x32 $((SUPER|SHIFT))		# super-shift-2: window 2 to workspace 2
+check "warren: send hides the window" waitfor "[ \$(field 2 6) = hidden ] && [ \"\$(rect 1)\" = '12 12 435 588' ]"
+key 0x32 $SUPER				# super-2
+check "warren: view workspace 2"      waitfor "[ \$(field 2 6) = visible ] && [ \$(field 1 6) = hidden ] && [ \"\$(rect 2)\" = '12 12 788 588' ]"
+key 0x63 $((SUPER|SHIFT))		# super-shift-c: close the focused
+check "warren: close"                 waitfor "[ \$($W ls win | wc -l) = 2 ]"
+key 0x31 $SUPER				# super-1
+check "warren: view workspace 1"      waitfor "[ \$(field 1 6) = visible ] && [ \$(field 3 6) = visible ]"
+A=1 B=3					# A on the left
 c mouse 100 100 1 $SUPER; c mouse 150 160 1 $SUPER; c mouse 150 160 0
-check "dwl: super-button1 moves"     waitfor "[ \"\$(rect $A)\" = '50 60 530 660' ]"
-check "dwl: moved window floats"     t "[ \"\$(rect $B)\" = '0 0 800 600' ] && [ \$(field $A 5) = current ]"
-c mouse 500 600 4 $SUPER; c mouse 400 500 4; c mouse 400 500 0	# super released early
-check "dwl: super-button3 resizes"   waitfor "[ \"\$(rect $A)\" = '50 60 430 560' ]"
+check "warren: super-button1 moves"   waitfor "[ \"\$(rect $A)\" = '62 72 485 648' ]"
+check "warren: moved window floats"   t "[ \"\$(rect $B)\" = '12 12 788 588' ] && [ \$(field $A 5) = current ]"
+c mouse 450 590 4 $SUPER; c mouse 350 490 4; c mouse 350 490 0	# super released early
+check "warren: super-button3 resizes" waitfor "[ \"\$(rect $A)\" = '62 72 385 548' ]"
 c mouse 700 300 1; c mouse 700 300 0
-check "dwl: float stays on top"      waitfor "[ \$(field $B 5) = current ] && [ \$($W ls win | tail -1) = $A ]"
+check "warren: a click focuses the tiled" waitfor "[ \$(field $B 5) = current ]"
+c mouse 300 300 1; c mouse 300 300 0	# where they overlap
+check "warren: float stays on top"    waitfor "[ \$(field $A 5) = current ]"
 c mouse 100 100 2 $SUPER; c mouse 100 100 0
-check "dwl: super-button2 tiles"     waitfor "[ \"\$(rect $A)\" = '0 0 480 600' ] && [ \"\$(rect $B)\" = '480 0 800 600' ]"
-key 0x20 $((SUPER|SHIFT))
-check "dwl: super-shift-space floats" waitfor "[ \"\$(rect $B)\" = '0 0 800 600' ] || [ \"\$(rect $A)\" = '0 0 800 600' ]"
-key 0x20 $((SUPER|SHIFT))
-c mouse 100 100 1 $SUPER; c mouse 100 100 0; key 0x20 $((SUPER|SHIFT))
-c mouse 100 100 1; c mouse 150 160 1; c mouse 150 160 0
-check "dwl: plain drag does not move" t "[ \"\$(rect $A)\" = '0 0 480 600' ]"
-check "dwl: plain keys pass"         t "key 0x6A 0 && [ \$($W ls win | wc -l) = 2 ]"
+check "warren: super-button2 tiles"   waitfor "[ \"\$(rect $A)\" = '12 12 435 588' ] && [ \"\$(rect $B)\" = '443 12 788 588' ]"
 echo current | $W write win/$A/ctl
+key 0x20 $((SUPER|SHIFT))
+check "warren: super-shift-space floats" waitfor "[ \"\$(rect $B)\" = '12 12 788 588' ]"
+key 0x20 $((SUPER|SHIFT))
+waitfor "[ \"\$(rect $B)\" = '443 12 788 588' ]"
+c mouse 100 100 1; c mouse 150 160 1; c mouse 150 160 0
+check "warren: plain drag does not move" t "[ \"\$(rect $A)\" = '12 12 435 588' ]"
+check "warren: plain keys pass"       t "key 0x6A 0 && [ \$($W ls win | wc -l) = 2 ]"
 key 0x65 $SUPER				# super-e: fullscreen, borders outside
-check "dwl: super-e is fullscreen"   waitfor "[ \"\$(rect $A)\" = '-4 -4 804 604' ] && [ \$($W ls win | tail -1) = $A ]"
-check "dwl: the other has the tiling" waitfor "[ \"\$(rect $B)\" = '0 0 800 600' ] && grep -qx 'full $A 1' $T/ev"
-key 0x32 $((SUPER|SHIFT)); key 0x31 $SUPER	# to tag 2; view 1
-check "dwl: fullscreen on its tag only" waitfor "[ \$(field $A 6) = hidden ] && [ \$(field $B 6) = visible ]"
+check "warren: super-e is fullscreen" waitfor "[ \"\$(rect $A)\" = '-2 -2 802 602' ]"
+check "warren: the other has the tiling" waitfor "[ \"\$(rect $B)\" = '12 12 788 588' ] && grep -qx 'full $A 1' $T/ev"
+c mouse 600 300 1; c mouse 600 300 0	# where the other one is
+check "warren: fullscreen is on top"  t "sleep 0.3; [ \$(field $A 5) = current ]"
+key 0x32 $((SUPER|SHIFT)); key 0x31 $SUPER	# to workspace 2; view 1
+check "warren: fullscreen on its workspace only" waitfor "[ \$(field $A 6) = hidden ] && [ \$(field $B 6) = visible ]"
 key 0x32 $SUPER
-check "dwl: still fullscreen there"  waitfor "[ \"\$(rect $A)\" = '-4 -4 804 604' ] && [ \$(field $A 6) = visible ]"
+check "warren: still fullscreen there" waitfor "[ \"\$(rect $A)\" = '-2 -2 802 602' ] && [ \$(field $A 6) = visible ]"
 key 0x65 $SUPER
-check "dwl: super-e again tiles"     waitfor "[ \"\$(rect $A)\" = '0 0 800 600' ] && grep -qx 'full $A 0' $T/ev"
+check "warren: super-e again tiles"   waitfor "[ \"\$(rect $A)\" = '12 12 788 588' ] && grep -qx 'full $A 0' $T/ev"
+stop
+
+# ---- an init.lua that fails, as one that still wants dwl ----
+echo 'require("dwl").keys()' >"$T/cfg/p9wm/init.lua"
+start
+check "a broken init.lua: warren"     t "grep -q 'using the built-in warren' $T/log"
+c new
+check "and it works"                 waitfor "rect 1 | grep -qx '14 [0-9]* 786 586'"	# with a bar or not
 stop
 
 # ---- a user config: hooks, bindings, reload ----

@@ -1,5 +1,5 @@
 // Package client9p is a minimal 9P2000 client: concurrent requests, Tflush
-// on context cancellation. Used by tests and later by import.
+// on context cancellation.
 package client9p
 
 import (
@@ -23,6 +23,7 @@ type Conn struct {
 	next  uint16
 	fids  uint32
 	err   error
+	done  chan struct{} // closed when err is there to stay
 }
 
 // Error is an Rerror from the server.
@@ -31,7 +32,8 @@ type Error string
 func (e Error) Error() string { return string(e) }
 
 func Dial(rw io.ReadWriteCloser) (*Conn, error) {
-	c := &Conn{rw: rw, msize: 64*1024 + proto.IOHdrSz, tags: map[uint16]chan *proto.Fcall{}, busy: map[uint16]bool{}}
+	c := &Conn{rw: rw, msize: 64*1024 + proto.IOHdrSz, tags: map[uint16]chan *proto.Fcall{}, busy: map[uint16]bool{},
+		done: make(chan struct{})}
 	b, _ := proto.Marshal(&proto.Fcall{Type: proto.Tversion, Tag: proto.NoTag, Msize: c.msize, Version: proto.Version})
 	if _, err := rw.Write(b); err != nil {
 		return nil, err
@@ -56,6 +58,9 @@ func (c *Conn) Close() error { return c.rw.Close() }
 // Lost reports whether f's connection is of no more use.
 func (f *Fid) Lost() bool { return f.c.Err() != nil }
 
+// Done is closed when the connection is of no more use.
+func (c *Conn) Done() <-chan struct{} { return c.done }
+
 // Err is why the connection is of no more use, nil while it is.
 func (c *Conn) Err() error {
 	c.mu.Lock()
@@ -64,6 +69,8 @@ func (c *Conn) Err() error {
 }
 
 func (c *Conn) reader() {
+	defer close(c.done)
+	defer c.rw.Close() // the owner may not look again for long
 	for {
 		r, err := proto.ReadMsg(c.rw, c.msize)
 		c.mu.Lock()
@@ -92,6 +99,10 @@ func (c *Conn) send(f *proto.Fcall) (chan *proto.Fcall, error) {
 		c.mu.Unlock()
 		return nil, err
 	}
+	if len(c.tags)+len(c.busy) >= int(proto.NoTag) { // none is free to be found
+		c.mu.Unlock()
+		return nil, errors.New("too many requests at once")
+	}
 	for {
 		c.next++
 		if c.next == proto.NoTag {
@@ -106,6 +117,9 @@ func (c *Conn) send(f *proto.Fcall) (chan *proto.Fcall, error) {
 	c.mu.Unlock()
 	b, err := proto.Marshal(f)
 	if err != nil {
+		c.mu.Lock()
+		delete(c.tags, f.Tag)
+		c.mu.Unlock()
 		return nil, err
 	}
 	c.wmu.Lock()

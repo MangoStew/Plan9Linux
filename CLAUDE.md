@@ -23,7 +23,7 @@ at a change to p9wm yourself, instead of asking the user what is on screen.
 - Build first: `start` runs what is in `bin/`. If the tools are missing,
   `bin/p9mcp` was probably not built when the session began: build, then ask
   the user to reconnect it with `/mcp`.
-- `start` runs a private headless p9wm (dwl policy). Then `key`
+- `start` runs a private headless p9wm (warren policy). Then `key`
   (`super-return`), `type`, `mouse`, `windows`, `ctl`, `read`, `screenshot`
   (give it a `wait` so programs can draw), `log`; `stop` when done.
 - After a rebuild, `start` again to get the new p9wm.

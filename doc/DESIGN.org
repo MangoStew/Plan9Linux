@@ -184,7 +184,8 @@ unprivileged user, while the user controls what is shared.
   phone → TV. On the receiving side, imported devices become local devices
   through v4l2loopback and PipeWire (see README.md).
 - *Sharing resources*:
-  - cores via =cpu= (run with your namespace on a remote machine),
+  - cores via =cpu= (run with your namespace on a remote machine);
+    =rcpu -h any= takes the least busy one (done),
   - storage via exported trees,
   - memory: hard. A Plan 9 model only gets as far as a remote swap or
     ramdisk file server.

@@ -117,6 +117,7 @@ func (v *viewConn) attach(_, spec string) (srv9p.Node, error) {
 			return nil, err
 		}
 		if err := settle(id, m); err != nil {
+			deleteOwn(id)
 			return nil, err
 		}
 		if m.hide { // so it may show it
@@ -157,6 +158,16 @@ func (v *viewConn) newWindow(req string) (int, error) {
 		return 0, err
 	}
 	v.own[id] = true
+	// what a program that makes many windows leaves behind; own stays, for the
+	// close events still to come
+	if ids, err := windowIDs(); err == nil {
+		for k := range v.dirs {
+			if !slices.Contains(ids, max(k, -k)) {
+				delete(v.dirs, k)
+				delete(v.hid, max(k, -k))
+			}
+		}
+	}
 	return id, nil
 }
 

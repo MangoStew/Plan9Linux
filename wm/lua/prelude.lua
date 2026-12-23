@@ -127,13 +127,24 @@ function wm.lock() return wm.ctl("lock") end	-- only a password unlocks
 
 -- The look: wm.style{ border = 2, active = {"ffcb00", "ff7a00"}, radius = 10,
 -- blur = 3, ... }; see doc/POLICY.org. What isn't named stays as it is.
+local styled = {}
 function wm.style(t)
 	for k, v in pairs(t) do
+		styled[k] = true
 		if type(v) == "table" then v = table.concat(v, " ") end
 		if type(v) == "boolean" then v = v and 1 or 0 end
 		local ok, err = wm.req("style " .. k .. " " .. v)
 		if not ok then wm.log("style " .. k .. ": " .. tostring(err)) end
 	end
+end
+
+-- A window manager's own look: only what wm.style hasn't been told.
+function wm.defaultstyle(t)
+	local new = {}
+	for k, v in pairs(t) do
+		if not styled[k] then new[k] = v end
+	end
+	wm.style(new)
 end
 
 -- Windows hidden and shown after this slide by dx, dy; 0, 0: they fade.

@@ -53,6 +53,7 @@ srv_runmsg(Client *c, Wsysmsg *m)
 
 	switch(m->type){
 	case Tctxt:
+		free(c->wsysid);
 		c->wsysid = strdup(m->id);
 		replymsg(c, m);
 		break;
@@ -159,6 +160,11 @@ srv_runmsg(Client *c, Wsysmsg *m)
 		break;
 
 	case Twrdraw:
+		if(c->screenimage == nil){
+			werrstr("no Tinit yet");
+			replyerror(c, m);
+			break;
+		}
 		if(draw_datawrite(c, m->data, m->count) < 0)
 			replyerror(c, m);
 		else
@@ -301,7 +307,8 @@ gfx_mousetrack(Client *c, int x, int y, int b, uint ms)
 	// If reader is completely caught up, definitely queue.
 	// Otherwise, queue only button change events.
 	if(!c->mouse.stall)
-	if(c->mouse.wi == c->mouse.ri || c->mouse.last.buttons != b){
+	if(c->mouse.wi == c->mouse.ri || c->mouse.last.buttons != b
+	|| c->screenimage && !ptinrect(Pt(x, y), c->screenimage->r)){	// p9wm: it left a panel
 		m = &c->mouse.last;
 		m->xy.x = x;
 		m->xy.y = y;

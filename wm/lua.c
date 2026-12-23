@@ -3,8 +3,8 @@
  *
  * Loads the embedded prelude (the wm.* helpers), then the user's
  * init.lua ($P9WM_INIT, else ~/.config/p9wm/init.lua), else the built-in
- * dwl with its keys. Modules come from ~/.config/p9wm/ first, then the ones
- * built into p9wm (rio, dwl).
+ * warren with its keys. Modules come from ~/.config/p9wm/ first, then the ones
+ * built into p9wm (rio, warren, xfwm).
  *
  * The C side of the `wm` table:
  *	wm.req(s)		a core request (as /wm files use); reply or nil, err
@@ -259,6 +259,7 @@ l_menu(lua_State *l)
 	int i, n, r, ok;
 
 	luaL_checktype(l, 1, LUA_TTABLE);
+	luaL_checktype(l, 2, LUA_TFUNCTION);
 	n = luaL_len(l, 1);
 	if(n > 64)
 		n = 64;
@@ -422,8 +423,8 @@ setup(lua_State *n)
 		r = luaL_loadfile(n, init);
 		fprintf(stderr, "p9wm: policy %s\n", init);
 	}else{
-		r = luaL_loadstring(n, "require('dwl').keys()");
-		fprintf(stderr, "p9wm: policy dwl (built in)\n");
+		r = luaL_loadstring(n, "local e = require('warren'); e.keys(); e.start()");
+		fprintf(stderr, "p9wm: policy warren (built in)\n");
 	}
 	free(path);
 	if(r != LUA_OK)
@@ -447,7 +448,7 @@ policy_start(void)
 	}
 	if(policy_load(&err) == 0)
 		return;
-	fprintf(stderr, "p9wm: policy: %s; using the built-in dwl\n", err);
+	fprintf(stderr, "p9wm: policy: %s; using the built-in warren\n", err);
 	free(err);
 	builtinonly = 1;
 	if(policy_load(&err) < 0){

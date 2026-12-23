@@ -1,11 +1,11 @@
--- The honeycomb rice: ember, with the colours of ~/.config/theme if there
--- are any, then those written to /wm/settings/colors (p9settings), and the
--- Quickshell shell beside this file. See doc/POLICY.org, "The honeycomb rice".
-local here = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or "."
-local ember = require "ember"
+-- The honeycomb rice: warren, with the colours of ~/.config/theme if there
+-- are any, then those written to /wm/settings/colors (p9settings), its bar and
+-- the wallpaper. See doc/POLICY.org, "The honeycomb rice".
+local warren = require "warren"
 
 local c = {	-- the default palette
-	accent = "d4a017", border = "444444", bg = "222222", fg = "eeeeee",
+	accent = "d4a017", border = "444444", bg = "222222", bg_alt = "333333",
+	fg = "eeeeee", fg_dim = "bbbbbb", urgent = "ff0000",
 }
 local home = os.getenv("HOME") or ""
 local conf = os.getenv("XDG_CONFIG_HOME") or home .. "/.config"
@@ -42,6 +42,11 @@ local function look(set)
 		background = c.bg,
 		menu = { c.bg, c.accent, c.border },
 	}
+	local w = warren.colors		-- the bar's and the launcher's
+	w.bg, w.raised, w.border, w.accent = c.bg, c.bg_alt, c.border, c.accent
+	w.fg, w.dim, w.urgent = c.fg, c.fg_dim, c.urgent
+	warren.bar = "-size 0x32 -margin 8,10,0,10 -radius 16 -pad 6 -font 'Iosevka Term' -fontsize 16 -bg " .. c.bg .. "a0"
+	warren.restyle()
 	local term = "foot -o colors-dark.alpha=0.74"
 	local function opt(k, v) if v then term = term .. " -o '" .. k .. "=" .. v .. "'" end end
 	if not own then	-- foot's defaults are small and plain
@@ -56,12 +61,12 @@ local function look(set)
 			opt("colors-dark.bright" .. i, c["color" .. i + 8])
 		end
 	end
-	ember.term = term
+	warren.term = term
 end
 
 takefile(io.open(conf .. "/theme/current.sh") or io.open(os.getenv("RICE_PALETTE") or ""))
 look(takefile(io.open(conf .. "/p9wm/settings/colors")))
-ember.commands.settings = function(text)	-- p9settings: all the colours
+warren.commands.settings = function(text)	-- p9settings: all the colours
 	if take(text or "") then look(true) end
 end
 
@@ -76,13 +81,22 @@ wm.style{
 	live = true,
 }
 
-ember.gap = 10
-ember.edge = 5
-ember.menu = function() wm.tell("launcher") end
-ember.keys()
-ember.start()
+warren.gap = 10
+warren.edge = 5
 
--- The shell: once, not again on every reload.
-if wm.wayland and not os.getenv("RICE_NOSHELL") and (wm.req("status") or "") ~= "" then
-	wm.spawn("sh '" .. here .. "/shell.sh'")
+-- The wallpaper: what p9settings keeps, else the theme's.
+local function exists(name)
+	local f = name and io.open(name)
+	if f then f:close() return name end
 end
+local kept = io.open(conf .. "/p9wm/settings/wallpaper")
+warren.wallpaper = exists(kept and kept:read("l"))
+	or exists(conf .. "/theme/wallpaper") or exists(os.getenv("RICE_WALLPAPER"))
+if kept then kept:close() end
+
+warren.keys()
+warren.start()
+
+-- /wm/settings and /wm/notify, and what is in ~/.config/p9wm/session/run:
+-- once, not again on every reload.
+wm.spawn("sh -c 'p9msg -r session/state >/dev/null 2>&1 || exec p9session p9settings p9notify'")

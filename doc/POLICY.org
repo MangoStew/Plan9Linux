@@ -9,13 +9,13 @@ menu holds, where windows go. Lua 5.4 runs inside p9wm, on the core thread.
 
 1. =-init FILE= or =$P9WM_INIT= (=none=: no policy at all)
 2. =~/.config/p9wm/init.lua= (=$XDG_CONFIG_HOME= is respected)
-3. the built-in =dwl= with its keys (=require("dwl").keys()=)
+3. the built-in =warren= with its keys
 
 =require= looks in =~/.config/p9wm/= first, then the built-in modules:
-=rio=, =dwl=, =ember=, =xfwm=, =prelude=. =p9wm -module dwl= prints one, to copy and edit.
+=rio=, =warren=, =xfwm=, =prelude=. =p9wm -module warren= prints one, to copy and edit.
 
 If =init.lua= fails at startup, p9wm logs the error and runs the built-in
-dwl. =echo reload > /wm/ctl= (or =wm.reload()=) loads it again; when the
+warren. =echo reload > /wm/ctl= (or =wm.reload()=) loads it again; when the
 new one fails, the old one stays and the write returns the error.
 
 Without a policy, windows open centred and a click focuses; there is no
@@ -31,30 +31,27 @@ wm.bind("super-a", function() wm.new(0, 0, 900, 700, "acme") end)
 #+end_src
 
 #+begin_src lua
--- tiling
-local dwl = require "dwl"
-dwl.mfact = 0.6
-dwl.keys()                       -- super-j/k, super-1..9, ... (see dwl.lua)
+-- warren, the default: workspaces, dwindle/master/monocle/float, a scratchpad
+local warren = require "warren"
+warren.gap = 12                   -- 0, with warren.edge = 0: no gaps
+warren.layout = "master"          -- one large, the rest stacked, as in dwm
+warren.keys()                     -- see warren.lua
+warren.start()                    -- after the settings
 #+end_src
 
-#+begin_src lua
--- ember: workspaces, dwindle/master/monocle/float, a scratchpad
-local ember = require "ember"
-ember.gap = 12
-ember.keys()                     -- see ember.lua
-ember.start()                    -- after the settings
-#+end_src
-
-=contrib/rice/= is ember with a look and a Quickshell shell: see "The honeycomb rice", below.
+=contrib/rice/= is warren with a look, a bar and a wallpaper: see "The honeycomb rice", below.
 
 * The look
 
 ~wm.style{ name = value, ... }~; what isn't named stays. By itself p9wm looks
 like rio. Only =border= and the colours work without a GPU.
+warren has a dark look of its own, from =warren.colors= (=bg raised border dim fg
+accent=); what =wm.style= is told in =init.lua= goes before it.
+On a weak GPU: ~wm.style{ blur = 0, shadow = 0, alpha = false }~.
 
 | ~border = 4~ | width, 0 to 32 |
 | =active=, =inactive= | the border of the current window and the others: ="RRGGBB"= or ="RRGGBBAA"=, or two of them, from the top left to the bottom right |
-| =background=, ~menu = {back, chosen, border}~ |  |
+| =background=, ~menu = {back, chosen, border, text}~ | without =text=: black or white, whichever shows |
 | ~radius = 0~ | of windows' corners |
 | ~shadow = {size, colour, dx, dy}~ |  |
 | ~opacity = {1, 1}~ | the current window's, and the others' |
@@ -73,7 +70,47 @@ they just fade.
 | =wm.on("do", fn)= | =fn(text)= for each =do TEXT= written to =/wm/ctl= |
 
 =p9msg do view 3=, =p9msg -r status= and =p9msg -f event= do the other end.
-ember's status is JSON; what it does on request is at =ember.commands=.
+warren's status is JSON; what it does on request is at =warren.commands=.
+
+* Panels: bars, wallpapers, launchers
+
+What isn't a window is a panel, in =/wm/panel= (=cmd/p9wm/panel.go= lists the
+settings). No Wayland is needed, and policies don't see it but for the room it takes
+(=use= in =wm.outputs()=). As in =/net=, opening =panel/clone= makes one, and it
+is there while that stays open:
+
+#+begin_example
+layer top                  background, bottom, top, overlay
+anchor top left right
+size 0 30                  0: all there is
+reserve 30                 windows leave this; -1: over what others reserve
+keyboard exclusive         or click, none
+input none                 clicks go through; or rectangles
+run stats                  a Plan 9 program for it, instead of drawing yourself
+#+end_example
+
+Then draw through =panel/N/shm=, =window= or =draw/=, with alpha; =blur= and =anim= of the look apply.
+Only =/srv/wsys= has them, not the =/wm= of a window. In Go: package =panel=.
+
+=p9panel= is one for scripts: each line it reads is the bar's text (=p9panel -h=, and
+the top of =cmd/p9panel/main.go= for =%{A:click}=, =%{F#colour}=, =%{D:%H:%M}=).
+
+#+begin_example
+while uptime; do sleep 5; done | p9panel -anchor "bottom left right"
+p9panel -image wall.jpg
+#+end_example
+
+warren has both, unless told not to; its wallpaper, =:pines=, is in p9panel. In it the workspaces are a burrow's
+rooms: the number is where you are, a dot has windows, a ring is empty.
+
+#+begin_src lua
+warren.bar = false                -- or p9panel's arguments: "-size 0x32 -margin 8,12,0,12 -radius 16 -bg 1b1916a0"
+warren.wallpaper = "/home/me/wall.jpg"   -- p9msg do wallpaper FILE: another; false: none
+warren.colors.accent = "5891d5"  -- after warren.start(): then warren.restyle()
+warren.bartext = function(monitor) return "..." end   -- to say something else
+#+end_src
+
+A window's own transparency works for Plan 9 windows too, if their program writes =alpha 1= to =shm=.
 
 * Services: more in /wm
 
@@ -103,9 +140,9 @@ make; echo make is done >/wm/notify/send
 p9msg -r notify/log                     # what you missed
 #+end_example
 
-To show them, read =event= and write =dismiss ID= to =ctl=, as
-=contrib/rice/shell/Notifications.qml= does. The =/wm= of a window has =send= and
-=urgent= only. What programs send by D-Bus is shown, but isn't in =log=.
+Nothing shows them on the screen yet. To do it, read =event= and write =dismiss ID=
+to =ctl=. The =/wm= of a window has =send= and
+=urgent= only. What programs send by D-Bus doesn't come here: mako shows it.
 A new service in Go: package =wmsrv= does all but the files.
 
 =p9session= is =/wm/session=: it keeps the desktop's programs running (its
@@ -124,12 +161,14 @@ picture is watched stops the clock while its window shows: Wayland's by
 idle-inhibit (browsers, mpv), others by =awake 1= in their =shm=. =/wm/idle=
 has the milliseconds so far, and that window. It also locks before the
 machine sleeps, if there is a logind (systemd's or elogind).
+Without one it locks when a laptop's lid closes, if there is no other
+monitor, and on waking up.
 
 The =/wm= of a window has =state= and =event= only.
 
 ** The lock
 
-=wm.lock()= (ember: super-shift-l), or =lock= to =/wm/ctl=. p9wm itself covers
+=wm.lock()= (warren: super-shift-l), or =lock= to =/wm/ctl=. p9wm itself covers
 the screen and keeps all keys and the mouse, so no program that dies opens
 it, and no file unlocks. The password is the user's own, by PAM (service
 =p9wm= if =/etc/pam.d= has it, else =login=) through =p9auth=; run =p9auth;
@@ -174,7 +213,7 @@ Gestures: they start now and call back when done (nil: cancelled):
 Hooks:
 
 | =wm.onbutton(fn)= | =fn{id, where, buttons, mods, x, y}= for each press outside a grab; =where= is =window=, =border= or =background=; return true when handled. Unhandled: focus the window, or give the click to its program if it is current |
-| =wm.spawn("foot")= | run a program that opens its own window (Wayland, needs =p9wm -wl=; =wm.wayland= tells); in dwl set =dwl.wlterm=, =dwl.menu= |
+| =wm.spawn("foot")= | run a program that opens its own window (Wayland, needs =p9wm -wl=; =wm.wayland= tells); in warren set =warren.term=, =warren.menu= |
 | =wm.bind("super-shift-j", fn)= | modifiers =shift ctl alt super=; keys are characters or =return tab space esc backspace delete up down left right home end pgup pgdown f1= to =f12=. A bound key does not reach the program |
 | =wm.bind("super-button1", fn)= | the same for a button press (=button1= to =button3=), before =onbutton=; =fn= gets the same table and may start a gesture (=wm.move(b.id)=); returning false passes the press on |
 | =wm.on(event, fn)= | =new id=, =close id=, =focus id=, =label id text=, =geom id x0 y0 x1 y1=, =hide id=, =unhide id=, =full id 0/1=, =output add/change/del NAME WxH x y=; ="*"= gets them all as =(name, ...)= |
@@ -209,8 +248,7 @@ events from then on; reads block.
 
 * The honeycomb rice
 
-p9wm with the ember window manager, its effects, and a Quickshell shell:
-wallpaper, bar, launcher, calendar, volume, notifications.
+p9wm with the warren window manager, its effects, bar and wallpaper.
 
 #+begin_example
 contrib/rice/start        on a text VT: the real thing; in a desktop: in a window
@@ -223,16 +261,14 @@ dofile("/path/to/Plan9Linux/contrib/rice/init.lua")
 #+end_example
 
 - *Colours* come from =~/.config/theme/current.sh=, the wallpaper from
-  =~/.config/theme/wallpaper= (or =$RICE_WALLPAPER=). The shell follows a
-  theme change at once; window borders at super-shift-r.
-- *Quickshell* need not be installed: =contrib/rice/shell.sh= gets it with =guix shell=.
-- *The comb* is the workspaces: gold is on the screen, pale has windows.
-  Click one to go there. Click the layout's name for the next layout, the
-  clock for the calendar, the volume to mute (the wheel changes it).
-- *Notifications* need a session bus with no other daemon (mako) on it.
+  =~/.config/theme/wallpaper= (or =$RICE_WALLPAPER=). A change of theme
+  shows at super-shift-r.
+- *The bar*: click a workspace to go there, the layout's name for the next layout.
+- *Notifications* of programs (D-Bus) need a daemon, such as mako, in
+  =~/.config/p9wm/session/run=.
 
 *As a login session*, for a user with none of this at home: =rice.scm=
-builds =p9rice=, which brings Quickshell, the fonts, a wallpaper and a
+builds =p9rice=, which brings the fonts, a wallpaper and a
 palette, and starts =p9run=. A session bus too, if there is none. Its =#:home= links
 configs into that user's home, leaving files of their own alone.
 
@@ -252,5 +288,4 @@ configs into that user's home, leaving files of their own alone.
 | shift-l | lock the screen |
 | shift-r, shift-q | reload, quit |
 
-=contrib/rice/init.lua= holds the look and the settings; =contrib/rice/shell/*.qml= the shell, which
-reloads itself when they are saved.
+=contrib/rice/init.lua= holds the look and the settings.

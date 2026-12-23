@@ -30,7 +30,7 @@ import (
 //	         write: "m x y" moves the pointer there, in the current window
 //	         (not when p9wm is nested); its record is read like any other
 //	cons     write: it appears in the terminal in the window, if there is one.
-//	         read: what is typed; whole lines, or as typed after
+//	         read: what is typed: whole lines, or each key after rawon
 //	consctl  "rawon", "holdon" (reads of cons wait for "holdoff"), as long
 //	         as consctl is kept open; one open at a time, as of mouse to read
 //	kbd      read: keys going down and up, as in 9front: one message a read,
@@ -63,7 +63,12 @@ import (
 //	         ..." gives it one of 4 buffers (N planes; format and modifier
 //	         are DRM's), "show SLOT" shows it whole. Draw in another one next;
 //	         with 3, and a read after each show, never in one on the screen.
-//	         An error means: use buf
+//	         An error means: use buf.
+//	         "awake 1": a film is on, so the screen isn't to lock; until
+//	         "awake 0", or it is closed
+//	         "alpha 1": the pixels are a8r8g8b8, premultiplied, and what is
+//	         behind shows through them, if the policy's look has alpha on and
+//	         a GPU draws it. A panel's (panel.go) are always so, and need neither
 //
 // They work through a session: a devdraw client of the core, made when one
 // of the files is first opened. It covers the window's other clients (the
@@ -732,6 +737,8 @@ func openMouse(s *session, mode uint8) (*devHandle, error) {
 	}, nil
 }
 
+const maxWarps = 64
+
 func (s *session) moveMouse(p []byte) error {
 	var x, y int32
 	if _, err := fmt.Sscan(strings.TrimPrefix(string(p), "m"), &x, &y); err != nil {
@@ -739,6 +746,9 @@ func (s *session) moveMouse(p []byte) error {
 	}
 	w := [2]int32{x, y}
 	s.mu.Lock()
+	if len(s.warps) == maxWarps { // no record came: the pointer was there already, say
+		s.warps = s.warps[1:]
+	}
 	s.warps = append(s.warps, w)
 	s.mu.Unlock()
 	_, err := wm.Request(fmt.Sprintf("warp %d %d %d", s.win, x, y))
@@ -961,6 +971,9 @@ func openShm(s *session, _ uint8) (*devHandle, error) {
 			awake.Store(f[1] != "0")
 			_, err := req("awake " + f[1])
 			return err
+		case f[0] == "alpha" && len(f) == 2:
+			_, err := req("alpha " + f[1])
+			return err
 		case f[0] == "show" && (len(f) == 1 || len(f) == 2 || len(f) == 5):
 			r, err := req(strings.Join(f, " "))
 			if err != nil {
@@ -973,7 +986,7 @@ func openShm(s *session, _ uint8) (*devHandle, error) {
 			s.mu.Unlock()
 			return nil
 		}
-		return errors.New("bad shm message (want: buf pid fd width height stride, show [minx miny maxx maxy], dmabuf slot pid ..., show slot, or awake 0|1)")
+		return errors.New("bad shm message (want: buf pid fd width height stride, show [minx miny maxx maxy], dmabuf slot pid ..., show slot, awake 0|1, or alpha 0|1)")
 	}
 	*h = devHandle{
 		write: func(p []byte) error {
@@ -1301,11 +1314,13 @@ func (w *imageWriter) write(p []byte) error {
 		}
 		m := le32(append(make([]byte, 0, 21+rows*w.line), 'y'), int(w.id), w.r[0], w.y, w.r[2], w.y+rows)
 		if err := w.s.dev.draw(append(m, w.buf[:rows*w.line]...)); err != nil {
+			w.buf = nil
 			return err
 		}
 		w.buf = w.buf[rows*w.line:]
 		if w.y += rows; w.y == w.r[3] {
 			if err := w.show(); err != nil {
+				w.buf = nil
 				return err
 			}
 		}

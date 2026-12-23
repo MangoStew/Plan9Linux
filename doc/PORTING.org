@@ -172,7 +172,7 @@ contrib/xfce/start -b nested -size 1600x900      # a window in a desktop, to try
 
 | Part |  |
 |---+---|
-| =wm/lua/xfwm.lua= | the window manager, a policy like dwl and ember: floating windows, workspaces, xfwm4's keys (listed at its top) |
+| =wm/lua/xfwm.lua= | the window manager, a policy like warren: floating windows, workspaces, xfwm4's keys (listed at its top) |
 | =contrib/xfce/init.lua=, =session.sh= | the policy with XFCE's colours; starts =xfce4-session= |
 | =contrib/xfce/programs.scm=, =guix.scm=, =start= | which XFCE programs; the command =p9xfce= with them; build and run |
 | =p9wl/desktop.c= | what XFCE needs of Wayland: =xdg-output=, =wlr-foreign-toplevel-management= (taskbar), =ext-workspace= (pager) |

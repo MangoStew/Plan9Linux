@@ -66,6 +66,7 @@ static struct {
 	struct wl_data_device_manager *ddm;
 	struct wl_data_device *dd;
 	struct wl_data_offer *offer;	/* the current selection, if not ours */
+	struct wl_data_offer *drag;	/* what is dragged over us: not taken */
 	int offertext;			/* it has text/plain;charset=utf-8 */
 	struct wl_data_source *source;	/* ours, while we own the selection */
 	char *snarf;
@@ -474,6 +475,8 @@ k_repeat(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay)
 {
 	(void)data; (void)k;
 	nd.reprate = rate;
+	if(rate <= 0)
+		nd.repkey = 0;
 	nd.repdelay = delay;
 }
 
@@ -517,13 +520,27 @@ dd_selection(void *data, struct wl_data_device *dd, struct wl_data_offer *o)
 	nd.offertext = o && wl_data_offer_get_user_data(o) != NULL;
 }
 
-static void dd_enter(void *d, struct wl_data_device *dd, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o) { (void)d; (void)dd; (void)s; (void)sf; (void)x; (void)y; (void)o; }
-static void dd_leave(void *d, struct wl_data_device *dd) { (void)d; (void)dd; }
+static void
+dd_leave(void *d, struct wl_data_device *dd)
+{
+	(void)d; (void)dd;
+	if(nd.drag)
+		wl_data_offer_destroy(nd.drag);
+	nd.drag = NULL;
+}
+
+static void
+dd_enter(void *d, struct wl_data_device *dd, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o)
+{
+	(void)s; (void)sf; (void)x; (void)y;
+	dd_leave(d, dd);
+	nd.drag = o;
+}
+
 static void dd_motion(void *d, struct wl_data_device *dd, uint32_t t, wl_fixed_t x, wl_fixed_t y) { (void)d; (void)dd; (void)t; (void)x; (void)y; }
-static void dd_drop(void *d, struct wl_data_device *dd) { (void)d; (void)dd; }
 
 static const struct wl_data_device_listener dd_listener = {
-	dd_offer, dd_enter, dd_leave, dd_motion, dd_drop, dd_selection,
+	dd_offer, dd_enter, dd_leave, dd_motion, dd_leave, dd_selection,
 };
 
 static void

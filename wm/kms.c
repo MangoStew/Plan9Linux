@@ -1003,10 +1003,9 @@ opendrm(int probe)
 		}
 		k.gpu = Gpunone;
 		core_nogpu();
-		if(probe)
-			close(fd);
-		else
+		if(!probe)
 			libseat_close_device(k.seat, dev);
+		close(fd);
 		k.drmfd = -1;
 	}
 	closedir(d);
@@ -1270,6 +1269,7 @@ inputevents(void)
 	struct libinput_event *e;
 	struct libinput_event_pointer *p;
 	struct libinput_event_keyboard *kb;
+	struct libinput_event_switch *sw;
 	uint32_t t;
 	int b;
 	double v;
@@ -1334,6 +1334,11 @@ inputevents(void)
 				core_mouse(k.x, k.y, k.buttons, keymods(k.xstate), t);
 			}
 			break;
+		case LIBINPUT_EVENT_SWITCH_TOGGLE:	/* also at the start, if it is closed */
+			sw = libinput_event_get_switch_event(e);
+			if(libinput_event_switch_get_switch(sw) == LIBINPUT_SWITCH_LID)
+				core_lid(libinput_event_switch_get_switch_state(sw) == LIBINPUT_SWITCH_STATE_ON);
+			break;
 		default:
 			break;
 		}
@@ -1367,6 +1372,7 @@ seat_disable(struct libseat *s, void *data)
 	(void)data;
 	k.active = 0;
 	k.repkey = 0;
+	k.altdown = 0;
 	k.retry = 0;
 	k.buttons = 0;
 	if(k.li)
@@ -1493,6 +1499,7 @@ k_flush(void)
 	if(!k.active || k.pix == NULL || k.nout == 0)
 		return;
 	if(k.needmodeset){
+		k.retry = 0;	/* or k_timeout says 0 as long as modeset fails */
 		modeset();
 		if(k.needmodeset)
 			return;

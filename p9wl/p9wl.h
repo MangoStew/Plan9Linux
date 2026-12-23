@@ -26,6 +26,7 @@ struct wl_resource *mkres(struct wl_client *c, const struct wl_interface *i, int
 	const void *impl, void *data, wl_resource_destroy_func_t gone);
 void destroyreq(struct wl_client *c, struct wl_resource *r);
 void unlinkres(struct wl_resource *r);
+void nop(struct wl_client *c, struct wl_resource *r);
 const char *appid(int s);		/* of surface s; "" */
 void setmax(int s, int on);
 

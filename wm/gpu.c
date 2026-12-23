@@ -6,9 +6,10 @@
  * p9wl's shared memory) or a dmabuf used where it is. A Target is what is
  * drawn into: a texture to read back, or a scanout buffer kms.c shows.
  *
- * Everything is whole pixels at scale 1: rows count down from the top in
- * memory, GL's row 0 is memory's row 0, and texelFetch reads exact texels,
- * so nothing is flipped, filtered or rounded (but blending, by 1).
+ * Rows count down from the top in memory, and GL's row 0 is memory's row 0:
+ * nothing is flipped. But for gpu_drawscaled and the effects, everything is
+ * whole pixels at scale 1, and texelFetch reads exact texels, so nothing is
+ * filtered or rounded (but blending, by 1).
  */
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -61,8 +62,10 @@ static struct {
 		GLuint prog, blur;
 		GLint mode, swap, src, dst, box, rad, alpha, opaque, c1, c2, dir, width, scale;
 		GLint bstep, bup, bscale;
-		GLuint tex[Maxblur+1], fbo[Maxblur+1];
-		int w[Maxblur+1], h[Maxblur+1], tw, th;
+		struct Blur {	/* for two sizes of monitor, or each frame makes them anew */
+			GLuint tex[Maxblur+1], fbo[Maxblur+1];
+			int w[Maxblur+1], h[Maxblur+1], tw, th;
+		} blurs[2], *b;	/* b: the one in use */
 	} fx;
 	PFNEGLCREATEIMAGEKHRPROC mkimage;
 	PFNEGLDESTROYIMAGEKHRPROC rmimage;
@@ -469,6 +472,7 @@ Tex*
 tex_import(const Dmabuf *b)
 {
 	Tex *t;
+	int i;
 
 	t = calloc(1, sizeof *t);
 	if(t == NULL)
@@ -480,7 +484,7 @@ tex_import(const Dmabuf *b)
 		free(t);
 		return NULL;
 	}
-	while(glGetError() != GL_NO_ERROR)
+	for(i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++)	/* a lost context may never stop */
 		;
 	t->tex = mktex();
 	t->w = b->w;
@@ -887,11 +891,9 @@ gpu_shadow(const Shape *s, double size, double dx, double dy, uint32_t color, co
 static void
 blurfree(void)
 {
-	glDeleteTextures(Maxblur+1, g.fx.tex);
-	glDeleteFramebuffers(Maxblur+1, g.fx.fbo);
-	memset(g.fx.tex, 0, sizeof g.fx.tex);
-	memset(g.fx.fbo, 0, sizeof g.fx.fbo);
-	g.fx.tw = g.fx.th = 0;
+	glDeleteTextures(Maxblur+1, g.fx.b->tex);
+	glDeleteFramebuffers(Maxblur+1, g.fx.b->fbo);
+	memset(g.fx.b, 0, sizeof *g.fx.b);
 }
 
 static int
@@ -899,26 +901,30 @@ blurlevels(int w, int h)
 {
 	int i;
 
-	if(g.fx.tw == w && g.fx.th == h)
-		return 1;
+	for(i = 0; i < 2; i++)
+		if(g.fx.blurs[i].tw == w && g.fx.blurs[i].th == h){
+			g.fx.b = &g.fx.blurs[i];
+			return 1;
+		}
+	g.fx.b = &g.fx.blurs[g.fx.b == &g.fx.blurs[0]];	/* not the last used */
 	blurfree();
 	for(i = 0; i <= Maxblur; i++){
-		g.fx.w[i] = w = (w+1)/2;
-		g.fx.h[i] = h = (h+1)/2;
-		g.fx.tex[i] = mktex();
+		g.fx.b->w[i] = w = (w+1)/2;
+		g.fx.b->h[i] = h = (h+1)/2;
+		g.fx.b->tex[i] = mktex();
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 		glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, w, h);
-		glGenFramebuffers(1, &g.fx.fbo[i]);
-		glBindFramebuffer(GL_FRAMEBUFFER, g.fx.fbo[i]);
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g.fx.tex[i], 0);
+		glGenFramebuffers(1, &g.fx.b->fbo[i]);
+		glBindFramebuffer(GL_FRAMEBUFFER, g.fx.b->fbo[i]);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g.fx.b->tex[i], 0);
 		if(glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE){
 			blurfree();
 			return 0;
 		}
 	}
-	g.fx.tw = g.to->w;
-	g.fx.th = g.to->h;
+	g.fx.b->tw = g.to->w;
+	g.fx.b->th = g.to->h;
 	return 1;
 }
 
@@ -928,11 +934,11 @@ blurpass(int from, int to, const int *r)
 	int k;
 
 	k = to + 1;
-	glBindFramebuffer(GL_FRAMEBUFFER, g.fx.fbo[to]);
-	glViewport(0, 0, g.fx.w[to], g.fx.h[to]);
+	glBindFramebuffer(GL_FRAMEBUFFER, g.fx.b->fbo[to]);
+	glViewport(0, 0, g.fx.b->w[to], g.fx.b->h[to]);
 	glScissor(r[0]>>k, r[1]>>k, ((r[2]-r[0])>>k) + 1, ((r[3]-r[1])>>k) + 1);
-	glBindTexture(GL_TEXTURE_2D, g.fx.tex[from]);
-	glUniform2f(g.fx.bstep, 1.0f/g.fx.w[from], 1.0f/g.fx.h[from]);
+	glBindTexture(GL_TEXTURE_2D, g.fx.b->tex[from]);
+	glUniform2f(g.fx.bstep, 1.0f/g.fx.b->w[from], 1.0f/g.fx.b->h[from]);
 	glUniform1f(g.fx.bscale, to > from ? 2.0f : 0.5f);
 	glUniform1i(g.fx.bup, to < from);
 	glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -971,7 +977,7 @@ gpu_blur(const Shape *s, int n, Tex *t, double tx, double ty, const int *clip)
 	glDisable(GL_BLEND);
 	glDisable(GL_SCISSOR_TEST);	/* blits heed it */
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, g.to->fbo);
-	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g.fx.fbo[0]);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g.fx.b->fbo[0]);
 	glBlitFramebuffer(r[0], r[1], r[2], r[3], r[0]/2, r[1]/2, (r[2]+1)/2, (r[3]+1)/2,
 		GL_COLOR_BUFFER_BIT, GL_LINEAR);
 	glEnable(GL_SCISSOR_TEST);
@@ -984,10 +990,10 @@ gpu_blur(const Shape *s, int n, Tex *t, double tx, double ty, const int *clip)
 	glViewport(0, 0, g.to->w, g.to->h);
 
 	glActiveTexture(GL_TEXTURE1);
-	glBindTexture(GL_TEXTURE_2D, g.fx.tex[0]);
+	glBindTexture(GL_TEXTURE_2D, g.fx.b->tex[0]);
 	glActiveTexture(GL_TEXTURE0);
 	if(fxbegin(Fblur, s, clip)){
-		glUniform2f(g.fx.scale, 0.5f/g.fx.w[0], 0.5f/g.fx.h[0]);
+		glUniform2f(g.fx.scale, 0.5f/g.fx.b->w[0], 0.5f/g.fx.b->h[0]);
 		glUniform1i(g.fx.opaque, t != NULL);
 		if(t){
 			dst[0] = tx; dst[1] = ty; dst[2] = src[2] = t->w; dst[3] = src[3] = t->h;

@@ -1,5 +1,5 @@
 ;; The rice (contrib/rice/), for someone with nothing of it in their home: p9rice
-;; starts p9run with it, and brings Quickshell, fonts, wallpaper and palette.
+;; starts p9run with it, and brings fonts, wallpaper and palette.
 ;;   guix build -f rice.scm
 ;; In a system config (load it, then):
 ;;   (p9-rice #:wallpaper "/file.png" #:palette "/colours.sh")
@@ -11,9 +11,7 @@
              (gnu packages bash)
              (gnu packages fontutils)
              (gnu packages fonts)
-             (gnu packages glib)
-             (gnu packages linux)
-             (gnu packages wm))
+             (gnu packages glib))
 
 (define %rice-dir (dirname (current-filename)))
 
@@ -72,7 +70,6 @@ give() {	# NAME SOURCE: link the files of SOURCE in as ~~/NAME
 [ -e \"$theme/current.sh\" ] || export RICE_PALETTE=\"~a\"
 [ -e \"$theme/wallpaper\" ] || export RICE_WALLPAPER=\"~a\"
 [ -n \"$FONTCONFIG_FILE\" ] || export FONTCONFIG_FILE=~a
-export PATH=\"$PATH:~a/bin:~a/bin\"
 [ -n \"$DBUS_SESSION_BUS_ADDRESS\" ] || bus=\"~a/bin/dbus-run-session --dbus-daemon=~a/bin/dbus-daemon --\"
 exec $bus \"${P9RUN:-~a/bin/p9run}\" -init ~a/init.lua \"$@\"~%"
                         #$bash-minimal
@@ -82,7 +79,7 @@ exec $bus \"${P9RUN:-~a/bin/p9run}\" -init ~a/init.lua \"$@\"~%"
                                         home))
                         (put #$(and palette (local-file palette "palette.sh")) "palette.sh")
                         (put #$(and wallpaper (local-file wallpaper "wallpaper")) "wallpaper")
-                        fonts #$quickshell #$util-linux #$dbus #$dbus
+                        fonts #$dbus #$dbus
                         #$%rice-p9wm rice)))
             (chmod (string-append bin "/p9rice") #o555))))))
 

@@ -120,6 +120,13 @@ check "0: never"                t '[ $(p9msg -r locked) = 0 ] && [ "$(p9msg -r s
 check "nonsense is refused"     t "! p9msg -w session/ctl idle x && ! p9msg -w session/ctl idle -1"
 p9msg -w session/ctl idle 0.02
 check "set while it runs"       waitfor '[ $(p9msg -r locked) = 1 ]'
+c key open; c rune 0xA; waitfor '[ $(p9msg -r locked) = 0 ]'; p9msg -w session/ctl idle 0
+c lid 1; sleep 0.5
+check "the lid, with a second monitor: not locked" t '[ $(p9msg -r locked) = 0 ]'
+c outputs A 1000x700; c lid 0; sleep 0.3
+check "the lid opens: not locked" t '[ $(p9msg -r locked) = 0 ]'
+c lid 1
+check "it closes: locked"       waitfor '[ $(p9msg -r locked) = 1 ]'
 c lock; c quit; wait $P; P=
 check "no program broke"        t "! grep -iE 'panic|protocol|error|bad message' $T/log $T/all $T/s.log"
 echo "$pass passed, $fail failed"

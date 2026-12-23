@@ -25,13 +25,18 @@ and tests: =NEXT.org=. Design: =doc/DESIGN.org=.
   =dev/ufs=), and =ReadOnly=. =cmd/p9/import.go=: the command.
 - =cmd/p9d/cpu.go=: what rcpu's and rexport's scripts ask for (=internal/rcscript=
   reads them); =cmd/p9/rcpu.go=: the sending side, which serves our tree.
-  =dev/remote= =Link=: reconnecting. =dev/{media,proc,sd}=: the devices.
+  =dev/remote= =Link=: reconnecting. =dev/{media,proc,sd,res}=: the devices.
+- =cmd/p9d/any.go=: =rcpu -h any=: asks each machine for =/res/cpu=, counts our jobs.
 - =cmd/p9wm/xwayland.go=: holds the X sockets, starts xwayland-satellite.
 - =wm/wm.go=, =wm.h=: Go API (Run, Request, Event); embeds =wm/lua/*.lua=.
 - =wm/loop.c=: the core thread's poll loop; requests in by eventfd, event
   lines out; picks the backend; runs the policy between rounds.
 - =wm/core.c=: windows, compositing (pixman), menu, gestures, requests.
-- =wm/lua.c=, =policy.h=: Lua host; =wm/lua/{prelude,rio,dwl}.lua=.
+- =wm/lua.c=, =policy.h=: Lua host; =wm/lua/{prelude,rio,warren,xfwm}.lua=.
+- =cmd/p9wm/panel.go=, =core.c= "panels": bars and wallpapers, windows that aren't in =wins=;
+  use =anywin= for what concerns both. =panel/=: the Go client, with drawing and fonts;
+  =cmd/p9panel=: for scripts, and warren's bar.
+- =vendor/=: golang.org/x/image and what it needs (=go mod vendor=); guix-tools.scm leaves it out.
 - =wm/ext.c=: the socket to p9wl (=$NAMESPACE/p9wm.wl=) and its messages;
   =core.c= "p9wl's surfaces" shows them (=Ext=: window or overlay).
 - =contrib/xfce/=, =wm/lua/xfwm.lua=, =p9wl/desktop.c=: XFCE; see =doc/PORTING.org=.
@@ -89,7 +94,10 @@ and tests: =NEXT.org=. Design: =doc/DESIGN.org=.
 
 * Decisions
 
-- 2026-12-21: dwl is the default policy; rio stays built in.
+- 2026-12-23: ember is called warren (Glenda's rooms), with a dark look by
+  default: a dark blue for what has the focus, and for nothing else.
+- 2026-12-23: warren is the default policy, and dwl (the default since 12-21) is
+  gone: warren does what it did, but for windows on several tags, "view all" and several masters. rio stays built in.
 - 2026-12-21: policy language is Lua 5.4, embedded (not a separate
   process on /wm/event): gestures need answers within one mouse event.
 - 2026-12-21: licence is MIT or public domain; reuse permissive open-source

@@ -4,7 +4,7 @@
  */
 
 /* Hooks into the policy; with no policy loaded they return 0. */
-void	policy_start(void);		/* first load; falls back to the built-in dwl */
+void	policy_start(void);		/* first load; falls back to the built-in warren */
 int	policy_load(char **err);	/* (re)load init.lua; on error the old one stays */
 int	policy_button(int id, char *where, int buttons, int mods, int x, int y);	/* 1: handled */
 int	policy_key(int rune, int base, int mods);	/* 1: swallowed */
@@ -21,5 +21,5 @@ int	core_move(int id);		/* follow the buttons now held */
 int	core_edge(int id);
 void	core_cancelgesture(void);
 
-/* For Go: embedded Lua modules (prelude, rio, dwl). */
+/* For Go: embedded Lua modules (prelude, rio, warren, xfwm). */
 void	policy_addmodule(const char *name, const char *src);

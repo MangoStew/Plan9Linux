@@ -217,7 +217,6 @@ bindtasks(struct wl_client *c, void *data, uint32_t v, uint32_t id)
 
 /* ---- workspaces: one group of them, on all monitors ---- */
 
-static void none(struct wl_client *c, struct wl_resource *r) { (void)c; (void)r; }
 static void g_create(struct wl_client *c, struct wl_resource *r, const char *name) { (void)c; (void)r; (void)name; }
 static void w_assign(struct wl_client *c, struct wl_resource *r, struct wl_resource *g) { (void)c; (void)r; (void)g; }
 
@@ -231,7 +230,7 @@ w_activate(struct wl_client *c, struct wl_resource *r)
 
 static const struct ext_workspace_group_handle_v1_interface group_impl = { g_create, destroyreq };
 static const struct ext_workspace_handle_v1_interface space_impl = {
-	.destroy = destroyreq, .activate = w_activate, .deactivate = none, .assign = w_assign, .remove = none,
+	.destroy = destroyreq, .activate = w_activate, .deactivate = nop, .assign = w_assign, .remove = nop,
 };
 
 static void
@@ -247,7 +246,7 @@ dm_stop(struct wl_client *c, struct wl_resource *r)
 	wl_resource_destroy(r);
 }
 
-static const struct ext_workspace_manager_v1_interface deskmgr_impl = { .commit = none, .stop = dm_stop };
+static const struct ext_workspace_manager_v1_interface deskmgr_impl = { .commit = nop, .stop = dm_stop };
 
 static void
 binddesks(struct wl_client *c, void *data, uint32_t v, uint32_t id)
@@ -299,10 +298,19 @@ binddesks(struct wl_client *c, void *data, uint32_t v, uint32_t id)
 void
 deskout(struct wl_resource *out)
 {
-	struct wl_resource *g, *m;
+	struct wl_client *c = wl_resource_get_client(out);
+	struct wl_resource *g, *m, *h;
+	Task *t;
 
+	wl_list_for_each(t, &tasks, link)
+		if(t->out == wl_resource_get_user_data(out))
+			wl_resource_for_each(h, &t->handles)
+				if(wl_resource_get_client(h) == c){
+					zwlr_foreign_toplevel_handle_v1_send_output_enter(h, out);
+					zwlr_foreign_toplevel_handle_v1_send_done(h);
+				}
 	wl_resource_for_each(g, &groups)
-		if(wl_resource_get_client(g) == wl_resource_get_client(out)
+		if(wl_resource_get_client(g) == c
 		&& (m = wl_resource_get_user_data(g)) != NULL){
 			ext_workspace_group_handle_v1_send_output_enter(g, out);
 			ext_workspace_manager_v1_send_done(m);

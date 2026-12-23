@@ -20,9 +20,10 @@ W="9p -a unix!$T/srv/wsys"
 
 printf 'accent=aa0000\nbg=101010\njunk line\n' >"$T/conf/theme/current.sh"
 cat >"$T/init.lua" <<'X'
-ember = require "ember"
-ember.keys() ember.start()
-ember.commands.settings = function(s)
+warren = require "warren"
+warren.bar, warren.wallpaper = false, false
+warren.keys() warren.start()
+warren.commands.settings = function(s)
 	local f = io.open(os.getenv("T") .. "/told", "a") f:write(s, "\n") f:close()
 end
 X

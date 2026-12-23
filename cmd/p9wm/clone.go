@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"plan9linux/srv9p"
-	"plan9linux/wm"
 )
 
 // clone, as in /net: opening it makes a window and reading it gives the
@@ -27,10 +26,7 @@ func cloneFile(newWindow func() (int, error)) srv9p.Node {
 				}
 				return fmt.Appendf(nil, "%11d ", id), nil
 			},
-			close: func() {
-				wm.Request(fmt.Sprintf("wctl %d delete", id))
-				programEnded(id)
-			},
+			close: func() { deleteOwn(id) },
 		}, nil
 	}}
 }

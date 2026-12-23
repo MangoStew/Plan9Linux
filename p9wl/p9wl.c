@@ -177,7 +177,7 @@ struct Surf {
 	int sx, sy;
 	struct wl_list kids, klink;	/* bottom to top */
 	/* xdg_surface and roles */
-	struct wl_resource *xdg, *top, *pop, *layer, *deco;
+	struct wl_resource *xdg, *top, *pop, *layer;
 	int configured, mapped;		/* mapped: p9wm shows it */
 	int sentnew;
 	int watched, awake;		/* idle inhibitors on it; so p9wm was told, of its window */
@@ -225,7 +225,7 @@ static int nextid = 1;
 Out *outs[Maxout];
 int nout;
 static int curout, gotouts, wantouts;
-static Surf *kfocus, *mfocus, *msub;	/* keyboard; pointer: root and subsurface */
+static Surf *kfocus, *msub;	/* keyboard; pointer: the subsurface it is on */
 static struct wl_event_source *frametimer;
 static int framearmed;
 
@@ -436,7 +436,7 @@ kof(Surf *s)
 		s = rootof(s->pparent);
 	if(s->role == Toplevel && s->k)
 		return s->k;
-	if(s->role == Cursorrole && msub && msub->role != Cursorrole)
+	if(s->role == Cursorrole && msub && rootof(msub)->role != Cursorrole)
 		return kof(msub);
 	o = outofsurf(s);
 	return o ? o->k : One;
@@ -1102,8 +1102,9 @@ setkeymap(const char *text)
 		fcntl(kmfd, F_ADD_SEALS, F_SEAL_GROW|F_SEAL_WRITE);
 	}
 	free(s);
-	wl_resource_for_each(k, &keyboards)
-		wl_keyboard_send_keymap(k, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, kmfd, kmsize);
+	if(kmfd >= 0)
+		wl_resource_for_each(k, &keyboards)
+			wl_keyboard_send_keymap(k, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, kmfd, kmsize);
 }
 
 static void
@@ -1179,7 +1180,6 @@ onmouse(Surf *s, int mx, int my, int b, uint32_t ms)
 	double x, y, sx, sy;
 	int i, ch, ox, oy, k;
 
-	mfocus = s;
 	if(s == NULL){
 		setmsub(NULL, 0, 0);
 		buttons = 0;
@@ -1244,8 +1244,6 @@ unmap(Surf *s)
 		setkfocus(NULL);
 	if(msub && rootof(msub) == s)
 		setmsub(NULL, 0, 0);
-	if(mfocus == s)
-		mfocus = NULL;
 }
 
 /* Its name says that the program isn't a native one. */
@@ -1466,6 +1464,11 @@ rolecommit(Surf *s)
 
 	if(s->on == NULL && s->role != None)
 		tellscale(s);
+	/* the role stays when its objects are gone (SDL hides a window so) */
+	if(s->role == Toplevel && (s->top == NULL || s->xdg == NULL)
+	|| s->role == Popup && (s->pop == NULL || s->xdg == NULL)
+	|| s->role == Layer && s->layer == NULL)
+		return;
 	switch(s->role){
 	case Toplevel:
 		if(!hascontent(s)){
@@ -1553,7 +1556,7 @@ sendcursor(Surf *s)
 
 /* ---- wl_surface ---- */
 
-static void
+void
 nop(struct wl_client *c, struct wl_resource *r)
 {
 	(void)c; (void)r;
@@ -1692,7 +1695,7 @@ takebuf(Surf *s, struct wl_resource *buf, Box *b)
 	h = wl_shm_buffer_get_height(m);
 	st = wl_shm_buffer_get_stride(m);
 	f = wl_shm_buffer_get_format(m);
-	if(w <= 0 || h <= 0 || w > 16384 || h > 16384)
+	if(w <= 0 || h <= 0 || w > 16384 || h > 16384 || st < 4*w)	/* libwayland lets st == w pass */
 		return;
 	if(s->pix == NULL || w != s->bw || h != s->bh){
 		free(s->pix);
@@ -1950,7 +1953,7 @@ s_commit(struct wl_client *c, struct wl_resource *r)
 	isdb = s->buf && wl_resource_instance_of(s->buf, &wl_buffer_interface, &dbuf_impl);
 	if(!goodsync(s, isdb))
 		return;
-	if(s->attached && s->buf && !s->configured
+	if(s->attached && s->buf && !s->configured && (s->xdg || s->layer)
 	&& (s->role == Toplevel || s->role == Popup || s->role == Layer)){
 		wl_resource_post_error(s->xdg ? s->xdg : s->layer,
 			s->xdg ? XDG_SURFACE_ERROR_UNCONFIGURED_BUFFER : 0,
@@ -2640,7 +2643,8 @@ layergone(struct wl_resource *r)
 
 #define LSURF Surf *s = wl_resource_get_user_data(r); (void)c; if(s == NULL) return
 
-/* A change after the first configure needs another one. */
+/* A change after the first configure needs another one. Only a change: a client
+ * that says the same again at each configure would never see the last. */
 static void
 relayer(Surf *s)
 {
@@ -2652,16 +2656,48 @@ relayer(Surf *s)
 }
 
 static void ls_size(struct wl_client *c, struct wl_resource *r, uint32_t w, uint32_t h)
-{ LSURF; s->lw = w > 16384 ? 16384 : w; s->lh = h > 16384 ? 16384 : h; relayer(s); }
-static void ls_anchor(struct wl_client *c, struct wl_resource *r, uint32_t a) { LSURF; s->anchor = a; relayer(s); }
+{
+	LSURF;
+	w = w > 16384 ? 16384 : w;
+	h = h > 16384 ? 16384 : h;
+	if(w == s->lw && h == s->lh)
+		return;
+	s->lw = w;
+	s->lh = h;
+	relayer(s);
+}
+static void ls_anchor(struct wl_client *c, struct wl_resource *r, uint32_t a)
+{ LSURF; if(a != s->anchor){ s->anchor = a; relayer(s); } }
 static void ls_zone(struct wl_client *c, struct wl_resource *r, int32_t z)
 { LSURF; z = z < -1 ? -1 : z > 16384 ? 16384 : z; if(z != s->zone){ s->zone = z; relayer(s); } }
 static void ls_margin(struct wl_client *c, struct wl_resource *r, int32_t t, int32_t rt, int32_t b, int32_t l)
-{ LSURF; s->mt = clampadd(t, 0); s->mr = clampadd(rt, 0); s->mb = clampadd(b, 0); s->ml = clampadd(l, 0); relayer(s); }
-static void ls_kbd(struct wl_client *c, struct wl_resource *r, uint32_t k) { LSURF; s->kbd = k; relayer(s); }
+{
+	LSURF;
+	t = clampadd(t, 0);
+	rt = clampadd(rt, 0);
+	b = clampadd(b, 0);
+	l = clampadd(l, 0);
+	if(t == s->mt && rt == s->mr && b == s->mb && l == s->ml)
+		return;
+	s->mt = t;
+	s->mr = rt;
+	s->mb = b;
+	s->ml = l;
+	relayer(s);
+}
+static void ls_kbd(struct wl_client *c, struct wl_resource *r, uint32_t k)
+{ LSURF; if(k != s->kbd){ s->kbd = k; relayer(s); } }
 static void ls_layer(struct wl_client *c, struct wl_resource *r, uint32_t l)
-{ LSURF; s->under = l <= ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM; relayer(s); }
-static void ls_edge(struct wl_client *c, struct wl_resource *r, uint32_t e) { LSURF; s->edge = e; relayer(s); }
+{
+	int u = l <= ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM;
+	LSURF;
+	if(u != s->under){
+		s->under = u;
+		relayer(s);
+	}
+}
+static void ls_edge(struct wl_client *c, struct wl_resource *r, uint32_t e)
+{ LSURF; if(e != s->edge){ s->edge = e; relayer(s); } }
 
 static void
 ls_popup(struct wl_client *c, struct wl_resource *r, struct wl_resource *pop)
@@ -2867,6 +2903,10 @@ onsel(int fd, uint32_t mask, void *data)
 		nsel += n;
 	if(n > 0 && nsel < Maxsel)
 		return 0;
+	if(nsel == 0){		/* it gave nothing: what was there stays */
+		endsel();
+		return 0;
+	}
 	selbuf[nsel] = 0;
 	free(snarf);
 	snarf = strdup(selbuf);
@@ -2885,8 +2925,7 @@ readsel(Source *s)
 
 	if(s->mime == NULL || pipe2(p, O_CLOEXEC|O_NONBLOCK) < 0)
 		return;
-	if(selev)
-		endsel();
+	endsel();
 	wl_data_source_send_send(s->res, s->mime, p[1]);
 	close(p[1]);
 	selbuf = xcalloc(Maxsel+1);
@@ -3319,18 +3358,12 @@ sendfeedback(struct wl_resource *f, int full)
 	wl_array_release(&idx);
 }
 
-static void
-fbgone(struct wl_resource *f)
-{
-	wl_list_remove(wl_resource_get_link(f));
-}
-
 static struct wl_resource*
 mkfeedback(struct wl_client *c, struct wl_resource *r, uint32_t id)
 {
 	struct wl_resource *f;
 
-	f = mkres(c, &zwp_linux_dmabuf_feedback_v1_interface, wl_resource_get_version(r), id, &feedback_impl, NULL, fbgone);
+	f = mkres(c, &zwp_linux_dmabuf_feedback_v1_interface, wl_resource_get_version(r), id, &feedback_impl, NULL, unlinkres);
 	if(f)
 		wl_list_init(wl_resource_get_link(f));
 	return f;

@@ -101,6 +101,7 @@ files on `/mnt/term`; `rexport` gives the other machine a tree of ours:
 rcpu -h box                          # a shell there
 rcpu -h box -c make                  # our terminal, its processor
 rcpu -n -h box -c uptime             # without giving it our files
+rcpu -h any -c make                  # on the least busy machine
 rexport -s mine ~/src box            # there: mount /srv/mine /n/mine
 ```
 
@@ -109,16 +110,27 @@ need lines of their own in the other end's `exports`:
 
 ```
 cpu         rw      glenda           # may run any command as you
+/res        ro      glenda           # how busy this machine is, for -h any
 post        rw      glenda           # may post services in your /srv
 ```
 
 - `rcpu` lets the other machine read and write all your files while it
   runs, as 9front's does. Not one you trust? `-n`.
+- `any` is one of those in `~/.config/p9/cpus`, a line each: `host [user]`.
+  It goes by load for each core, and counts what we have running there; one
+  that is down is passed over. There is no limit on what a job uses there.
+- To compile with all of them, `make -j16 CC=farcc`, where `farcc` is
+  (each needs p9mountd, the compiler and its headers):
+
+  ```
+  #!/bin/sh
+  exec rcpu -h any -c sh -c 'cd "/mnt/term$1" && shift && exec cc "$@"' sh "$PWD" "$@" </dev/null
+  ```
 - 9front's scripts are recognised and done in Go; none is ever run.
 
 ### Devices as files
 
-p9d posts `/srv/{net,dev,proc,sd}`; mount them where you like, or import them:
+p9d posts `/srv/{net,dev,proc,sd,res}`; mount them where you like, or import them:
 
 ```
 mount /srv/dev /n/dev; cat song.pcm >/n/dev/audio
@@ -131,11 +143,12 @@ import box /dev /n/box; mpv /n/box/cam/mjpeg
 | `dev/cam/`, `dev/screen/` | `ctl` (`fps 30`, `quality 80`, `res 1280x720`, `device /dev/video0`), `frame` (a JPEG), `stream` (each with its length), `mjpeg` |
 | `proc/N/` | proc(3): `args ctl fd note noteid notepg status text` |
 | `sd/` | sd(3): each disk's `ctl`, `data`, partitions; needs the rights to `/dev/sda` |
+| `res/` | what the machine has and how busy it is: `sysname cpu mem gpu disk`, sizes in bytes |
 | `/env` | in a namespace: a file for each variable; `p9 env cmd` runs cmd with them |
 
 - They use pw-cat or pacat, pactl, ffmpeg, and grim if the screen isn't p9wm's.
   The camera is on only while someone reads.
-- `/dev`, `/proc` and `/sd` too need lines of their own in `exports`: `/` does not
+- `/dev`, `/proc`, `/sd` and `/res` too need lines of their own in `exports`: `/` does not
   include them. `/dev` means microphone, camera and screen.
 - As a webcam for other programs: `ffmpeg -f mjpeg -i /n/box/cam/mjpeg -f v4l2 /dev/video9`
   (v4l2loopback; untried).
@@ -149,7 +162,7 @@ Wayland as an optional bridge (as Xwayland is for X11).
 p9wm (core, no Wayland linked)                p9wl (optional, on demand)
 ├ DRM/KMS + GBM/EGL/GLES (Mesa), libinput     ├ libwayland-server
 ├ devdraw: plan9port socket, /dev/draw (9P)   ├ one wsys window per toplevel
-├ policy: Lua (rio.lua, dwl.lua)      ◄─wsys─►├ desktop protocols (panels, taskbar)
+├ policy: Lua (rio.lua, warren.lua)    ◄─wsys─►├ desktop protocols (panels, taskbar)
 └ /wm + per-window wsys files                 └ Xwayland on top, if wanted
 ```
 
@@ -202,7 +215,7 @@ Wayland window's.
 
 | | |
 |---|---|
-| `/srv/wsys` | the whole session, `/wm` as above: window managers, panels |
+| `/srv/wsys` | the whole session, `/wm` as above: window managers; and `panel/`, for bars, wallpapers, launchers (`doc/POLICY.org`) |
 | `/srv/wsyswin` | one program's windows (`cmd/p9wm/view.go`) |
 
 `p9wm -ns` and other machines get the second: no `ctl`, no `screen`, only
@@ -216,12 +229,12 @@ socket, still has it all.
 ### Mechanism vs policy
 
 The core only does mechanism; where windows go is policy, replaceable
-without touching the core. "Being rio" or "being dwl" is a policy choice.
+without touching the core. "Being rio" or "being warren" is a policy choice.
 
 | Core (mechanism) | Policy (replaceable) |
 |---|---|
-| outputs, rendering, damage, planes | layout: floating (rio), tile (dwl) |
-| create, move, resize, stack, hide | tags, rules (app id -> tag) |
+| outputs, rendering, damage, planes | layout: floating (rio), tiled (warren) |
+| create, move, resize, stack, hide | workspaces, rules (app id -> workspace) |
 | input routing to the focused window | focus model, keys, mouse gestures |
 | /wm and wsys files, events | menus, borders, effects (Mango-style) |
 
@@ -236,15 +249,15 @@ without touching the core. "Being rio" or "being dwl" is a policy choice.
   `echo reload > /wm/ctl`; on error the old config stays.
 - **External programs**, any language, via `/wm/event` + `/wm/ctl`: slower
   but restartable; for taskbars, pagers, rule daemons.
-- Shipped: `rio.lua` (floating, button-3 menu), `dwl.lua` (tags, tile,
-  monocle), `ember.lua` (workspaces, dwindle, scratchpad; dressed up in
-  `contrib/rice/`). With no policy: windows open centred, click to focus.
+- Shipped: `rio.lua` (floating, button-3 menu), `warren.lua` (the default: workspaces,
+  dwindle, master, monocle, scratchpad; dressed up in `contrib/rice/`),
+  `xfwm.lua` (for XFCE). With no policy: windows open centred, click to focus.
 
 ### Wayland bridge (p9wl)
 
 Built so far: `p9wm -wl` starts p9wl; wl_shm clients (foot), layer-shell
 surfaces (wmenu), popups, keyboard, pointer, text clipboard shared with
-snarf. dwl: super-return is foot, super-p wmenu-run. With a GPU, OpenGL clients' dmabufs are used where they are, with explicit
+snarf. warren: super-return is foot, super-p wmenu-run. With a GPU, OpenGL clients' dmabufs are used where they are, with explicit
 sync if they ask for it, and a fullscreen one goes straight to the display.
 No drag and drop yet. The rest is the plan:
 
@@ -275,7 +288,8 @@ Desktop protocols in p9wl map onto `/wm`:
   policy replaces its WM.
 - Viable: LXQt 2.x the same way, Waybar/fuzzel/swaylock/mako, KDE and GNOME apps.
 - Not viable: KDE Plasma shell (needs KWin), GNOME Shell (part of Mutter).
-- Plan 9 way: a taskbar is a small program reading `/wm/event`.
+- Plan 9 way: a taskbar is a small program reading `/wm/event`, in a panel
+  (`/wm/panel`, `p9panel`, the Go package `panel`): no Wayland.
 
 ### Games and video
 

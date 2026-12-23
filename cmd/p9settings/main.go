@@ -14,7 +14,7 @@
 // What was written is kept in ~/.config/p9wm/settings; the rest comes from
 // the theme: ~/.config/theme/{current.sh,wallpaper}, else $RICE_PALETTE and
 // $RICE_WALLPAPER. The window manager is told of new colours by "do settings
-// KEY=RRGGBB ...", all of them. It ends when p9wm does.
+// KEY=RRGGBB ...", all of them, and of a wallpaper by "do wallpaper FILE". It ends when p9wm does.
 package main
 
 import (
@@ -182,15 +182,19 @@ func (s *settings) putColors(m string) error {
 func (s *settings) getWallpaper() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.wall(), nil
+}
+
+func (s *settings) wall() string { // with mu held
 	if b, err := os.ReadFile(filepath.Join(s.dir, "wallpaper")); err == nil && len(b) > 0 {
-		return string(b), nil
+		return string(b)
 	}
 	for _, f := range s.wallpaper {
 		if _, err := os.Stat(f); err == nil {
-			return f + "\n", nil
+			return f + "\n"
 		}
 	}
-	return "", nil
+	return ""
 }
 
 func (s *settings) putWallpaper(m string) error {
@@ -212,6 +216,11 @@ func (s *settings) putWallpaper(m string) error {
 	}
 	if err := keep(filepath.Join(s.dir, "wallpaper"), m); err != nil {
 		return err
+	}
+	if f := strings.TrimSpace(s.wall()); f != "" {
+		if err := s.wm.Ctl("do wallpaper " + f); err != nil {
+			log.Printf("p9wm: %v", err)
+		}
 	}
 	s.events.Send("wallpaper")
 	return nil

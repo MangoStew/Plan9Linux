@@ -42,22 +42,28 @@ func Dial(told func(line string)) (*WM, error) {
 	}
 	c, err := client9p.Dial(nc)
 	if err != nil {
+		nc.Close()
 		return nil, err
 	}
 	root, err := c.Attach(srv9p.Owner, "")
 	if err != nil {
+		c.Close()
 		return nil, err
 	}
 	ctx := context.Background()
 	ev, err := root.OpenPath(ctx, "event", proto.OREAD)
 	if err != nil {
+		c.Close()
 		return nil, err
 	}
 	w := &WM{root, make(chan struct{})}
 	go func() { // to know when it goes
 		buf := make([]byte, 8000)
-		for c.Err() == nil {
-			n, _ := ev.ReadAt(ctx, buf, 0)
+		for {
+			n, err := ev.ReadAt(ctx, buf, 0)
+			if err != nil || n == 0 {
+				break
+			}
 			if told == nil {
 				continue
 			}
@@ -65,6 +71,7 @@ func Dial(told func(line string)) (*WM, error) {
 				told(strings.TrimSuffix(l, "\n"))
 			}
 		}
+		c.Close()
 		close(w.ended)
 	}()
 	return w, nil

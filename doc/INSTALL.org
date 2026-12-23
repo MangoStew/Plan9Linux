@@ -46,7 +46,7 @@ answer beforehand.
 | X programs | yes | Xwayland, xwayland-satellite |
 | screen lock | yes | =p9auth=, with PAM |
 | XFCE | no | started with =p9xfce= |
-| the honeycomb rice | no | =p9rice=; only where Quickshell is packaged (Arch, Void) |
+| the honeycomb rice | no | =p9rice=; its bar wants the font Iosevka Term, if you have it |
 | seatd or elogind | seatd | only if neither, nor systemd, runs |
 | udev | yes | only if none runs, as on a plain Alpine; without it no keyboard or mouse |
 
@@ -131,6 +131,10 @@ then start =p9d -listen 'tcp!*!17019'= (open that port in the firewall).
 | =cpu rw USER= | run commands (=rcpu=) |
 | =post rw USER= | post services (=rexport=) |
 | =/dev=, =/proc=, =/sd= | have sound, camera and screen; processes; disks |
+| =/res ro USER= | see cores, load, memory, GPUs, disks; =rcpu -h any= needs it, and =cpu= |
+
+=rcpu -h any= chooses among the machines in =~/.config/p9/cpus= of the machine
+that asks: a line each, =host [user]=.
 
 Sound and camera files need PipeWire's =pw-cat= and =pactl=, and =ffmpeg=, in
 p9d's PATH.
@@ -266,8 +270,14 @@ sudo ln -s /etc/sv/p9mountd /var/service/
 
 #+begin_src sh
 sudo install -m 644 etc/p9mountd.dinit /etc/dinit.d/p9mountd
+echo "depends-on = rc.target" | sudo tee -a /etc/dinit.d/p9mountd   # eweOS; see below
 sudo dinitctl enable p9mountd
 #+end_src
+
+dinit starts services in parallel, and p9mountd needs a writable =/var/log= and
+=/run=, so it must wait for early boot. =rc.target= is eweOS's name for that. If
+your distribution has no such service (look in =/etc/dinit.d= and
+=/usr/lib/dinit.d=), name its own there, or leave the line out.
 
 *SysV*: =etc/p9mountd.sysv= goes to =/etc/init.d/p9mountd=, mode 755; then
 =update-rc.d p9mountd defaults= or =chkconfig --add p9mountd=.

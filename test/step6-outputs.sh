@@ -1,6 +1,6 @@
 #!/bin/sh
-# Step-6 test, headless: several monitors (faked with `ctl outputs`), dwl's
-# per-monitor tags and layouts, unplugging and plugging back.
+# Step-6 test, headless: several monitors (faked with `ctl outputs`), warren's
+# per-monitor workspaces and layouts, unplugging and plugging back.
 #   ./dev.sh ./build.sh && ./dev.sh test/step6-outputs.sh
 cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
@@ -64,47 +64,53 @@ check "arrange: again, two in one place" waitfor "[ \"\$($W read outputs | cut -
 check "arrange: no lua errors"     t "! grep 'lua:' $T/log"
 stop
 
-# ---- dwl ----
-start
+# ---- warren, without gaps to keep the numbers simple ----
+cat >"$T/warren.lua" <<'L'
+local warren = require "warren"
+warren.gap, warren.edge, warren.split, warren.bar, warren.wallpaper = 0, 0, 0.55, false, false
+warren.keys()
+warren.start()
+L
+start -init "$T/warren.lua"
 c outputs A 800x600 B 1000x800
 c new; c new
-check "dwl: tiles on A only"       waitfor "[ \"\$(rect 2)\" = '0 0 440 600' ] && [ \"\$(rect 1)\" = '440 0 800 600' ]"
+check "warren: tiles on A only"       waitfor "[ \"\$(rect 1)\" = '0 0 440 600' ] && [ \"\$(rect 2)\" = '440 0 800 600' ]"
 key 0x2E $SUPER				# super-.: focus B
-check "dwl: empty monitor, no focus" waitfor "[ \$(cur) = 0 ]"
+check "warren: empty monitor, no focus" waitfor "[ \$(cur) = 0 ]"
 c new
-check "dwl: new window on B"       waitfor "[ \"\$(rect 3)\" = '800 0 1800 800' ] && [ \$(cur) = 3 ]"
-check "dwl: A unchanged"           t "[ \"\$(rect 2)\" = '0 0 440 600' ]"
+check "warren: new window on B"       waitfor "[ \"\$(rect 3)\" = '800 0 1800 800' ] && [ \$(cur) = 3 ]"
+check "warren: A unchanged"           t "[ \"\$(rect 1)\" = '0 0 440 600' ]"
 key 0x32 $SUPER				# super-2 on B
-check "dwl: tags are per monitor"  waitfor "[ \$(field 3 6) = hidden ] && [ \$(field 1 6) = visible ] && [ \$(cur) = 0 ]"
+check "warren: workspaces are per monitor"  waitfor "[ \$(field 3 6) = hidden ] && [ \$(field 1 6) = visible ] && [ \$(cur) = 0 ]"
 key 0x31 $SUPER
-check "dwl: back to tag 1"         waitfor "[ \$(field 3 6) = visible ] && [ \$(cur) = 3 ]"
+check "warren: back to workspace 1"         waitfor "[ \$(field 3 6) = visible ] && [ \$(cur) = 3 ]"
 key 0x2C $SUPER				# super-,: focus A
-check "dwl: focus back on A"       waitfor "[ \$(cur) = 2 ] || [ \$(cur) = 1 ]"
+check "warren: focus back on A"       waitfor "[ \$(cur) = 2 ] || [ \$(cur) = 1 ]"
 key 0x6D $SUPER				# monocle on A
-check "dwl: layouts are per monitor" waitfor "[ \"\$(rect 1)\" = '0 0 800 600' ] && [ \"\$(rect 3)\" = '800 0 1800 800' ]"
+check "warren: layouts are per monitor" waitfor "[ \"\$(rect 1)\" = '0 0 800 600' ] && [ \"\$(rect 3)\" = '800 0 1800 800' ]"
 key 0x74 $SUPER
-c mouse 100 100 1; c mouse 100 100 0	# focus the master, 2
-check "dwl: click selects"         waitfor "[ \$(cur) = 2 ]"
+c mouse 100 100 1; c mouse 100 100 0	# focus the one on the left, 1
+check "warren: click selects"         waitfor "[ \$(cur) = 1 ]"
 key 0x2E $((SUPER|SHIFT))		# send it to B
-check "dwl: window sent to B"      waitfor "[ \"\$(rect 1)\" = '0 0 800 600' ] && [ \"\$(rect 3)\" = '800 0 1350 800' ] && [ \"\$(rect 2)\" = '1350 0 1800 800' ]"
-check "dwl: focus stays on A"      waitfor "[ \$(cur) = 1 ]"
-# drag 1 to B: floats, belongs to B
+check "warren: window sent to B"      waitfor "[ \"\$(rect 2)\" = '0 0 800 600' ] && [ \"\$(rect 1)\" = '800 0 1350 800' ] && [ \"\$(rect 3)\" = '1350 0 1800 800' ]"
+check "warren: focus stays on A"      waitfor "[ \$(cur) = 2 ]"
+# drag 2 to B: floats, belongs to B
 c mouse 100 100 1 $SUPER; c mouse 1100 200 1 $SUPER; c mouse 1100 200 0
-check "dwl: dragged across"        waitfor "[ \"\$(rect 1)\" = '1000 100 1800 700' ] && [ \$(cur) = 1 ]"
+check "warren: dragged across"        waitfor "[ \"\$(rect 2)\" = '1000 100 1800 700' ] && [ \$(cur) = 2 ]"
 key 0x20 $((SUPER|SHIFT))		# tile it: on B now
-check "dwl: tiled where dropped"   waitfor "[ \$(field 1 1) -ge 800 ] && [ \$(field 2 1) -ge 800 ] && [ \$(field 3 1) -ge 800 ]"
+check "warren: tiled where dropped"   waitfor "[ \$(field 1 1) -ge 800 ] && [ \$(field 2 1) -ge 800 ] && [ \$(field 3 1) -ge 800 ]"
 c mouse 100 100 1; c mouse 100 100 0	# click A's background
 c new
-check "dwl: background click selects A" waitfor "[ \"\$(rect 4)\" = '0 0 800 600' ]"
+check "warren: background click selects A" waitfor "[ \"\$(rect 4)\" = '0 0 800 600' ]"
 B1=$(rect 1) B2=$(rect 2) B3=$(rect 3)
 c outputs A 800x600
-check "dwl: unplug B: all on A"    waitfor "for i in 1 2 3 4; do [ \$(field \$i 3) -le 800 ] && [ \$(field \$i 6) = visible ] || exit 1; done"
+check "warren: unplug B: all on A"    waitfor "for i in 1 2 3 4; do [ \$(field \$i 3) -le 800 ] && [ \$(field \$i 6) = visible ] || exit 1; done"
 c outputs A 800x600 B 1000x800
-check "dwl: plugged back: restored" waitfor "[ \"\$(rect 1)|\$(rect 2)|\$(rect 3)|\$(rect 4)\" = '$B1|$B2|$B3|0 0 800 600' ]"
+check "warren: plugged back: restored" waitfor "[ \"\$(rect 1)|\$(rect 2)|\$(rect 3)|\$(rect 4)\" = '$B1|$B2|$B3|0 0 800 600' ]"
 key 0x2E $SUPER; waitfor '[ $(cur) != 4 ]'
 c outputs A 800x600			# unplug the selected one
 c new
-check "dwl: selected one unplugged" waitfor "[ \$(field 5 3) -le 800 ] && [ \$(cur) = 5 ]"
+check "warren: selected one unplugged" waitfor "[ \$(field 5 3) -le 800 ] && [ \$(cur) = 5 ]"
 check "no lua errors"              t "! grep -i 'lua:\|on output\|on geom\|key:' $T/log"
 stop
 echo "$pass passed, $fail failed"
