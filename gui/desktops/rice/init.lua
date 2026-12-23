@@ -1,11 +1,12 @@
 -- The honeycomb rice: warren, with the colours of ~/.config/theme if there
--- are any, then those written to /wm/settings/colors (p9settings), its bar and
--- the wallpaper. See doc/POLICY.org, "The honeycomb rice".
+-- are any, else warren's own; then those written to /wm/settings/colors
+-- (p9settings); its bar and the wallpaper. See doc/POLICY.org, "The honeycomb rice".
 local warren = require "warren"
 
-local c = {	-- the default palette
-	accent = "d4a017", border = "444444", bg = "222222", bg_alt = "333333",
-	fg = "eeeeee", fg_dim = "bbbbbb", urgent = "ff0000",
+local w = warren.colors
+local c = {	-- the default palette: warren's
+	accent = w.accent, border = w.border, bg = w.bg, bg_alt = w.raised,
+	fg = w.fg, fg_dim = w.dim, urgent = w.urgent,
 }
 local home = os.getenv("HOME") or ""
 local conf = os.getenv("XDG_CONFIG_HOME") or home .. "/.config"
@@ -22,7 +23,7 @@ local function takefile(f)
 	return some
 end
 
--- The ribbon of the Guix logo: a light gold, folding into the accent.
+-- The border of the window in use: from light into the accent.
 local function lighter(hex, by)
 	return (hex:gsub("%x%x", function(x)
 		local v = tonumber(x, 16)
@@ -32,6 +33,20 @@ end
 
 local own = io.open(conf .. "/foot/foot.ini")
 if own then own:close() end
+
+-- The first of these fonts that is installed: foot takes a missing one for
+-- some other, perhaps not monospaced. Nerd Fonts has Iosevka Term too, under
+-- its own name. The first, if fc-list can't tell.
+local function installed(...)
+	for _, name in ipairs{ ... } do
+		local p = io.popen("fc-list '" .. name .. "' family 2>/dev/null")
+		local some = p and p:read("l")
+		if p then p:close() end
+		if some then return name end
+	end
+	return (...)
+end
+local font = installed("Iosevka Term", "IosevkaTerm Nerd Font Mono", "DejaVu Sans Mono", "Liberation Mono")
 
 -- colours the windows, and the terminals to come: foot's own settings say
 -- how those look, until colours are set here (set).
@@ -46,17 +61,17 @@ local function look(set)
 	w.bg, w.raised, w.border, w.accent = c.bg, c.bg_alt, c.border, c.accent
 	w.fg, w.dim, w.urgent = c.fg, c.fg_dim, c.urgent
 	warren.bar = "-size 0x32 -margin 8,10,0,10 -radius 16 -pad 6 -fontsize 16 -bg " .. c.bg .. "a0"
-	warren.font = "Iosevka Term"
+	warren.font = font
 	warren.restyle()
 	local term = "foot -o colors-dark.alpha=0.74"
 	local function opt(k, v) if v then term = term .. " -o '" .. k .. "=" .. v .. "'" end end
 	if not own then	-- foot's defaults are small and plain
-		opt("font", "Iosevka Term:size=16,Symbols Nerd Font Mono:size=16")
+		opt("font", font .. ":size=16,Symbols Nerd Font Mono:size=16")
 		opt("pad", "12x10")
 	end
 	if set or not own then
-		opt("colors-dark.background", c.term_bg)
-		opt("colors-dark.foreground", c.term_fg)
+		opt("colors-dark.background", c.term_bg or c.bg)
+		opt("colors-dark.foreground", c.term_fg or c.fg)
 		for i = 0, 7 do
 			opt("colors-dark.regular" .. i, c["color" .. i])
 			opt("colors-dark.bright" .. i, c["color" .. i + 8])
@@ -85,7 +100,7 @@ wm.style{
 warren.gap = 10
 warren.edge = 5
 
--- The wallpaper: what p9settings keeps, else the theme's.
+-- The wallpaper: what p9settings keeps, else the theme's, else warren's pines.
 local function exists(name)
 	local f = name and io.open(name)
 	if f then f:close() return name end
@@ -93,6 +108,7 @@ end
 local kept = io.open(conf .. "/p9wm/settings/wallpaper")
 warren.wallpaper = exists(kept and kept:read("l"))
 	or exists(conf .. "/theme/wallpaper") or exists(os.getenv("RICE_WALLPAPER"))
+	or warren.wallpaper
 if kept then kept:close() end
 
 warren.notify = false		-- p9session has it, below

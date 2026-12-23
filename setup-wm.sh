@@ -83,7 +83,7 @@ ask() {	# ask QUESTION y|n: the second is what return means
 # need, but missing in some releases) and those of each part. An empty one: this
 # distribution has no such package.
 package_names() {
-	fam= need= nice= terminal="foot" x= lock= rice=dbus seatd=seatd elogind=
+	fam= need= nice= terminal="foot" x= lock= rice=dbus seatd=seatd elogind= compiler=gcc
 	xfce="xfce4-session xfce4-panel xfce4-settings xfce4-appfinder xfce4-notifyd xfce4-terminal adwaita-icon-theme"
 	case $like in
 	*" debian "*|*" ubuntu "*)
@@ -140,9 +140,17 @@ package_names() {
 		nice="wlr-protocols dejavu-fonts-ttf"
 		x="xorg-server-xwayland xwayland-satellite" lock=pam-devel elogind="elogind dbus"
 		xfce="$xfce xfdesktop Thunar dbus";;
+	*" ewe "*)	# eweOS: pacman, with names of its own; musl, clang and no gcc
+		fam=arch
+		# base-devel has the linker, which clang's package doesn't ask for
+		compiler=
+		need="base-devel git perl pkgconf pixman lua54 libdrm mesa libglvnd seatd libinput libxkbcommon
+			wayland wayland-protocols linux-uapi-headers"
+		nice="ttf-dejavu" lock=pam
+		xfce=;;
 	esac
 	# a compiler, unless there is one already, or $CC names one
-	if [ -z "${CC:-}" ] && ! have cc && ! have clang && ! have gcc; then need="gcc $need"; fi
+	if [ -z "${CC:-}" ] && ! have cc && ! have clang && ! have gcc; then need="$compiler $need"; fi
 }
 
 have_package() {
@@ -178,7 +186,12 @@ seat_now() {	# who gives programs the screen and the input devices
 	fi
 }
 
-has_udev() { [ -S /run/udev/control ]; }
+# libudev-zero (eweOS) reads /sys itself: there is no daemon to run
+udev_zero() { have libudev-helper; }
+
+has_udev() { [ -S /run/udev/control ] || udev_zero; }
+
+no_x() { [ -n "$fam" ] && [ -z "$x" ] && ! have Xwayland; }
 
 line() { printf '  %-10s %s\n' "$1" "$2"; }
 
@@ -194,7 +207,8 @@ report() {
 	if [ -x "$bin/p9wm" ]; then line p9wm "installed"; else line p9wm "not installed yet"; fi
 	if [ -n "$(seat_now)" ]; then line seat "ok, $(seat_now)"
 	else line seat "missing: nothing here gives p9wm the screen (seatd or elogind)"; fi
-	if has_udev; then line udev "ok"; else line udev "missing: p9wm would have no keyboard or mouse"; fi
+	if udev_zero; then line udev "ok, libudev-zero (a monitor plugged in later may go unnoticed)"
+	elif has_udev; then line udev "ok"; else line udev "missing: p9wm would have no keyboard or mouse"; fi
 	set -- /dev/dri/card*
 	if [ -e "$1" ]; then line screen "ok, $*"; else line screen "missing: no /dev/dri/card* (a driver, or its firmware)"; fi
 	if find_plan9; then line plan9port "ok, $plan9"; else line plan9port "missing: will be built"; fi
@@ -217,10 +231,14 @@ questions() {
 		step "What do you want with p9wm?"
 		parts=
 		! ask "A terminal (foot)?" y || parts="$parts terminal"
-		! ask "X programs (Xwayland)?" y || parts="$parts x"
+		no_x || ! ask "X programs (Xwayland)?" y || parts="$parts x"
 		! ask "A screen lock, with your password (PAM)?" y || parts="$parts lock"
 		! ask "The XFCE desktop (starts with p9xfce)?" n || parts="$parts xfce"
 		! ask "The honeycomb rice, a finished look (starts with p9rice)?" n || parts="$parts rice"
+	fi
+	if wants x && no_x; then
+		[ -z "$asked" ] || warn "no X programs: this distribution doesn't package Xwayland"
+		parts=$(for p in $parts; do [ $p = x ] || printf '%s ' $p; done)
 	fi
 
 	if [ -n "$(seat_now)" ]; then seat=none

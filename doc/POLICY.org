@@ -316,9 +316,11 @@ dofile("/path/to/Plan9Linux/gui/desktops/rice/init.lua")
 #+end_example
 
 - *Colours* come from =~/.config/theme/current.sh=, the wallpaper from
-  =~/.config/theme/wallpaper= (or =$RICE_WALLPAPER=). A change of theme
-  shows at super-shift-r.
+  =~/.config/theme/wallpaper= (or =$RICE_WALLPAPER=); without them they are
+  warren's own, with its pines. A change of theme shows at super-shift-r.
 - *The bar*: click a workspace to go there, the layout's name for the next layout.
+- *Another modifier* than super: =P9WM_MOD=alt p9rice= (or =ctl=). Any warren
+  without a =warren.mod= of its own takes it.
 - *Notifications* of programs (D-Bus) need a daemon, such as mako, in
   =~/.config/p9wm/session/run=.
 

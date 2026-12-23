@@ -55,7 +55,7 @@ answer beforehand.
 |  | Handles |
 |---+---|
 | Init | systemd, OpenRC, runit, dinit, SysV; for others it prints the command to run |
-| Packages for p9wm | Debian, Ubuntu, Fedora, Arch, openSUSE, Alpine, Void and relatives |
+| Packages for p9wm | Debian, Ubuntu, Fedora, Arch, openSUSE, Alpine, Void and relatives; eweOS |
 | Guix System | installs the package, prints what the system config needs |
 | Not | NixOS, CPUs other than x86_64 |
 
@@ -378,6 +378,13 @@ sudo xbps-install -S go gcc git pkg-config perl procps-ng which \
 	foot xorg-server-xwayland xwayland-satellite
 #+end_src
 
+*eweOS* (no Xwayland there, so no X programs)
+
+#+begin_src sh
+sudo pacman -S --needed go base-devel git perl pkgconf pixman lua54 libdrm mesa libglvnd \
+	seatd libinput libxkbcommon wayland wayland-protocols linux-uapi-headers foot
+#+end_src
+
 *Another one*: a C compiler, git, perl, =which=, =wayland-scanner=, and
 whatever has these pkg-config files:
 
@@ -413,7 +420,7 @@ mkdir -p ~/.local/share/pkgconfig
 export PKG_CONFIG_PATH="$HOME/.local/share/pkgconfig"
 #+end_src
 
-*wlr-protocols*: Debian, Ubuntu, Void and openSUSE don't have it. It is only
+*wlr-protocols*: Debian, Ubuntu, Void, openSUSE and eweOS don't have it. It is only
 some XML files:
 
 #+begin_src sh
@@ -519,8 +526,10 @@ Ctrl-Alt-Backspace quits. The logs are in =~/.local/state/p9/=.
 - Alpine 3.25 in a VM, from a plain system (busybox, mdev): =install.sh --wm=,
   a reboot, then =p9run= on tty2 with seatd and udev: foot, the lock with
   the user's password (2026-12-23). Without a GPU, and not on a real machine.
-- eweOS (dinit, musl): the scripts, in a private namespace with copies of =/etc= and
-  =/usr/local=; p9wm on a real laptop (=RESULTS.org=, "A weak laptop").
+- eweOS (musl, dinit, busybox, libudev-zero), in a container: =install.sh --wm=
+  installs the packages and builds everything, and p9wm passes the headless tests of steps
+  3, 4, 6, 7, 12, 15, 19, 21, 22, 24, 27 and 28 (2026-12-23). It runs on a real
+  laptop there too, with p9mountd and seatd started by dinit (=RESULTS.org=, "A weak laptop").
 - *Not tried*: part 2 on the other distributions; the runit and SysV files.
 
 If you get one working, or not, please open an issue with the distribution,

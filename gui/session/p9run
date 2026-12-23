@@ -26,19 +26,21 @@ fi
 export P9SRV="$XDG_RUNTIME_DIR/p9/srv"
 log=$HOME/.local/state/p9
 mkdir -p "$P9SRV" "$log" || exit 1
-# those of a desktop in someone's window (p9desk) don't count
-ours() {
-	for p in $(pgrep -u "$(id -u)" -x "$1"); do
-		tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null | grep -q '/p9desk\.' || echo "$p"
+# My processes called $1; busybox's pgrep has no -u. Those of a desktop in
+# someone's window (p9desk) don't count.
+mine() {
+	for d in "${P9RUN_PROC:-/proc}"/[0-9]*; do	# elsewhere: step 22
+		[ -O "$d" ] && [ "$(cat "$d/comm" 2>/dev/null)" = "$1" ] || continue
+		tr '\0' ' ' <"$d/cmdline" 2>/dev/null | grep -q '/p9desk\.' || echo "${d##*/}"
 	done
 }
-if [ -n "$(ours p9wm)" ]; then
+if [ -n "$(mine p9wm)" ]; then
 	echo "p9run: you already have a p9wm running; quit it first (Ctrl-Alt-Backspace)" >&2
 	exit 1
 fi
 # replace a p9d from another build: it may lack what this p9wm needs
-old=$(ours p9d)
-[ -z "$old" ] || { kill $old; sleep 0.3; }
+old=$(mine p9d)
+[ -z "$old" ] || { kill $old 2>/dev/null; sleep 0.3; }
 p9d -srv "$P9SRV" 2>>"$log/p9d.log" &
 i=0
 until [ -S "$P9SRV/p9d" ] || [ $i = 20 ]; do sleep 0.1; i=$((i+1)); done
