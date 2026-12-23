@@ -122,6 +122,10 @@ Everything runs inside `./dev.sh` (Guix shell from `manifest.scm`, PLAN9 set).
 - Build: `./dev.sh ./build.sh` (go vet, static tools, then p9wm with cgo
   and `-tags nested`). Packages: `guix build -f guix.scm`
   (all) or `guix-tools.scm` (p9, p9d, p9mountd only). See `doc/INSTALL.md`.
+- Compiler: `cc.sh` picks `$CC` (else cc, clang, gcc) and `$PKG_CONFIG`; every
+  build script, and test that compiles, sources it. `Makefile`: the same as targets, for GNU
+  make or bmake. gcc or clang, glibc or musl; clang and musl headless only,
+  tty2 untried.
 - Run this checkout on tty2: `./run.sh` in the desktop builds the package
   and prints the command to type there (`etc/p9run`, linked in
   `/var/guix/profiles/per-user/gunter/p9`). Flags go to p9wm: with `-ns`,

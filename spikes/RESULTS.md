@@ -717,3 +717,15 @@ Not tried: audio, `/dev/kbdtap` with several programs, a slow network.
 - foot's title bar is a subsurface above its main one: the window geometry may
   reach outside the surface, and has to be held to all of the tree.
 - foot loses a click that comes in the same millisecond as the pointer.
+
+## Clang, bmake, musl (headless; tty2 untried)
+
+The C needed no change; the scripts named gcc. With `gcc` and `cc` replaced by
+stubs that fail:
+
+- Guix, clang 23, `bmake`: steps 3 to 8, 10, 11, 12, 21, 22 pass.
+- Alpine 3.25, clang 23, musl: `install.sh --wm --build-only`, plan9port
+  included; steps 3, 4, 6, 21 pass. Run all at once, 3 and 21 each failed a
+  time (quit; a read timing out) and then passed every time alone.
+- plan9port takes its compiler from `CC9`, and calls gcc without it.
+- clang doesn't search `LIBRARY_PATH` for `-print-file-name`; ask pkg-config.

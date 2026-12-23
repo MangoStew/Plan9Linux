@@ -3,6 +3,7 @@
 # and p9run's restarts.
 #   ./dev.sh ./build.sh && ./dev.sh spikes/step22-lock.sh
 cd "$(dirname "$0")/.." || exit 1
+. ./cc.sh
 R=$PWD
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 export PATH="$PWD/bin:$PATH" NAMESPACE=$T/ns P9SRV=$T/srv XDG_CONFIG_HOME=$T/config
@@ -114,11 +115,11 @@ check "gpu: covered, with dots" t "[ '$a' != \"\$(pix 400 200)\" ] && [ \"\$(pix
 c quit; wait $P; P=
 
 # p9auth itself, with a PAM service of ours
-pam=$(pkg-config --variable=libdir pam)/security
+pam=$($PKG_CONFIG --variable=libdir pam)/security
 mkdir "$T/pam"
 printf '#!/bin/sh\n[ "$(%s -d "\\0")" = right ]\n' "$(command -v tr)" >"$T/pwcheck"; chmod +x "$T/pwcheck"
 printf 'auth required %s/pam_exec.so quiet expose_authtok %s/pwcheck\n' "$pam" "$T" >"$T/pam/p9wm"
-gcc -std=gnu11 -Wno-parentheses "-DCONFDIR=\"$T/pam\"" -o "$T/p9auth" auth/p9auth.c -lpam
+$CC -std=gnu11 -Wno-parentheses "-DCONFDIR=\"$T/pam\"" -o "$T/p9auth" auth/p9auth.c -lpam
 check "p9auth: right and wrong" t "echo right | $T/p9auth && ! echo wrong | $T/p9auth && ! $T/p9auth </dev/null"
 
 # p9run: locked, p9wm is started again; log out is status 3

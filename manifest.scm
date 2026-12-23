@@ -9,7 +9,7 @@
        "plan9port"     ; 9p client, 9pfuse, rc: reference 9P2000 client for tests
        "util-linux"    ; unshare, nsenter, mount, findmnt
        "strace"        ; debugging syscalls (fsopen/fsmount/move_mount)
-       "gcc-toolchain" ; cgo for cmd/p9wm, and `go test -race`
+       "gcc-toolchain" ; any C compiler does (cc.sh): cgo for cmd/p9wm, and `go test -race`
        "pkg-config"    ; #cgo pkg-config: lines for p9wm
        ;; p9wm core (no Wayland)
        "libdrm"        ; KMS

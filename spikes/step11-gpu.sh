@@ -4,6 +4,7 @@
 #   ./dev.sh ./build.sh && ./dev.sh spikes/step11-gpu.sh
 # Needs a render node (/dev/dri/renderD*). P9WL_ASAN=1 as in step 7.
 cd "$(dirname "$0")/.." || exit 1
+. ./cc.sh
 ls /dev/dri/renderD* >/dev/null 2>&1 || { echo "SKIP: no render node"; exit 0; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 mkdir -p "$T/ns" "$T/srv" "$T/cfg/foot" "$T/run" "$T/bin"
@@ -34,20 +35,20 @@ check() { d=$1; shift; if out=$("$@" 2>&1); then pass=$((pass+1)); echo "PASS $d
 same() { e=$(c gpucheck 2>&1); [ -z "$e" ] || { echo "$e"; return 1; }; }
 at() { [ "$(px $1 $2)" = $3 ] || { echo "$(px $1 $2) at $1 $2, not $3"; return 1; }; }
 
-xdg=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
+xdg=$($PKG_CONFIG --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
 wayland-scanner client-header $xdg $T/xdg.h
 wayland-scanner private-code $xdg $T/xdg.c
-wp=$(pkg-config --variable=pkgdatadir wayland-protocols)
+wp=$($PKG_CONFIG --variable=pkgdatadir wayland-protocols)
 dm=$wp/stable/linux-dmabuf/linux-dmabuf-v1.xml
 [ -f $dm ] || dm=$wp/unstable/linux-dmabuf/linux-dmabuf-unstable-v1.xml
 for i in "dmabuf $dm" "viewporter $wp/stable/viewporter/viewporter.xml" "syncobj $wp/staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml"; do
 	wayland-scanner client-header ${i#* } $T/${i% *}.h
 	wayland-scanner private-code ${i#* } $T/${i% *}.c
 done
-gcc -O1 -w -I$T -o $T/bin/wltest spikes/wltest.c $T/xdg.c $T/dmabuf.c $T/viewporter.c $T/syncobj.c \
-	$(pkg-config --cflags --libs wayland-client gbm libdrm) || exit 1
-gcc -O1 -w -I$T -o $T/bin/gltest spikes/gltest.c $T/xdg.c \
-	$(pkg-config --cflags --libs wayland-client wayland-egl egl glesv2) || exit 1
+$CC -O1 -w -I$T -o $T/bin/wltest spikes/wltest.c $T/xdg.c $T/dmabuf.c $T/viewporter.c $T/syncobj.c \
+	$($PKG_CONFIG --cflags --libs wayland-client gbm libdrm) || exit 1
+$CC -O1 -w -I$T -o $T/bin/gltest spikes/gltest.c $T/xdg.c \
+	$($PKG_CONFIG --cflags --libs wayland-client wayland-egl egl glesv2) || exit 1
 
 "$T/bin/p9wm" -b headless -gpu on -size 1024x768 -wl -term 'sleep 600' 2>"$T/log" & P=$!
 check "p9wm draws on the GPU"      waitfor "grep -q 'drawing on the GPU' $T/log"

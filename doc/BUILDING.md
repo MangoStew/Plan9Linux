@@ -174,7 +174,7 @@ sudo zypper install go gcc git pkgconf-pkg-config perl procps which \
 **Alpine**
 
 ```sh
-doas apk add go build-base linux-headers git perl pkgconf procps-ng \
+doas apk add go clang musl-dev linux-headers git perl pkgconf procps-ng \
 	pixman-dev lua5.4-dev libdrm-dev mesa-dev libseat-dev libinput-dev eudev-dev \
 	libxkbcommon-dev wayland-dev wayland-protocols wlr-protocols \
 	foot wmenu xwayland xwayland-satellite
@@ -201,6 +201,17 @@ terminal, `wmenu` the launcher, the other two are for X programs. Debian and
 Ubuntu have no `xwayland-satellite`: without it X programs don't work, the
 rest does. p9wm also needs logind (any systemd distribution, or elogind) or a
 running `seatd`.
+
+### Compiler, make, libc
+
+- **Compiler**: gcc or clang. The lists above say `gcc`; `clang` instead does
+  as well. The scripts take the first of `cc`, `clang` and `gcc`; to choose,
+  set `CC` (and `PKG_CONFIG` for the other tool):
+  `CC=clang ./install.sh --wm`. `LDFLAGS` is passed on too.
+- **make**: not needed. For those who like it there is a `Makefile` that any
+  make reads (GNU make, bmake): `all`, `tools`, `p9wl`, `p9way`, `p9auth`,
+  `test`. It builds into `bin/`; `all` wants `PLAN9` set.
+- **libc**: glibc or musl.
 
 ### Two pkg-config files you may have to make
 
@@ -248,7 +259,7 @@ sudo install -d -o "$USER" $PLAN9
 git clone https://github.com/9fans/plan9port $PLAN9
 git -C $PLAN9 checkout b379c7cc9dd9a810a9873d444e9742fcad3f5997
 echo 'WSYSTYPE=nowsys' >$PLAN9/LOCAL.config
-(cd $PLAN9 && ./INSTALL)
+(cd $PLAN9 && CC9=${CC:-cc} ./INSTALL)
 ls $PLAN9/lib/libmemdraw.a $PLAN9/bin/9term     # both must be there
 ```
 
@@ -303,8 +314,11 @@ Ctrl-Alt-Backspace quits. The logs are in `~/.local/state/p9/`.
   `install.sh --wm --destdir` builds and installs there too.
 - The package names: looked up in each distribution's index on 2026-12-22, not
   installed.
-- **Not tried**: part 2 on any of these distributions, on musl (Alpine) in
-  particular; the runit, dinit and SysV files.
+- Alpine 3.25 (musl), in a container, with clang and no gcc:
+  `install.sh --wm --build-only` builds everything, plan9port too, and p9wm
+  passes the headless tests of steps 3, 4, 6 and 21 (2026-12-23). Nothing was
+  shown on a real screen.
+- **Not tried**: part 2 on the other distributions; the runit, dinit and SysV files.
 
 If you get one working, or not, please open an issue with the distribution,
 its version and the message.

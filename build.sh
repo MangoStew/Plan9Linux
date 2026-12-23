@@ -6,6 +6,7 @@
 # pixman; -tags nested adds the development Wayland backend.
 set -e
 cd "$(dirname "$0")"
+. ./cc.sh
 go vet ./...
 go build -o bin/ ./cmd/...
 mkdir -p bin/9
@@ -16,7 +17,7 @@ ln -sf p9 bin/rfork # used by the spike scripts
 
 # p9wm
 : "${PLAN9:?PLAN9 unset: run inside ./dev.sh}"
-proto=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
+proto=$($PKG_CONFIG --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
 if [ ! -f wm/xdg-shell-protocol.c ] || [ "$proto" -nt wm/xdg-shell-protocol.c ]; then
 	wayland-scanner client-header "$proto" wm/xdg-shell-client-protocol.h
 	# the build tag must come first; wayland-scanner truncates its output file

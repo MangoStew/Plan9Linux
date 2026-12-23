@@ -3,10 +3,11 @@
 # wayland-protocols and wlr-protocols (in ./dev.sh, or guix.scm).
 set -e
 src=$(cd "$(dirname "$0")" && pwd)
+. "$src/../cc.sh"
 out=$1 gen=$(mktemp -d)
 trap 'rm -r "$gen"' EXIT
-wp=$(pkg-config --variable=pkgdatadir wayland-protocols)
-wlr=$(pkg-config --variable=pkgdatadir wlr-protocols)
+wp=$($PKG_CONFIG --variable=pkgdatadir wayland-protocols)
+wlr=$($PKG_CONFIG --variable=pkgdatadir wlr-protocols)
 g() { wayland-scanner server-header "$2" "$gen/$1.h"; wayland-scanner private-code "$2" "$gen/$1.c"; }
 g xdg-shell "$wp/stable/xdg-shell/xdg-shell.xml"
 g linux-dmabuf "$(ls "$wp"/stable/linux-dmabuf/linux-dmabuf-v1.xml "$wp"/unstable/linux-dmabuf/linux-dmabuf-unstable-v1.xml 2>/dev/null | head -n 1)"
@@ -20,5 +21,5 @@ if [ -f "$syncobj" ]; then g syncobj "$syncobj"; P9WL_CFLAGS="$P9WL_CFLAGS -DSYN
 g xdg-decoration "$wp/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
 g xdg-activation "$wp/staging/xdg-activation/xdg-activation-v1.xml"
 g layer-shell "$wlr/unstable/wlr-layer-shell-unstable-v1.xml"
-gcc -std=gnu11 -O2 -g -Wall -Wno-parentheses $P9WL_CFLAGS -I"$gen" -o "$out" "$src"/*.c "$gen"/*.c \
-	$LDFLAGS $(pkg-config --cflags --libs wayland-server xkbcommon pixman-1 libdrm)
+$CC -std=gnu11 -O2 -g -Wall -Wno-parentheses $P9WL_CFLAGS -I"$gen" -o "$out" "$src"/*.c "$gen"/*.c \
+	$LDFLAGS $($PKG_CONFIG --cflags --libs wayland-server xkbcommon pixman-1 libdrm)

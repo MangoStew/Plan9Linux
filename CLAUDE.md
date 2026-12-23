@@ -12,6 +12,9 @@ Everything runs inside `./dev.sh` (Guix shell; there is no /usr/bin here).
     ./dev.sh ./build.sh         # vet, then build all into bin/
     ./dev.sh go test ./...
 
+No gcc, glibc or GNU make assumed: scripts source `cc.sh` and use `$CC` and
+`$PKG_CONFIG`; the `Makefile` stays POSIX (bmake too).
+
 ## See it and drive it: the p9wm MCP server
 
 `.mcp.json` registers `bin/p9mcp` as the server `p9wm`. Use its tools to look

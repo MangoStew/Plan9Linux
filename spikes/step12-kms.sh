@@ -6,16 +6,17 @@
 # own full redraw, for each kind of buffer.
 #   ./dev.sh ./build.sh && ./dev.sh spikes/step12-kms.sh
 cd "$(dirname "$0")/.." || exit 1
+. ./cc.sh
 bin/p9wm -probe >/dev/null 2>&1 || { echo "SKIP: no KMS device, or no access"; exit 0; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 unset WAYLAND_DISPLAY DISPLAY P9WM_GPU P9WM_FORCE_KMS
 trap 'kill $(cat $T/*/pid) 2>/dev/null; rm -rf "$T"' EXIT
-gcc -shared -fPIC -O1 -w -o $T/kmsfake.so spikes/kmsfake.c $(pkg-config --cflags --libs libdrm gbm libseat) -ldl || exit 1
+$CC -shared -fPIC -O1 -w -o $T/kmsfake.so spikes/kmsfake.c $($PKG_CONFIG --cflags --libs libdrm gbm libseat) -ldl || exit 1
 
-xdg=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
+xdg=$($PKG_CONFIG --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
 wayland-scanner client-header $xdg $T/xdg.h
 wayland-scanner private-code $xdg $T/xdg.c
-gcc -O1 -w -I$T -o $T/gltest spikes/gltest.c $T/xdg.c $(pkg-config --cflags --libs wayland-client wayland-egl egl glesv2) || exit 1
+$CC -O1 -w -I$T -o $T/gltest spikes/gltest.c $T/xdg.c $($PKG_CONFIG --cflags --libs wayland-client wayland-egl egl glesv2) || exit 1
 
 # one NAME WANTED-BUFFER [VAR=VALUE] [p9wm flags]: in its own directory
 one() {

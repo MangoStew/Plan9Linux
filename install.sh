@@ -14,6 +14,9 @@
 #   --prebuilt      install what out/ holds (built on another machine)
 #   --destdir DIR   only copy the files, under DIR, for making a package
 #
+# For --wm, CC and PKG_CONFIG choose the C compiler (cc, clang or gcc) and
+# pkg-config.
+#
 # On Guix System it installs the Guix package and prints what to add to the
 # system config. What each step does by hand: doc/INSTALL.md.
 set -eu
@@ -150,7 +153,7 @@ fetch_commit() {	# fetch_commit URL COMMIT DIR
 }
 
 find_wlr() {	# Debian, Ubuntu, Void and openSUSE have no wlr-protocols: XML files
-	! pkg-config --exists wlr-protocols || return 0
+	! $PKG_CONFIG --exists wlr-protocols || return 0
 	step "Getting wlr-protocols into $cache"
 	fetch_commit https://gitlab.freedesktop.org/wlroots/wlr-protocols.git $wlr_commit "$cache/wlr-protocols"
 	mkdir -p out/pkgconfig
@@ -165,7 +168,7 @@ build_plan9port() {
 	fetch_commit https://github.com/9fans/plan9port $p9p_commit "$src"
 	# no X11 display driver: p9wm takes its place, and it needs X11's headers
 	echo 'WSYSTYPE=nowsys' >"$src/LOCAL.config"
-	(cd "$src" && env -u PLAN9 ./INSTALL -b -r "$plan9") >"$cache/plan9port.log" 2>&1 ||
+	(cd "$src" && env -u PLAN9 CC9="$CC" ./INSTALL -b -r "$plan9") >"$cache/plan9port.log" 2>&1 ||
 		{ tail -n 20 "$cache/plan9port.log"; die "plan9port didn't build; see $cache/plan9port.log"; }
 	# its INSTALL can stop half way and still report success
 	for f in lib/libmemdraw.a bin/9term bin/acme; do
@@ -174,7 +177,24 @@ build_plan9port() {
 	p9src=$src
 }
 
+find_lua() {	# distributions name Lua 5.4's pkg-config file differently
+	! $PKG_CONFIG --exists lua-5.4 || return 0
+	for l in lua5.4 lua54 lua; do
+		case $($PKG_CONFIG --modversion $l 2>/dev/null) in 5.4*)
+			mkdir -p out/pkgconfig
+			printf 'Name: lua-5.4\nDescription: Lua\nVersion: 5.4\nCflags: %s\nLibs: %s\n' \
+				"$($PKG_CONFIG --cflags $l)" "$($PKG_CONFIG --libs $l)" >out/pkgconfig/lua-5.4.pc
+			export PKG_CONFIG_PATH="$PWD/out/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+			break;;
+		esac
+	done
+	$PKG_CONFIG --exists lua-5.4 || die "no Lua 5.4 development files"
+}
+
 build_wm() {
+	. ./cc.sh	# after install_deps: it may have installed them
+	have "${CC%% *}" || die "no C compiler: install clang or gcc, or set CC"
+	find_lua	# first: plan9port takes minutes
 	if find_plan9; then
 		[ -x "$plan9/bin/9term" ] || warn "the plan9port in $plan9 has no 9term"
 	else build_plan9port
@@ -182,19 +202,6 @@ build_wm() {
 	find_wlr
 	p9build=${p9src:-$plan9}
 	step "Building p9wm and p9wl"
-	# distributions name Lua 5.4's pkg-config file differently
-	if ! pkg-config --exists lua-5.4; then
-		for l in lua5.4 lua54 lua; do
-			case $(pkg-config --modversion $l 2>/dev/null) in 5.4*)
-				mkdir -p out/pkgconfig
-				printf 'Name: lua-5.4\nDescription: Lua\nVersion: 5.4\nCflags: %s\nLibs: %s\n' \
-					"$(pkg-config --cflags $l)" "$(pkg-config --libs $l)" >out/pkgconfig/lua-5.4.pc
-				export PKG_CONFIG_PATH="$PWD/out/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-				break;;
-			esac
-		done
-		pkg-config --exists lua-5.4 || die "no Lua 5.4 development files"
-	fi
 	CGO_ENABLED=1 CGO_CFLAGS="-I$p9build/include -O2" CGO_LDFLAGS="-L$p9build/lib" \
 		GOTOOLCHAIN=local "$go" build -trimpath -o out/ ./cmd/p9wm
 	sh p9wl/build.sh out/p9wl
@@ -208,38 +215,40 @@ install_deps() {
 	step "Installing libraries for p9wm with the package manager"
 	# extra: nice to have, or missing in some releases; tried one by one
 	extra="foot wmenu xwayland xorg-x11-server-Xwayland xorg-xwayland xwayland-satellite"
+	cc=gcc		# unless there is a compiler already, or $CC names one
+	if [ -n "${CC:-}" ] || have cc || have clang || have gcc; then cc=; fi
 	case $like in
 	*" debian "*|*" ubuntu "*)
 		export DEBIAN_FRONTEND=noninteractive
 		apt-get update
 		pkg="apt-get install -y --no-install-recommends"
-		$pkg gcc libc6-dev git ca-certificates pkg-config perl procps libpixman-1-dev liblua5.4-dev \
+		$pkg $cc libc6-dev git ca-certificates pkg-config perl procps libpixman-1-dev liblua5.4-dev \
 			libdrm-dev libgbm-dev libegl-dev libgles-dev libseat-dev libinput-dev libudev-dev libxkbcommon-dev \
 			libwayland-dev libwayland-bin wayland-protocols
 		extra="wlr-protocols $extra";;
 	*" fedora "*|*" rhel "*)
 		pkg="dnf install -y"
-		$pkg gcc git pkgconf-pkg-config perl procps-ng pixman-devel libdrm-devel mesa-libgbm-devel libglvnd-devel libseat-devel \
+		$pkg $cc git pkgconf-pkg-config perl procps-ng pixman-devel libdrm-devel mesa-libgbm-devel libglvnd-devel libseat-devel \
 			libinput-devel systemd-devel libxkbcommon-devel wayland-devel wayland-protocols-devel
-		$pkg lua5.4-devel || $pkg compat-lua-devel || $pkg lua-devel
+		$pkg lua5.4-devel || $pkg lua-devel	# not compat-lua-devel: that is 5.1
 		extra="wlr-protocols-devel $extra";;
 	*" arch "*)
 		pkg="pacman -S --needed --noconfirm"
-		$pkg gcc git pkgconf perl procps-ng pixman lua54 libdrm mesa libglvnd seatd libinput systemd-libs \
+		$pkg $cc git pkgconf perl procps-ng pixman lua54 libdrm mesa libglvnd seatd libinput systemd-libs \
 			libxkbcommon wayland wayland-protocols wlr-protocols;;
 	*" suse "*|*" opensuse "*)
 		pkg="zypper --non-interactive install --no-recommends"
-		$pkg gcc git pkgconf perl procps libpixman-1-0-devel lua54-devel libdrm-devel libgbm-devel Mesa-libEGL-devel Mesa-libGLESv3-devel seatd-devel \
+		$pkg $cc git pkgconf perl procps libpixman-1-0-devel lua54-devel libdrm-devel libgbm-devel Mesa-libEGL-devel Mesa-libGLESv3-devel seatd-devel \
 			libinput-devel libudev-devel libxkbcommon-devel wayland-devel wayland-protocols-devel
 		extra="wlr-protocols-devel $extra";;
 	*" alpine "*)
 		pkg="apk add"
-		$pkg build-base linux-headers git perl pkgconf procps pixman-dev lua5.4-dev libdrm-dev mesa-dev libseat-dev \
+		$pkg $cc musl-dev linux-headers git perl pkgconf procps pixman-dev lua5.4-dev libdrm-dev mesa-dev libseat-dev \
 			libinput-dev eudev-dev libxkbcommon-dev wayland-dev wayland-protocols
 		extra="wlr-protocols $extra";;
 	*" void "*)
 		pkg="xbps-install -Sy"
-		$pkg gcc git pkg-config perl procps-ng pixman-devel lua54-devel libdrm-devel libgbm-devel libglvnd-devel libseat-devel \
+		$pkg $cc git pkg-config perl procps-ng pixman-devel lua54-devel libdrm-devel libgbm-devel libglvnd-devel libseat-devel \
 			libinput-devel eudev-libudev-devel libxkbcommon-devel wayland-devel wayland-protocols
 		extra="wlr-protocols $extra";;
 	*)

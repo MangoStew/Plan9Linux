@@ -4,6 +4,7 @@
 #   ./dev.sh ./build.sh && ./dev.sh spikes/step7-wayland.sh
 # P9WL_ASAN=1 tests a p9wl built with the address sanitizer.
 cd "$(dirname "$0")/.." || exit 1
+. ./cc.sh
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 mkdir -p "$T/ns" "$T/srv" "$T/cfg/foot" "$T/run" "$T/bin"
 chmod 700 "$T/run"
@@ -174,11 +175,11 @@ if grep -q . "$T/bin/p9wm" && [ -z "$NONEST" ]; then
 fi
 # bars and wallpapers (spikes/bartest.c)
 rgb() { c dump $T/f.ppm; tail -c +$((17 + 3*($2*1024+$1))) $T/f.ppm | head -c 3 | od -An -tx1 | tr -d ' \n'; }
-xml=$(pkg-config --variable=pkgdatadir wlr-protocols)/unstable/wlr-layer-shell-unstable-v1.xml
-xdg=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
+xml=$($PKG_CONFIG --variable=pkgdatadir wlr-protocols)/unstable/wlr-layer-shell-unstable-v1.xml
+xdg=$($PKG_CONFIG --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
 for x in client-header:layer.h private-code:layer.c; do wayland-scanner ${x%:*} $xml $T/${x#*:}; done
 wayland-scanner private-code $xdg $T/xdg.c
-if gcc -O1 -I$T -o $T/bin/bartest spikes/bartest.c $T/layer.c $T/xdg.c $(pkg-config --cflags --libs wayland-client); then
+if $CC -O1 -I$T -o $T/bin/bartest spikes/bartest.c $T/layer.c $T/xdg.c $($PKG_CONFIG --cflags --libs wayland-client); then
 	for i in $($W ls win); do echo delete | $W write win/$i/ctl; done
 	waitfor "[ -z \"\$(wins)\" ]"
 	c new 'sleep 600'

@@ -6,6 +6,7 @@
 #   sg p9 -c "./dev.sh spikes/step10-sdl.sh"
 # It builds sdl/guix.scm (a minute, once) and a DOOM (chocolate-doom, freedoom).
 cd "$(dirname "$0")/.." || exit 1
+. ./cc.sh
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 mkdir -p "$T/ns" "$T/srv"
 export NAMESPACE=$T/ns P9SRV=$T/srv T PATH="$PWD/bin:$PATH"
@@ -31,7 +32,7 @@ unset SDL_VIDEODRIVER SDL_VIDEO_DRIVER DISPLAY
 export WAYLAND_DISPLAY=none	# not on the desktop this runs in
 export SDL_AUDIO_DRIVER=dummy SDL_AUDIODRIVER=dummy
 echo "ours: $SDL3_DYNAMIC_API $SDL_DYNAMIC_API"
-check "builds against the stock SDL" gcc -O1 -o $T/sdltest spikes/sdltest.c -I$stock/include -L$stock/lib -Wl,-rpath,$stock/lib -lSDL3
+check "builds against the stock SDL" $CC -O1 -o $T/sdltest spikes/sdltest.c -I$stock/include -L$stock/lib -Wl,-rpath,$stock/lib -lSDL3
 
 ${P9D:-bin/p9d} -srv "$T/srv" 2>"$T/p9d.log" & D=$!
 waitfor '[ -S "$T/srv/p9d" ]'
