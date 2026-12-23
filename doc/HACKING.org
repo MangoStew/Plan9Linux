@@ -35,7 +35,7 @@ and tests: =NEXT.org=. Design: =doc/DESIGN.org=.
 - =wm/lua.c=, =policy.h=: Lua host; =wm/lua/{prelude,rio,warren,xfwm}.lua=.
 - =cmd/p9wm/panel.go=, =core.c= "panels": bars and wallpapers, windows that aren't in =wins=;
   use =anywin= for what concerns both. =panel/=: the Go client, with drawing and fonts;
-  =cmd/p9panel=: for scripts, and warren's bar.
+  =cmd/p9panel=: for scripts, and warren's bar. =cmd/p9menu=: the launcher.
 - =vendor/=: golang.org/x/image and what it needs (=go mod vendor=); guix-tools.scm leaves it out.
 - =wm/ext.c=: the socket to p9wl (=$NAMESPACE/p9wm.wl=) and its messages;
   =core.c= "p9wl's surfaces" shows them (=Ext=: window or overlay).

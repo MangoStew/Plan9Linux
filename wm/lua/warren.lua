@@ -34,7 +34,8 @@ local warren = {
 	slide = 0.12,		-- how far workspaces slide, of the monitor's width
 	term = nil,		-- a Wayland program with p9wm -wl, else p9wm's -term; nil: foot, in our colours
 	scratch = nil,		-- nil: term
-	menu = nil,		-- a command (needs p9wm -wl) or a function; nil: wmenu-run, in our colours
+	menu = nil,		-- a command or a function; nil: p9menu, in our colours
+	font = "sans",		-- the bar's and the launcher's
 	bar = true,		-- by p9panel, floating; or your arguments for it, or false
 	-- A burrow under the pines. The blue only says "you are here". The
 	-- windows', the menus' and the bar's; what wm.style is told in init.lua wins.
@@ -248,7 +249,7 @@ local function startbar()
 	if warren.bar then
 		local more = type(warren.bar) == "string" and warren.bar
 			or "-size 0x32 -margin 10,14,0,14 -radius 16 -pad 8 -bg " .. warren.colors.bg:gsub("^#", ""):sub(1, 6) .. "d0"
-		wm.spawn(string.format("p9panel -tell bar -do -fg %s -bg %s %s", warren.colors.fg, warren.colors.bg, more))
+		wm.spawn(string.format("p9panel -tell bar -do -font %s -fg %s -bg %s %s", quoted(warren.font), warren.colors.fg, warren.colors.bg, more))
 	end
 end
 
@@ -474,18 +475,18 @@ local function term()
 	local c = warren.colors
 	local o = string.format("-o colors-dark.alpha=0.82 -o colors-dark.background=%s -o colors-dark.foreground=%s",
 		c.bg:gsub("^#", ""):sub(1, 6), c.fg:gsub("^#", ""):sub(1, 6))
-	return "sh -c 'foot -C " .. o .. " 2>/dev/null && exec foot " .. o .. "; exec foot'"
+	return "sh -c 'foot -C " .. o .. " 2>/dev/null && exec foot " .. o .. " \"$@\"; exec foot \"$@\"' foot"	-- and a command after it
 end
 
 function warren.terminal() run(term()) end
 
 function warren.launcher()
-	if type(warren.menu) == "function" then warren.menu()
-	elseif wm.wayland then
-		local c = warren.colors
-		wm.spawn(warren.menu or string.format("wmenu-run -N %s -n %s -M %s -m %s -S %s -s %s",
-			c.raised, c.fg, c.raised, c.fg, c.accent, ink(c.accent)))
-	end
+	if type(warren.menu) == "function" then return warren.menu() end
+	if warren.menu then return wm.spawn(warren.menu) end
+	local c = warren.colors
+	wm.tell("menu quit")	-- one that is open
+	wm.spawn(string.format("p9menu -output %s -font %s -terminal %s -bg %sd8 -fg %s -dim %s -border %s -accent %s -ink %s",
+		quoted(selmon), quoted(warren.font), quoted(term()), c.bg:gsub("^#", ""):sub(1, 6), c.fg, c.dim, c.border, c.accent, ink(c.accent)))
 end
 
 function warren.scratchpad()

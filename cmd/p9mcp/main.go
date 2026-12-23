@@ -62,7 +62,7 @@ func flg(d string) obj { return obj{"type": "boolean", "description": d} }
 var tools = []tool{
 	{"start", "Start a private headless p9wm (warren policy) and attach to it, replacing one started before.", obj{
 		"size":    str("screen size, default 1024x768"),
-		"wayland": flg("run the Wayland bridge too (foot, wmenu); default true"),
+		"wayland": flg("run the Wayland bridge too (foot); default true"),
 		"ns":      flg("run programs in namespaces with /wm (needs p9d and p9mountd)"),
 		"term":    str("command for new Plan 9 windows, default 9term"),
 		"init":    str("policy file instead of the built-in warren"),

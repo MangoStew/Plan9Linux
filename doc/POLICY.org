@@ -110,6 +110,11 @@ warren.colors.accent = "5891d5"  -- after warren.start(): then warren.restyle()
 warren.bartext = function(monitor) return "..." end   -- to say something else
 #+end_src
 
+=p9menu= is warren's launcher (super-p): applications (desktop files) and the
+commands in =$PATH=, by some of their letters, those used often first. Scripts
+can ask with it: =ls | p9menu -dmenu= prints the choice. =warren.menu = "fuzzel"=
+for another.
+
 A window's own transparency works for Plan 9 windows too, if their program writes =alpha 1= to =shm=.
 
 * Services: more in /wm

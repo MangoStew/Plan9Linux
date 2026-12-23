@@ -67,6 +67,16 @@ func TestRing(t *testing.T) {
 	}
 }
 
+func TestBorder(t *testing.T) {
+	c := NewCanvas(40, 20)
+	c.Border(c.Bounds(), 6, 2, color.White)
+	for _, p := range []struct{ x, y, a int }{{20, 0, 255}, {20, 1, 255}, {20, 2, 0}, {0, 10, 255}, {39, 10, 255}, {37, 10, 0}, {20, 19, 255}, {0, 0, 0}, {39, 19, 0}, {20, 10, 0}} {
+		if a := int(c.px(p.x, p.y)[3]); a != p.a {
+			t.Errorf("%d,%d: alpha %d, want %d", p.x, p.y, a, p.a)
+		}
+	}
+}
+
 func TestColor(t *testing.T) {
 	if c, err := ParseColor("#11223344"); err != nil || c != (color.NRGBA{0x11, 0x22, 0x33, 0x44}) {
 		t.Error(c, err)
@@ -74,6 +84,19 @@ func TestColor(t *testing.T) {
 	for _, s := range []string{"", "123", "gggggg", "-12345"} {
 		if _, err := ParseColor(s); err == nil {
 			t.Errorf("%q", s)
+		}
+	}
+}
+
+func TestKern(t *testing.T) {
+	f, err := OpenFont("sans", 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"Te", "AV", "To"} { // closer, but not over each other
+		apart := f.Width(s[:1]) + f.Width(s[1:])
+		if w := f.Width(s); w > apart || w < apart-4 {
+			t.Errorf("%s: %.1f wide, %.1f apart", s, w, apart)
 		}
 	}
 }

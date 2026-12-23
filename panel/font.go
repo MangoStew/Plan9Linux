@@ -11,6 +11,7 @@ import (
 	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/font/sfnt"
+	"golang.org/x/image/math/fixed"
 )
 
 // Font is an outline font at a size, with others for what it hasn't got.
@@ -33,6 +34,8 @@ type face struct {
 
 type glyph struct {
 	face font.Face
+	f    *sfnt.Font
+	i    sfnt.GlyphIndex
 	r    rune
 	adv  float64
 }
@@ -106,7 +109,7 @@ func (f *Font) find(r rune) (glyph, bool) {
 	for _, c := range f.faces {
 		if i, err := c.f.GlyphIndex(&f.buf, r); err == nil && i != 0 {
 			if a, ok := c.GlyphAdvance(r); ok {
-				return glyph{c.Face, r, float64(a) / 64}, true
+				return glyph{c.Face, c.f, i, r, float64(a) / 64}, true
 			}
 		}
 	}
@@ -123,7 +126,7 @@ func (f *Font) glyph(r rune) glyph {
 	}
 	if !ok { // nobody has it: the first one's box
 		a, _ := f.faces[0].GlyphAdvance(r)
-		g = glyph{f.faces[0].Face, r, float64(a) / 64}
+		g = glyph{f.faces[0].Face, f.faces[0].f, 0, r, float64(a) / 64}
 	}
 	f.runes[r] = g
 	return g
@@ -138,7 +141,10 @@ func (f *Font) each(s string, do func(g glyph, x float64)) float64 {
 	for _, r := range s {
 		g := f.glyph(r)
 		if last.face != nil && last.face == g.face {
-			x += float64(g.face.Kern(last.r, r)) / 64
+			// not face.Kern: that is in the font's units, not pixels
+			if k, err := g.f.Kern(&f.buf, last.i, g.i, fixed.Int26_6(f.size*64), font.HintingNone); err == nil {
+				x += float64(k) / 64
+			}
 		}
 		if do != nil {
 			do(g, x)

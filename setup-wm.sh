@@ -81,7 +81,7 @@ ask() {	# ask QUESTION y|n: the second is what return means
 # need, but missing in some releases) and those of each part. An empty one: this
 # distribution has no such package.
 package_names() {
-	fam= need= nice= terminal="foot wmenu" x= lock= rice=dbus seatd=seatd elogind=
+	fam= need= nice= terminal="foot" x= lock= rice=dbus seatd=seatd elogind=
 	xfce="xfce4-session xfce4-panel xfce4-settings xfce4-appfinder xfce4-notifyd xfce4-terminal adwaita-icon-theme"
 	case $like in
 	*" debian "*|*" ubuntu "*)
@@ -214,7 +214,7 @@ questions() {
 	if [ -z "$asked" ] && [ -z "$yes" ]; then
 		step "What do you want with p9wm?"
 		parts=
-		! ask "A terminal and a launcher (foot, wmenu)?" y || parts="$parts terminal"
+		! ask "A terminal (foot)?" y || parts="$parts terminal"
 		! ask "X programs (Xwayland)?" y || parts="$parts x"
 		! ask "A screen lock, with your password (PAM)?" y || parts="$parts lock"
 		! ask "The XFCE desktop (starts with p9xfce)?" n || parts="$parts xfce"
@@ -356,7 +356,7 @@ build() {
 	step "Building p9wm and what goes with it"
 	mkdir -p out
 	CGO_ENABLED=0 GOTOOLCHAIN=local "$go" build -trimpath -o out/ \
-		./cmd/p9msg ./cmd/p9panel ./cmd/p9session ./cmd/p9settings ./cmd/p9notify ./cmd/p9mcp
+		./cmd/p9msg ./cmd/p9panel ./cmd/p9menu ./cmd/p9session ./cmd/p9settings ./cmd/p9notify ./cmd/p9mcp
 	CGO_ENABLED=1 CGO_CFLAGS="-I$p9build/include -O2" CGO_LDFLAGS="-L$p9build/lib" \
 		GOTOOLCHAIN=local "$go" build -trimpath -o out/ ./cmd/p9wm
 	sh p9wl/build.sh out/p9wl
@@ -372,7 +372,7 @@ build() {
 
 install_files() {	# under $destdir
 	step "Installing in $destdir$bin"
-	for f in p9wm p9wl p9way p9run p9msg p9panel p9session p9settings p9notify p9mcp; do put 755 out/$f "$destdir$bin/$f"; done
+	for f in p9wm p9wl p9way p9run p9msg p9panel p9menu p9session p9settings p9notify p9mcp; do put 755 out/$f "$destdir$bin/$f"; done
 	rm -f "$destdir$bin/p9auth" "$destdir$bin/p9xfce" "$destdir$bin/p9rice"
 	rm -rf "$destdir$share"
 	! wants lock || put 755 out/p9auth "$destdir$bin/p9auth"
@@ -498,7 +498,7 @@ if [ $mode = install ] && [ -z "$destdir" ]; then
 fi
 
 if [ -n "$prebuilt" ]; then
-	for f in p9wm p9wl p9way p9run p9msg p9panel p9session p9settings p9notify p9mcp; do
+	for f in p9wm p9wl p9way p9run p9msg p9panel p9menu p9session p9settings p9notify p9mcp; do
 		[ -x out/$f ] || [ $f = p9run ] || die "--prebuilt: no out/$f"
 	done
 	[ -x out/p9auth ] || ! wants lock || die "--prebuilt: no out/p9auth; build it, or leave out the part lock"

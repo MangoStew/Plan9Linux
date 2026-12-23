@@ -136,29 +136,51 @@ func (c *Canvas) Rect(r image.Rectangle, rad float32, k color.Color) {
 // Ring draws the outline of the largest circle in the middle of r, w thick.
 func (c *Canvas) Ring(r image.Rectangle, w float32, k color.Color) {
 	d := min(r.Dx(), r.Dy())
-	if d <= 0 {
+	at := r.Min.Add(image.Pt((r.Dx()-d)/2, (r.Dy()-d)/2))
+	c.Border(image.Rectangle{Min: at, Max: at.Add(image.Pt(d, d))}, float32(d)/2, w, k)
+}
+
+// Border draws the outline of what Rect fills, w thick, inside r.
+func (c *Canvas) Border(r image.Rectangle, rad, w float32, k color.Color) {
+	if r.Empty() {
 		return
 	}
-	const q = 0.5522847
-	z := vector.NewRasterizer(d, d)
+	W, H := float32(r.Dx()), float32(r.Dy())
+	z := vector.NewRasterizer(r.Dx(), r.Dy())
 	z.DrawOp = draw.Src
-	m := float32(d) / 2
-	circle := func(rad, way float32) { // the hole goes the other way round
-		b := rad * q
-		z.MoveTo(m, m-rad)
-		z.CubeTo(m+way*b, m-rad, m+way*rad, m-b, m+way*rad, m)
-		z.CubeTo(m+way*rad, m+b, m+way*b, m+rad, m, m+rad)
-		z.CubeTo(m-way*b, m+rad, m-way*rad, m+b, m-way*rad, m)
-		z.CubeTo(m-way*rad, m-b, m-way*b, m-rad, m, m-rad)
+	// one way round, or the other: a hole
+	round := func(in float32, back bool) {
+		const q = 0.5522847
+		x0, y0, x1, y1 := in, in, W-in, H-in
+		rd := max(0, min(rad-in, (x1-x0)/2, (y1-y0)/2))
+		b := rd * (1 - q)
+		if back { // mirrored
+			x0, x1 = x1, x0
+		}
+		s := func(v float32) float32 { // toward the middle from x0
+			if back {
+				return -v
+			}
+			return v
+		}
+		z.MoveTo(x0+s(rd), y0)
+		z.LineTo(x1-s(rd), y0)
+		z.CubeTo(x1-s(b), y0, x1, y0+b, x1, y0+rd)
+		z.LineTo(x1, y1-rd)
+		z.CubeTo(x1, y1-b, x1-s(b), y1, x1-s(rd), y1)
+		z.LineTo(x0+s(rd), y1)
+		z.CubeTo(x0+s(b), y1, x0, y1-b, x0, y1-rd)
+		z.LineTo(x0, y0+rd)
+		z.CubeTo(x0, y0+b, x0+s(b), y0, x0+s(rd), y0)
 		z.ClosePath()
 	}
-	circle(m, 1)
-	if w < m {
-		circle(m-w, -1)
+	round(0, false)
+	if 2*w < W && 2*w < H {
+		round(w, true)
 	}
-	a := image.NewAlpha(image.Rect(0, 0, d, d))
+	a := image.NewAlpha(image.Rect(0, 0, r.Dx(), r.Dy()))
 	z.Draw(a, a.Rect, image.Opaque, image.Point{})
-	c.mask(a, r.Min.Add(image.Pt((r.Dx()-d)/2, (r.Dy()-d)/2)), k)
+	c.mask(a, r.Min, k)
 }
 
 // Image lays m over r, scaled.

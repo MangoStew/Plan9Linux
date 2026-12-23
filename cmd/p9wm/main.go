@@ -103,7 +103,7 @@ var (
 	drawname = flag.String("name", "p9wm", "devdraw socket name in plan9port's namespace dir")
 	term     = flag.String("term", "9term", "command New runs in a window")
 	ns       = flag.Bool("ns", false, "run each window's program in its own namespace, the window's files on /wm (no setuid programs there: sudo won't work)")
-	wl       = flag.Bool("wl", false, "run Wayland programs too, through p9wl; warren then uses foot and wmenu-run")
+	wl       = flag.Bool("wl", false, "run Wayland programs too, through p9wl; warren's terminal is then foot")
 	xwl      = flag.Bool("x", true, "with -wl, X programs too, if "+xsat+" and Xwayland are installed")
 	auth     = flag.String("auth", "", "program that checks the password to unlock (default: p9auth)")
 	lockFile = flag.String("lockfile", "", "file that exists while the screen is locked; with it there, start locked")

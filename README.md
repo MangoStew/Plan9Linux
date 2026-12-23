@@ -257,7 +257,7 @@ without touching the core. "Being rio" or "being warren" is a policy choice.
 
 Built so far: `p9wm -wl` starts p9wl; wl_shm clients (foot), layer-shell
 surfaces (wmenu), popups, keyboard, pointer, text clipboard shared with
-snarf. warren: super-return is foot, super-p wmenu-run. With a GPU, OpenGL clients' dmabufs are used where they are, with explicit
+snarf. warren: super-return is foot, super-p p9menu, a panel. With a GPU, OpenGL clients' dmabufs are used where they are, with explicit
 sync if they ask for it, and a fullscreen one goes straight to the display.
 No drag and drop yet. The rest is the plan:
 

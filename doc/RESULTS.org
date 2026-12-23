@@ -890,3 +890,16 @@ Costs are of one core of two; 60 Hz animations in a private headless p9wm at
   p9panel: nothing to install or find. The terminal is foot with our background,
   see-through; =foot -C= tries the options first, as a foot too old for them won't start.
 - A dark accent needs light text on it: menus, bar and launcher choose by brightness.
+
+** p9menu, a launcher (headless only, tty2 untried)
+
+- A panel that takes the keyboard, in place of wmenu, which stays as a test client
+  (step 7). No Wayland: it also runs without =-wl=, for Plan 9 programs.
+- Letters from here and there are matched in names only; in keywords and
+  descriptions they match nearly anything, so those have to have the word.
+- It becomes the program it starts, so the log names p9menu if that fails.
+- No icons: most are SVG, and there is no renderer for that here.
+- It shows, and so has the keyboard, before it has looked for anything: letters
+  typed right after super-p went to the window below.
+- opentype's Face.Kern (x/image) answers in the font's units: "Te" ran together, in
+  the bar too. =panel= asks sfnt itself, at the font's size.

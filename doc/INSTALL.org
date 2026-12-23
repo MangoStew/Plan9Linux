@@ -42,7 +42,7 @@ answer beforehand.
 
 | It asks about | Default | |
 |---+---+---|
-| terminal and launcher | yes | foot, wmenu |
+| terminal | yes | foot |
 | X programs | yes | Xwayland, xwayland-satellite |
 | screen lock | yes | =p9auth=, with PAM |
 | XFCE | no | started with =p9xfce= |
@@ -321,7 +321,7 @@ it, or on one with the same release of the same distribution.
 sudo apt install gcc libc6-dev git ca-certificates pkg-config perl procps \
 	libpixman-1-dev liblua5.4-dev libdrm-dev libgbm-dev libegl-dev libgles-dev \
 	libseat-dev libinput-dev libudev-dev libxkbcommon-dev libwayland-dev \
-	libwayland-bin wayland-protocols foot wmenu xwayland
+	libwayland-bin wayland-protocols foot xwayland
 #+end_src
 
 *Fedora*
@@ -331,7 +331,7 @@ sudo dnf install gcc git pkgconf-pkg-config perl procps-ng which \
 	pixman-devel lua-devel libdrm-devel mesa-libgbm-devel libglvnd-devel \
 	libseat-devel libinput-devel systemd-devel libxkbcommon-devel wayland-devel \
 	wayland-protocols-devel wlr-protocols-devel \
-	foot wmenu xorg-x11-server-Xwayland xwayland-satellite
+	foot xorg-x11-server-Xwayland xwayland-satellite
 #+end_src
 
 *Arch*
@@ -340,7 +340,7 @@ sudo dnf install gcc git pkgconf-pkg-config perl procps-ng which \
 sudo pacman -S --needed go gcc git pkgconf perl procps-ng which \
 	pixman lua54 libdrm mesa libglvnd seatd libinput systemd-libs libxkbcommon \
 	wayland wayland-protocols wlr-protocols \
-	foot wmenu xorg-xwayland xwayland-satellite
+	foot xorg-xwayland xwayland-satellite
 #+end_src
 
 *openSUSE Tumbleweed*
@@ -350,7 +350,7 @@ sudo zypper install go gcc git pkgconf-pkg-config perl procps which \
 	libpixman-1-0-devel lua54-devel libdrm-devel libgbm-devel Mesa-libEGL-devel \
 	Mesa-libGLESv3-devel seatd-devel libinput-devel systemd-devel \
 	libxkbcommon-devel wayland-devel wayland-protocols-devel \
-	foot wmenu xwayland xwayland-satellite
+	foot xwayland xwayland-satellite
 #+end_src
 
 *Alpine*
@@ -359,7 +359,7 @@ sudo zypper install go gcc git pkgconf-pkg-config perl procps which \
 doas apk add go clang musl-dev linux-headers git perl pkgconf procps-ng \
 	pixman-dev lua5.4-dev libdrm-dev mesa-dev libseat-dev libinput-dev eudev-dev \
 	libxkbcommon-dev wayland-dev wayland-protocols wlr-protocols \
-	foot wmenu xwayland xwayland-satellite
+	foot xwayland xwayland-satellite
 #+end_src
 
 *Void*
@@ -369,7 +369,7 @@ sudo xbps-install -S go gcc git pkg-config perl procps-ng which \
 	pixman-devel lua54-devel libdrm-devel libgbm-devel libglvnd-devel MesaLib-devel \
 	libseat-devel libinput-devel eudev-libudev-devel libxkbcommon-devel \
 	wayland-devel wayland-protocols \
-	foot wmenu xorg-server-xwayland xwayland-satellite
+	foot xorg-server-xwayland xwayland-satellite
 #+end_src
 
 *Another one*: a C compiler, git, perl, =which=, =wayland-scanner=, and
@@ -381,7 +381,7 @@ xkbcommon wayland-server wayland-protocols wlr-protocols
 #+end_example
 
 The last line of each list is for running, not building: =foot= is the
-terminal, =wmenu= the launcher, the other two are for X programs. Debian and
+terminal, the other two are for X programs. Debian and
 Ubuntu have no =xwayland-satellite=: without it X programs don't work, the
 rest does. p9wm also needs logind (any systemd distribution, or elogind) or a
 running =seatd=.

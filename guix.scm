@@ -1,5 +1,5 @@
 ;; Guix package for all of Plan9Linux, built from this checkout: p9wm, p9wl,
-;; p9way, p9mcp, p9msg, p9panel and p9run, with links to the tools of guix-tools.scm.
+;; p9way, p9mcp, p9msg, p9panel, p9menu and p9run, with links to the tools of guix-tools.scm.
 ;;   guix build -f guix.scm          build
 ;;   guix package -f guix.scm        install into your profile
 ;; For /net, mounts and namespaces alone, use guix-tools.scm instead.
@@ -55,7 +55,7 @@
           (lambda* (#:key import-path #:allow-other-keys)
             (with-directory-excursion (string-append "src/" import-path)
               (setenv "CGO_ENABLED" "0")
-              (invoke "go" "install" "-trimpath" "./cmd/p9mcp" "./cmd/p9msg" "./cmd/p9panel" "./cmd/p9settings" "./cmd/p9notify" "./cmd/p9session")
+              (invoke "go" "install" "-trimpath" "./cmd/p9mcp" "./cmd/p9msg" "./cmd/p9panel" "./cmd/p9menu" "./cmd/p9settings" "./cmd/p9notify" "./cmd/p9session")
               ;; p9wm: cgo, linking plan9port's libraries; KMS and
               ;; headless backends (nested is for development only).
               (let ((plan9 #$(file-append plan9port "/plan9")))
@@ -90,13 +90,12 @@
                 (("@PLAN9@") #$(file-append plan9port "/plan9"))
                 (("@FOOT@") #$foot)
                 (("@WLBIN@") (string-append #$(file-append foot "/bin") ":"
-                                            #$(file-append wmenu "/bin") ":"
                                             #$(file-append xwayland-satellite "/bin") ":"
                                             #$(file-append xorg-server-xwayland "/bin"))))
               (chmod run #o555)))))))
   (native-inputs (list pkg-config wayland wayland-protocols wlr-protocols))
   (inputs (list plan9linux-tools plan9port linux-pam pixman lua-5.4 libdrm mesa libseat libinput eudev libxkbcommon
-                wayland foot wmenu xwayland-satellite xorg-server-xwayland))
+                wayland foot xwayland-satellite xorg-server-xwayland))
   (home-page "https://example.invalid/plan9linux")
   (synopsis "Plan 9 namespaces and file servers on top of Linux")
   (description

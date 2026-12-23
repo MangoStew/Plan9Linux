@@ -45,7 +45,8 @@ local function look(set)
 	local w = warren.colors		-- the bar's and the launcher's
 	w.bg, w.raised, w.border, w.accent = c.bg, c.bg_alt, c.border, c.accent
 	w.fg, w.dim, w.urgent = c.fg, c.fg_dim, c.urgent
-	warren.bar = "-size 0x32 -margin 8,10,0,10 -radius 16 -pad 6 -font 'Iosevka Term' -fontsize 16 -bg " .. c.bg .. "a0"
+	warren.bar = "-size 0x32 -margin 8,10,0,10 -radius 16 -pad 6 -fontsize 16 -bg " .. c.bg .. "a0"
+	warren.font = "Iosevka Term"
 	warren.restyle()
 	local term = "foot -o colors-dark.alpha=0.74"
 	local function opt(k, v) if v then term = term .. " -o '" .. k .. "=" .. v .. "'" end end

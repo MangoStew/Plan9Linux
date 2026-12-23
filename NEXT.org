@@ -16,7 +16,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 | Per-window view of =/wm= (=p9wm -ns=, p9d relay) | done, mount tested as gunter; glenda reports errors (Open 2) |
 | Several monitors, hotplug, workspaces and layouts per monitor | done headless; KMS untried with two |
 | Each window as files: mouse, cons, consctl, kbd, cursor, draw/, window, winname; =/wm/screen=; attach =new= makes a window | done headless, on a kernel mount too; tty2 untried |
-| p9wl: Wayland programs under =p9wm -wl=; foot and wmenu in warren; labels start with "p9wl" | done headless and nested; on tty2 icecat got no clicks: fixed headless only, tty2 untried |
+| p9wl: Wayland programs under =p9wm -wl=; foot in warren; labels start with "p9wl" | done headless and nested; on tty2 icecat got no clicks: fixed headless only, tty2 untried |
 | p9mcp: an MCP server so Claude can see and drive p9wm | done; =.mcp.json= registers it |
 | =p9 import=, =p9d -listen= (dp9ik, TLS-PSK, exports): =/net=, =/wm=, files | done Linux to Linux, between two machines too (step 18); 9front untried |
 | =/wm/shm= (pictures in shared memory), SDL 3 and SDL 2 programs on it (=contrib/sdl/=), OpenGL without a copy in memory (read-back without a GPU) | done headless; tty2 untried |
@@ -38,12 +38,12 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 
 - [ ] 1. Try stage 2 on tty2 (needs you): warren is the default since
    2026-12-23 (dwl is gone; headless only, tty2 untried without the rice). super-return
-   foot, super-p wmenu (type =9term= or =acme= for Plan 9 ones), super-j/k focus, super-1..9 workspaces,
+   foot, super-p p9menu (type =9term= or =acme= for Plan 9 ones), super-j/k focus, super-1..9 workspaces,
    super-t/w/m/f layouts, super-shift-q quit; button 3 on the background: a menu.
-- [ ] 1b. warren's dark look on tty2 (needs you): without the rice, which has
-   colours of its own. Headless only, tty2 untried.
+- [X] 1b. warren without the rice on tty2: the user says it works (2026-12-23).
+- [ ] 1c. p9menu, the launcher, on tty2 (needs you): super-p, some letters, return. Headless only, tty2 untried.
 - [ ] 1a. What the rice's Quickshell shell had, on package =panel=: notifications
-   (p9notify's, and D-Bus's), volume, calendar, stats, a launcher (it is wmenu-run now). The
+   (p9notify's, and D-Bus's), volume, calendar, stats, icons in the launcher. The
    shell was removed 2026-12-23, last in commit 6ef9de6. Headless only, tty2 untried. warren's bar and its map on tty2 (needs you): it is on by default.
 - [ ] 2. =/wm= under glenda on tty2: the user got "file does not exist" /
    "permission denied" reading =winid= and writing =label= (2026-12-21).
@@ -207,6 +207,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step23-xfce.sh= | XFCE's programs on p9wm | 27 |
 | =step24-daily.sh= | scales, on the CPU and the GPU; idle and its lock | 49 |
 | =step25-rude.sh= | Wayland and devdraw clients that break the rules | 11 |
+| =step28-menu.sh= | p9menu, the launcher, by itself and warren's | 18 |
 | =step27-panel.sh= | panels, p9panel, warren's bar; the second half needs a GPU or llvmpipe | 85 |
 | =step26-any.sh= | =/srv/res=, =rcpu -h any=, =make -j= with it; run as step 9 | 11, without p9mountd 9 |
 
