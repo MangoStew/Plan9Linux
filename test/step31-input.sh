@@ -198,8 +198,8 @@ p9msg mouse 600 300 0; p9msg scroll 0 30
 check "the one that drags died: the mouse goes on" said a "scroll 0 30 source 0 notches 0 2"
 
 # keys, and what shows
-level() { waitfor "p9msg -r ui/\$(9p -a 'unix!$T/srv/wsys' ls ui | grep -v clone | tail -1)/draw | grep -qF '$1'"; }
-none() { waitfor '[ -z "$(9p -a "unix!$T/srv/wsys" ls ui | grep -v clone)" ]'; }
+level() { waitfor "p9msg -r ui/\$(9p -a 'unix!$T/srv/wsys' ls ui | grep '^[0-9]' | tail -1)/draw | grep -qF '$1'"; }
+none() { waitfor '[ -z "$(9p -a "unix!$T/srv/wsys" ls ui | grep "^[0-9]")" ]'; }
 p9msg rune 0xF024
 check "volume up"                t 'level "55%" && grep -q "set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+" $T/ran'
 p9msg rune 0xF023; p9msg rune 0xF023
@@ -221,14 +221,14 @@ waitfor 'p9msg -r notify/log'; bare=$(px 640 30)
 p9msg -w notify/send "make is done
 and all of its many tests have passed, which took so long that this text has to go on in another line"
 check "a notification shows"     t 'level "make is done" && waitfor "[ \$(px 640 30) != $bare ]"'
-check "in lines that fit"        t 'level "\"and all of its many" && [ $(p9msg -r ui/$(9p -a "unix!$T/srv/wsys" ls ui | grep -v clone | tail -1)/draw | grep -c ^text) -ge 3 ]'
+check "in lines that fit"        t 'level "\"and all of its many" && [ $(p9msg -r ui/$(9p -a "unix!$T/srv/wsys" ls ui | grep "^[0-9]" | tail -1)/draw | grep -c ^text) -ge 3 ]'
 p9msg -w notify/urgent "disk full"
 check "an urgent one, on top"    t 'level "disk full" && level "make is done"'
 p9msg mouse 640 30 0; p9msg mouse 640 30 1; p9msg mouse 640 30 0
-check "a click dismisses it"     t 'waitfor "! p9msg -w notify/ctl dismiss 2" && waitfor "! p9msg -r ui/\$(9p -a unix!$T/srv/wsys ls ui | grep -v clone | tail -1)/draw | grep -q \"disk full\""'
+check "a click dismisses it"     t 'waitfor "! p9msg -w notify/ctl dismiss 2" && waitfor "! p9msg -r ui/\$(9p -a unix!$T/srv/wsys ls ui | grep ^[0-9] | tail -1)/draw | grep -q \"disk full\""'
 check "the other goes by itself" t 'for i in 1 2 3; do none && break; done; none'
 p9msg reload; sleep 0.5; p9msg -w notify/send "after a reload"
-check "one of each after a reload" t 'level "after a reload" && [ $(9p -a "unix!$T/srv/wsys" ls ui | grep -vc clone) = 1 ]'
+check "one of each after a reload" t 'level "after a reload" && [ $(9p -a "unix!$T/srv/wsys" ls ui | grep -c "^[0-9]") = 1 ]'
 
 check "no complaints"            t '! grep -E "AddressSanitizer|runtime error|lua:|bad message|p9wl: from|protocol error|p9ui: " $T/log'
 p9msg quit; wait $P; P=

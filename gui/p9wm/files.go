@@ -29,6 +29,8 @@ import (
 //	         x y buttons msec, 49 bytes in all; x y are the window's.
 //	         write: "m x y" moves the pointer there, in the current window
 //	         (not when p9wm is nested); its record is read like any other
+//	         Of a program that shows pictures by shm the last record, when
+//	         the pointer leaves the window, is outside of it
 //	cons     write: it appears in the terminal in the window, if there is one.
 //	         read: what is typed: whole lines, or each key after rawon
 //	consctl  "rawon", "holdon" (reads of cons wait for "holdoff"), as long

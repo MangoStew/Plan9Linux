@@ -178,10 +178,13 @@ type Event struct {
 	Rune    rune
 }
 
-// Panel is one panel. Its methods are for one goroutine at a time.
+// Panel is one panel, or a window. Its methods are for one goroutine at a time.
 type Panel struct {
 	ID     int
-	Events <-chan Event // closed when the panel is gone
+	Events <-chan Event // closed when it is gone
+
+	dir   string        // panel/ID or win/ID
+	clone *client9p.Fid // a window's: it lasts as long as this
 
 	d    *Desk
 	ctl  *client9p.Fid
@@ -214,19 +217,63 @@ func (d *Desk) Panel(settings ...string) (*Panel, error) {
 	if p.ID, err = strconv.Atoi(strings.TrimSpace(string(buf[:n]))); err != nil {
 		return fail(err)
 	}
+	p.dir = fmt.Sprintf("panel/%d/", p.ID)
 	if err := p.Set(settings...); err != nil {
 		return fail(err)
 	}
-	mouse, err := d.open(p.file("mouse"), proto.OREAD)
+	if err := p.start(); err != nil {
+		return fail(err)
+	}
+	return p, nil
+}
+
+// Window makes an ordinary window, which the window manager puts where it
+// likes. It is used as a panel is; Set is for win/N/ctl, a message at a time.
+func (d *Desk) Window(title string) (*Panel, error) {
+	ctx := context.Background()
+	clone, err := d.open("clone", proto.OREAD)
+	if err != nil {
+		return nil, err
+	}
+	p := &Panel{d: d, clone: clone, quit: make(chan struct{})}
+	fail := func(err error) (*Panel, error) {
+		p.Close()
+		return nil, err
+	}
+	var buf [32]byte
+	n, err := clone.ReadAt(ctx, buf[:], 0)
 	if err != nil {
 		return fail(err)
 	}
-	kbd, err := d.open(p.file("kbd"), proto.OREAD)
-	if err != nil {
+	if p.ID, err = strconv.Atoi(strings.TrimSpace(string(buf[:n]))); err != nil {
 		return fail(err)
 	}
-	if p.shm, err = d.open(p.file("shm"), proto.ORDWR); err != nil {
+	p.dir = fmt.Sprintf("win/%d/", p.ID)
+	if err := d.Write(p.dir+"label", title); err != nil {
 		return fail(err)
+	}
+	if p.ctl, err = d.open(p.dir+"ctl", proto.OWRITE); err != nil {
+		return fail(err)
+	}
+	if err := p.start(); err != nil {
+		return fail(err)
+	}
+	return p, nil
+}
+
+// start begins with the events, and opens what pictures need.
+func (p *Panel) start() error {
+	ctx, d := context.Background(), p.d
+	mouse, err := d.open(p.File("mouse"), proto.OREAD)
+	if err != nil {
+		return err
+	}
+	kbd, err := d.open(p.File("kbd"), proto.OREAD)
+	if err != nil {
+		return err
+	}
+	if p.shm, err = d.open(p.File("shm"), proto.ORDWR); err != nil {
+		return err
 	}
 	ev := make(chan Event, 64)
 	p.Events = ev
@@ -283,10 +330,11 @@ func (d *Desk) Panel(settings ...string) (*Panel, error) {
 		wg.Wait()
 		close(ev)
 	}()
-	return p, nil
+	return nil
 }
 
-func (p *Panel) file(name string) string { return fmt.Sprintf("panel/%d/%s", p.ID, name) }
+// File is the name of one of its files, for Desk's Read, Write and Open.
+func (p *Panel) File(name string) string { return p.dir + name }
 func (p *Panel) stop()                   { p.once.Do(func() { close(p.quit) }) }
 
 // Set changes settings: all of these or, with an error, none.
@@ -304,7 +352,12 @@ func (p *Panel) Close() {
 	if p.shm != nil {
 		p.shm.Clunk()
 	}
-	p.ctl.Clunk()
+	if p.ctl != nil {
+		p.ctl.Clunk()
+	}
+	if p.clone != nil {
+		p.clone.Clunk()
+	}
 	p.drop()
 }
 
@@ -320,8 +373,53 @@ func (p *Panel) drop() {
 	}
 }
 
+// Resize asks for a window's inside to be w by h, in the middle of its
+// monitor. The window manager has the last word.
+func (p *Panel) Resize(w, h int) error {
+	s, err := p.d.Read(p.File("ctl"))
+	if err != nil {
+		return err
+	}
+	var r image.Rectangle
+	if _, err := fmt.Sscan(s, &r.Min.X, &r.Min.Y, &r.Max.X, &r.Max.Y); err != nil {
+		return err
+	}
+	iw, ih, err := p.size()
+	if err != nil {
+		return err
+	}
+	outs, err := p.d.Outputs()
+	if err != nil {
+		return err
+	}
+	mid := r.Min.Add(r.Max).Div(2)
+	for _, o := range outs {
+		if mid.In(o.Rect) {
+			mid = o.Rect.Min.Add(o.Rect.Max).Div(2)
+			break
+		}
+	}
+	w, h = w+r.Dx()-iw, h+r.Dy()-ih // the border
+	r.Min = mid.Sub(image.Pt(w/2, h/2))
+	return p.Set(fmt.Sprintf("resize %d %d %d %d", r.Min.X, r.Min.Y, r.Min.X+w, r.Min.Y+h))
+}
+
 func (p *Panel) size() (w, h int, err error) {
-	s, err := p.d.Read(p.file("ctl"))
+	if p.clone != nil { // ctl has the border too; shm's first record is the inside
+		f, err := p.d.open(p.File("shm"), proto.OREAD)
+		if err != nil {
+			return 0, 0, err
+		}
+		defer f.Forget()
+		var b [36]byte
+		n, err := f.ReadAt(context.Background(), b[:], 0)
+		if err != nil {
+			return 0, 0, err
+		}
+		_, err = fmt.Sscan(string(b[:n]), &w, &h)
+		return w, h, err
+	}
+	s, err := p.d.Read(p.File("ctl"))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -351,7 +449,7 @@ func (p *Panel) Canvas() (*Canvas, error) {
 			return nil, err
 		}
 		// it can't have our memory: another machine
-		if p.win, err = p.d.open(p.file("window"), proto.OWRITE); err != nil {
+		if p.win, err = p.d.open(p.File("window"), proto.OWRITE); err != nil {
 			return nil, err
 		}
 	}
@@ -372,6 +470,11 @@ func (p *Panel) share(w, h int) error {
 	m := fmt.Sprintf("buf %d %d %d %d %d", os.Getpid(), f.Fd(), w, h, 4*w)
 	if _, err := p.shm.WriteAt(context.Background(), []byte(m), 0); err != nil {
 		return err
+	}
+	if p.clone != nil {
+		if _, err := p.shm.WriteAt(context.Background(), []byte("alpha 1"), 0); err != nil {
+			return err
+		}
 	}
 	p.c = &Canvas{Pix: p.data, W: w, H: h}
 	return nil

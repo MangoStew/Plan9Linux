@@ -1,5 +1,5 @@
-// P9ui is for making parts of the desktop: menus, bars, popups. You say what
-// to draw, it draws.
+// P9ui is for making parts of the desktop: menus, bars, popups; and small
+// programs in windows. You say what to draw, it draws.
 //
 //	p9ui menu.lua [ARGS]    run a script
 //	p9ui :power             one that is built in: lock, log out, shut down
@@ -16,6 +16,8 @@
 //	end
 //	function p.click() quit() end
 //
+// window{ title = "Hello" } in place of panel makes that an ordinary window.
+//
 // The files, which any program can use:
 //
 //	ui/clone      opening it makes a canvas: a panel, there as long as this
@@ -23,6 +25,9 @@
 //	ui/N/ctl      p9wm's settings for a panel (gui/p9wm/panel.go): layer, anchor,
 //	              size, margin, reserve, output, keyboard, input; or hide,
 //	              show, delete. Read: its size, the scale, the settings
+//	ui/window     the same, for an ordinary window. Its ctl has only label
+//	              TEXT; size W H, to float; full 0|1, current, top, bottom,
+//	              hide, unhide, show and delete
 //	ui/N/draw     write a picture, a command a line. It is shown when the
 //	              file closes, or at a line "show", in place of the last.
 //	              Read: the picture there is
@@ -48,6 +53,7 @@
 //	enter NAME, leave NAME      the pointer
 //	wheel NAME up|down
 //	away                        a press outside, if it has the keyboard
+//	focus 1, focus 0            a window has the keyboard, or not
 //
 // NAME is - where there is none. With /wm mounted:
 //

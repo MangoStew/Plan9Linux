@@ -129,9 +129,9 @@ func run(file string, args []string) error {
 
 var bg = context.Background()
 
-// server starts p9ui's server if none is there.
-func (h *host) server() (*client9p.Fid, error) {
-	f, err := h.desk.Open("ui/clone", proto.ORDWR)
+// server opens name, and starts p9ui's server if none is there.
+func (h *host) server(name string) (*client9p.Fid, error) {
+	f, err := h.desk.Open("ui/"+name, proto.ORDWR)
 	if err == nil {
 		return f, nil
 	}
@@ -151,16 +151,16 @@ func (h *host) server() (*client9p.Fid, error) {
 	go c.Wait()
 	for range 100 {
 		time.Sleep(20 * time.Millisecond)
-		if f, err = h.desk.Open("ui/clone", proto.ORDWR); err == nil {
+		if f, err = h.desk.Open("ui/"+name, proto.ORDWR); err == nil {
 			return f, nil
 		}
 	}
 	return nil, fmt.Errorf("no /wm/ui: %w", err)
 }
 
-// clone(settings): a new canvas's number.
+// clone(settings, file): a new canvas's number. file is clone or window.
 func (h *host) clone(L *lua.LState) (int, error) {
-	f, err := h.server()
+	f, err := h.server(L.CheckString(2))
 	if err != nil {
 		return 0, err
 	}

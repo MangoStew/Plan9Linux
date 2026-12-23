@@ -956,3 +956,12 @@ Costs are of one core of two; 60 Hz animations in a private headless p9wm at
   CatmullRom, which has a 100 MB copy in floating point. Now 1.4 s from p9wm's start, and 22 MB: =panel/shrink.go= takes
   means straight from the JPEG's planes, a row at a time, for what gets 1.5 times smaller or more, and
   =:pines= is 2560 wide.
+
+** p9ui's windows (headless only, tty2 untried)
+
+- They are =/wm/ui/window= beside =clone=: the drawing, events and Lua are the same, only =ctl= differs. A size is a
+  =resize= by the program, which warren takes to mean that it floats; without one it is tiled.
+- p9wm told only panels when the pointer left them, so a button stayed lit. Now windows with pictures from
+  =shm= hear it too. The place in that record isn't clamped to the window, as all others are: leaving at the
+  top left looked like being at 0 0.
+- A window can go while its script is drawing in it. That write isn't an error then; =event= ends, and says so.

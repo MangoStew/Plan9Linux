@@ -15,7 +15,7 @@ t() { eval "$1"; }
 waitfor() { for i in $(seq 60); do eval "$1" >/dev/null 2>&1 && return 0; sleep 0.05; done; return 1; }
 check() { d=$1; shift; if out=$("$@" 2>&1); then pass=$((pass+1)); echo "PASS $d"; else fail=$((fail+1)); echo "FAIL $d: $out"; fi; }
 W="9p -a unix!$T/srv/wsys"
-all() { $W ls ui | grep -v clone; }
+all() { $W ls ui | grep '^[0-9]'; }
 px() { p9msg -r screen | python3 -c "
 import sys; d = sys.stdin.buffer.read(); w = int(d[36:48]); o = 60 + 4*($2*w + $1); print('%02x%02x%02x' % (d[o+2], d[o+1], d[o]))"; }
 is() { waitfor "[ \"\$(px $1 $2)\" = $3 ]" || { px $1 $2; return 1; }; }
@@ -131,6 +131,69 @@ mouse 220 220; check "but the same to the script" said "click	it	10	10	1"
 p9msg key q; gone; p9msg -w scale $(p9msg -r scale | awk '{print $1, 1}')
 echo 'local p = panel{ size = {9, 9} } function p.draw(c) c:rect(1, 2, 3) end' >"$T/b.lua"
 check "so does a bad drawing"   t '! p9ui "$T/b.lua" 2>"$T/err" && gone && [ -s "$T/err" ]'
+
+# windows
+wins() { $W ls win; }
+none() { waitfor '[ -z "$(wins)" ]'; }
+cat >"$T/w.lua" <<'E'
+local p = window{ title = arg[1], size = arg[2] and { 200, 100 }, color = "000080" }
+function p.draw(c) c:rect(0, 0, 50, 50, { color = p.over and "00ff00" or "ff0000", click = "it" }) end
+function p.enter() p:redraw() end
+p.leave = p.enter
+function p.focus(on) print("focus", on, p.focused) p:redraw() end
+function p.click(name, x, y, b) print("click", name, x, y, b) end
+function p.closed() print "closed" end
+function p.key(k)
+	print("key " .. k, p.w, p.h)
+	if k == "c" then p:close() end
+	if k == "t" then p:set{ title = "New  name" } end
+	if k == "f" then p:set{ full = true } end
+	if k == "s" then p:set{ size = { 200, 100 } } end
+	if k == "b" then p:set{ size = { 0, 100 } } end
+	if k == "w" then window{ title = "second" } end
+end
+E
+at() { p9msg -r win/$w/ctl | awk "{print \$$1}"; }
+(p9ui "$T/w.lua" one >"$T/ev" 2>"$T/err"; echo $? >"$T/status") & Q=$!
+check "a window: tiled, its color" t 'is 400 300 000080 && [ "$(wins | wc -l)" = 1 ]'
+w=$(wins); x=$(at 1) y=$(at 2)
+check "its label"               t '[ "$(p9msg -r win/$w/label)" = one ]'
+check "it has the keyboard"     said "focus	true	true"
+check "what is drawn"           is $((x+10)) $((y+10)) ff0000
+p9msg mouse $((x+12)) $((y+12)) 0; check "the pointer in it" is $((x+10)) $((y+10)) 00ff00
+p9msg mouse 1 1 0; check "and out of the window" is $((x+10)) $((y+10)) ff0000
+mouse $((x+12)) $((y+12)); check "a click" waitfor 'grep -q "^click	it	1[0-9]	1[0-9]	1$" "$T/ev"'
+p9msg mouse 1 1 0
+p9msg key t; check "another title" waitfor '[ "$(p9msg -r win/$w/label)" = "New  name" ]'
+p9msg key s; check "a size: it floats, in the middle" t 'is 305 255 ff0000 && is 495 345 000080 && is 290 300 $bare'
+p9msg key x; check "and knows it" said "key x	200	100"
+p9msg key f; check "full"       t 'is 799 599 000080 && is 0 599 000080'
+p9msg key w; check "a second one" waitfor '[ "$(wins | wc -l)" = 2 ]'
+check "and the first hasn't the keyboard" said "focus	false	false"
+for i in $(wins); do [ $i = $w ] || p9msg -w win/$i/ctl delete; done
+check "closed, the script goes on" t 'waitfor "[ \"\$(wins)\" = $w ]" && kill -0 $Q'
+p9msg -w win/$w/ctl delete
+check "the last one, by the user: it ends well" t 'none && waitfor "grep -qx 0 $T/status" && said closed && [ ! -s "$T/err" ]'
+p9ui "$T/w.lua" two float >"$T/ev" 2>"$T/err" & Q=$!
+check "a size at once"          t 'is 305 255 ff0000 && is 495 345 000080 && is 290 300 $bare'
+p9msg key c; check "p:close()"  t 'none && waitfor "! kill -0 $Q" && said closed'
+p9ui "$T/w.lua" two >"$T/ev" 2>"$T/err" & Q=$!
+waitfor '[ -n "$(wins)" ]'; w=$(wins); is 400 300 000080
+check "no panel's settings"     t '! p9msg -w ui/$w/ctl layer top && ! p9msg -w ui/$w/ctl size 5'
+p9msg key b; check "a bad size ends it" t 'none && waitfor "grep -q \"size W H\" $T/err"'
+for i in 1 2 3 4 5 6; do p9ui "$T/w.lua" $i >/dev/null 2>>"$T/errs" & done
+waitfor '[ "$(wins | wc -l)" = 6 ]'; sleep 0.3
+for i in $(wins); do p9msg -w win/$i/ctl delete; done
+check "six closed at once: no errors" t 'none && gone && sleep 0.3 && [ ! -s "$T/errs" ] || { cat "$T/errs"; false; }'
+p9msg -w scale $(p9msg -r scale | awk '{print $1, 2}')
+p9ui "$T/w.lua" two float >"$T/ev" 2>"$T/err" &
+check "scale 2: twice as large"  t 'is 210 210 ff0000 && is 590 390 000080 && is 190 300 $bare'
+for i in $(wins); do p9msg -w win/$i/ctl delete; done; none
+p9msg -w scale $(p9msg -r scale | awk '{print $1, 1}')
+p9ui gui/examples/calc.lua 2>"$T/err" & waitfor '[ -n "$(wins)" ]'; w=$(wins); waitfor 'p9msg -r ui/$w/draw | grep -q rect'
+p9msg key '12*(3+4)'; p9msg rune 0x0A
+check "the calculator: 84"      waitfor 'p9msg -r ui/$w/draw | grep -q "^text.*\"84\""'
+p9msg -w win/$w/ctl delete; none
 
 # the power menu, which starts the server too
 pw() { p9msg rune 0x50 9; is 124 300 336b78; }

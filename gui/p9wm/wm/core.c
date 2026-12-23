@@ -188,6 +188,7 @@ static Win *cur;		/* current (focused) window */
 static Win **panels;		/* oldest first */
 static int npanel;
 static Win *hover;		/* the panel the pointer is in */
+static Win *inwin;		/* the window with pictures (shm) it was in */
 static Win *clickedpan;		/* the panel with Kbdclick that has the keyboard */
 
 static Memimage *back;		/* what the output shows */
@@ -2879,6 +2880,8 @@ delwin(Win *w)
 		}
 	if(hover == w)
 		hover = nil;
+	if(inwin == w)
+		inwin = nil;
 	if(clickedpan == w)
 		clickedpan = nil;
 	damagewin(w->r);
@@ -4211,6 +4214,7 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 	int down, ob, id, hit;
 	Win *w;
 	Ext *over;
+	Conn *c;
 	Rectangle r;
 	char *where, buf[64];
 
@@ -4230,6 +4234,15 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 	down = b & ~ob & 7;	/* newly pressed real buttons */
 
 	w = ui.state == Idle ? panelat(p) : ui.state == Panelgrab ? ui.w : nil;
+	if(inwin && ui.state == Idle && (w || !ptinrect(p, content(inwin)))){
+		if((c = top(inwin)) != nil){	/* it left: say so with where it is, not the nearest edge */
+			r = c->c.mouserect;
+			c->c.mouserect = Rect(-2*Maxdim, -2*Maxdim, 2*Maxdim, 2*Maxdim);
+			tomouse(inwin, p, 0, ms);
+			c->c.mouserect = r;
+		}
+		inwin = nil;
+	}
 	if(w){
 		if(extmouse)
 			extmouseto(nil, p, b, ms);
@@ -4283,8 +4296,11 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 	switch(ui.state){
 	case Idle:
 		if(!down){	/* motion, release, wheel: the current window */
-			if(cur && ptinrect(p, content(cur)))
+			if(cur && ptinrect(p, content(cur))){
 				tomouse(cur, p, b, ms);
+				if(top(cur) && top(cur)->shm)
+					inwin = cur;
+			}
 			break;
 		}
 		w = winat(p);

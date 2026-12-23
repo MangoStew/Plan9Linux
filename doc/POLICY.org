@@ -129,6 +129,9 @@ function p.click() quit() end
 function p.key(k) if k == "escape" then quit() end end
 #+end_src
 
+=window{ title = "Hello" }= in place of =panel{...}= makes it an ordinary window: tiled, or floating if it has
+a =size=. =p.focus(on)= says when it has the keyboard. =gui/examples/calc.lua= is a calculator.
+
 =p9ui -lib= prints all there is to call. =p9ui :power= is a script too (=gui/panel/p9ui/power.lua=): lock,
 log out, suspend, restart, shut down; warren's super-shift-p. Without logind the last three
 are by sudo, which has to allow it: see the top of that file. Below it are files, =/wm/ui=, for any

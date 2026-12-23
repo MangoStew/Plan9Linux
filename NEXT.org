@@ -45,8 +45,8 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 - [ ] 1f. warren with p9session and p9settings, on tty2 (needs you): =p9msg -w settings/colors accent=5891d5=,
    the lock after 10 idle minutes. They were the rice's until 2026-12-23. Headless only, tty2 untried.
 - [ ] 1d. p9ui, Lua for the desktop, on tty2 (needs you): super-shift-p, arrows, return, a click; then a
-   script of yours (=doc/POLICY.org=). Headless only, tty2 untried. Missing: windows (panels only), pixels from
-   memory, gradients, SVG files.
+   script of yours (=doc/POLICY.org=). Headless only, tty2 untried. Its windows (=window{}=, =gui/examples/calc.lua=) too.
+   Missing: pixels from memory, gradients, SVG files.
 - [ ] 1c. p9menu, the launcher, on tty2 (needs you): super-p, some letters, return. Headless only, tty2 untried.
 - [ ] 1e. The laptop's input, on tty2 (needs you). Headless only, tty2 untried; what =kms.c= asks of
    libinput no script covers. To try:
@@ -235,7 +235,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step30-desk.sh= | =p9wm -b win=, p9desk: picture, input, keys, snarf, sound, its end; run as step 9 | 34 |
 | =step27-panel.sh= | panels, p9panel, warren's bar; the second half needs a GPU or llvmpipe | 87 |
 | =step28-menu.sh= | p9menu, the launcher, by itself and warren's | 18 |
-| =step29-ui.sh= | p9ui: its files from the shell, scripts, the power menu | 43 |
+| =step29-ui.sh= | p9ui: its files from the shell, scripts, windows, the power menu | 65 |
 | =step31-input.sh= | scrolling, swipes, =/wm/input=, volume keys, notifications on the screen, primary selection, drag and drop | 59 |
 
 * tty2 setup

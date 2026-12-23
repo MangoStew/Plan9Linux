@@ -43,6 +43,7 @@ it doesn't move.
   =gui/panel/p9panel=: for scripts, and warren's bar. =gui/panel/p9menu=: the launcher.
 - =gui/panel/p9ui=: =/wm/ui=. =serve.go= the files, =list.go= the drawing commands, =path.go= outlines and
   strokes, =script.go= and =ui.lua= the Lua side, a client of those files; =power.lua= the power menu, =osd.lua= notifications and levels.
+  A window is =panel.Desk.Window=: the same type as a panel, from =/wm/clone=.
 - =vendor/=: golang.org/x/image and what it needs, gopher-lua (Lua 5.1 in Go, for p9ui) (=go mod vendor=); guix-tools.scm leaves it out.
 - =gui/p9wm/wm/ext.c=: the socket to p9wl (=$NAMESPACE/p9wm.wl=) and its messages;
   =core.c= "p9wl's surfaces" shows them (=Ext=: window or overlay).

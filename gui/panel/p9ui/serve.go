@@ -22,11 +22,12 @@ import (
 
 // server is /wm/ui.
 type server struct {
-	*srv9p.StaticDir // clone
+	*srv9p.StaticDir // clone, window
 	desk             *panel.Desk
 	art              art
 	mu               sync.Mutex
 	all              map[int]*canvas
+	focus            int // the window that has the keyboard
 }
 
 func serve() error {
@@ -43,14 +44,29 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	desk, err := panel.Dial(nil)
-	if err != nil {
+	s := &server{all: map[int]*canvas{}}
+	if s.desk, err = panel.Dial(s.told); err != nil {
 		return err
 	}
-	s := &server{desk: desk, all: map[int]*canvas{}}
-	s.StaticDir = srv9p.NewDir("/", 0500, &srv9p.OpenFile{Name: "clone", Perm: 0600, New: s.clone})
+	s.StaticDir = srv9p.NewDir("/", 0500,
+		&srv9p.OpenFile{Name: "clone", Perm: 0600, New: func(context.Context, uint8) (srv9p.Handle, error) { return s.clone(false) }},
+		&srv9p.OpenFile{Name: "window", Perm: 0600, New: func(context.Context, uint8) (srv9p.Handle, error) { return s.clone(true) }})
 	// panels cover all and take the keyboard: not for any program
 	return wmsrv.Serve(w, "ui", s, nil)
+}
+
+// told is given p9wm's events: which window has the keyboard.
+func (s *server) told(line string) {
+	var id int
+	if n, _ := fmt.Sscanf(line, "focus %d", &id); n != 1 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.focus = id
+	for _, c := range s.all {
+		c.focus()
+	}
 }
 
 func (s *server) Walk(name string) (srv9p.Node, error) {
@@ -81,12 +97,14 @@ func (s *server) List() ([]srv9p.Node, error) {
 	return l, err
 }
 
-// canvas is one panel, and what is drawn in it.
+// canvas is one panel, or window, and what is drawn in it.
 type canvas struct {
-	s   *server
-	id  int
-	dir srv9p.Node
-	ev  events
+	s       *server
+	id      int
+	window  bool
+	focused bool // guarded by s.mu
+	dir     srv9p.Node
+	ev      events
 
 	mu    sync.Mutex // for all below, and p's methods
 	p     *panel.Panel
@@ -102,12 +120,27 @@ type canvas struct {
 	begun bool   // that was in here
 }
 
-func (s *server) clone(context.Context, uint8) (srv9p.Handle, error) {
-	p, err := s.desk.Panel("size 1 1")
+// focus tells a window whether it has the keyboard, if that is new. With
+// s.mu held.
+func (c *canvas) focus() {
+	if on := c.id == c.s.focus; c.window && on != c.focused {
+		c.focused = on
+		c.ev.send(map[bool]string{true: "focus 1", false: "focus 0"}[on])
+	}
+}
+
+func (s *server) clone(window bool) (srv9p.Handle, error) {
+	var p *panel.Panel
+	var err error
+	if window {
+		p, err = s.desk.Window("p9ui")
+	} else {
+		p, err = s.desk.Panel("size 1 1")
+	}
 	if err != nil {
 		return nil, err
 	}
-	c := &canvas{s: s, id: p.ID, p: p, k: 1, ev: events{wake: make(chan struct{})}}
+	c := &canvas{s: s, id: p.ID, window: window, p: p, k: 1, ev: events{wake: make(chan struct{})}}
 	if err := c.scale(""); err != nil {
 		p.Close()
 		return nil, err
@@ -120,6 +153,7 @@ func (s *server) clone(context.Context, uint8) (srv9p.Handle, error) {
 		}})
 	s.mu.Lock()
 	s.all[c.id] = c
+	c.focus()
 	s.mu.Unlock()
 	go c.run()
 	return &cloneHandle{c: c}, nil
@@ -158,7 +192,7 @@ func (c *canvas) scale(name string) error {
 	}
 	var at image.Point
 	if name == "" {
-		s, err := c.s.desk.Read(fmt.Sprintf("panel/%d/ctl", c.id))
+		s, err := c.s.desk.Read(c.p.File("ctl"))
 		if err != nil {
 			return err
 		}
@@ -221,6 +255,9 @@ func (c *canvas) pixels(l string) (string, error) {
 func (c *canvas) ctl(m string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.window {
+		return c.winctl(m)
+	}
 	switch m = strings.TrimSpace(m); m {
 	case "":
 		return nil
@@ -257,16 +294,55 @@ func (c *canvas) ctl(m string) error {
 	return c.show()
 }
 
+// winctl is ctl for a window, whose place is the window manager's to choose.
+func (c *canvas) winctl(m string) error {
+	for l := range strings.Lines(m) {
+		cmd, rest, _ := strings.Cut(strings.TrimSpace(l), " ")
+		rest = strings.TrimSpace(rest)
+		var err error
+		switch cmd {
+		case "":
+		case "label":
+			if err = c.s.desk.Write(c.p.File("label"), rest); err == nil {
+				c.set = []string{"label " + rest}
+			}
+		case "size":
+			var px string
+			if px, err = c.pixels(cmd + " " + rest); err != nil {
+				break
+			}
+			var w, h int
+			if n, _ := fmt.Sscanf(px, "size %d %d", &w, &h); n != 2 || w < 1 || h < 1 {
+				return errors.New("want size W H")
+			}
+			err = c.p.Resize(w, h)
+		case "full", "current", "top", "bottom", "hide", "unhide", "show", "delete":
+			err = c.p.Set(strings.TrimSpace(cmd + " " + rest))
+		default:
+			err = fmt.Errorf("no setting %q for a window", cmd)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // show draws the picture. With mu held.
 func (c *canvas) show() error {
 	if c.text == "" {
 		return nil
 	}
 	v, err := c.p.Canvas()
-	if err != nil {
-		return err
+	if err == nil {
+		err = errors.Join(c.s.art.paint(v, c.ops, c.k), c.p.Show())
 	}
-	return errors.Join(c.s.art.paint(v, c.ops, c.k), c.p.Show())
+	if err != nil {
+		if _, e := c.s.desk.Read(c.p.File("ctl")); e != nil {
+			return nil // it was closed just now; event says so
+		}
+	}
+	return err
 }
 
 // run turns the panel's events into ours, until it is gone.
@@ -275,9 +351,12 @@ func (c *canvas) run() {
 		c.mu.Lock()
 		switch e.Kind {
 		case panel.Resize:
+			if c.window { // perhaps on another monitor
+				c.scale("")
+			}
 			v, err := c.p.Canvas()
 			if err == nil {
-				if s := c.size(v); s != "size 1 1" || c.text != "" {
+				if s := c.size(v); s != "size 1 1" || c.text != "" || c.window {
 					c.ev.send(s)
 				}
 				err = c.show()

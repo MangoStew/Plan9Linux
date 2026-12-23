@@ -2,6 +2,7 @@
 -- (os, io, string...), and:
 --
 --	p = panel{ size = {W, H}, ... }		something on the screen
+--	p = window{ title = "Name", ... }	an ordinary window: see below
 --	quit()			end the script
 --	after(ms, fn), every(ms, fn)	call fn later; cancel(what they returned)
 --	spawn(command)		run it, without waiting
@@ -33,6 +34,16 @@
 --	function p.wheel(name, way)		"up", "down"
 --	function p.away()			a click elsewhere
 --	function p.closed()
+--
+-- A window has the same functions, and
+--	function p.focus(on)	it has the keys now, or hasn't
+-- but not p.away. Its settings, and p:set{...} later:
+--	title = "Name"
+--	size = {W, H}		to float, this large; else it is tiled as others are
+--	full = true		the whole monitor (p:set)
+--	color = theme.bg	behind what you draw; false: nothing
+-- When it is closed, by you or by the user, the script goes on without; it
+-- ends if that was all it had.
 
 local sys = ...
 
@@ -143,16 +154,47 @@ local function settings(t)
 	return table.concat(l, "\n")
 end
 
-function panel(t)
-	assert(type(t) == "table" and t.size, "panel{ size = {W, H} }")
-	if not t.layer then t.layer = "overlay" end
-	local p = setmetatable({ w = t.size[1], h = t.size[2] }, { __index = methods })
-	p.id = sys.clone(settings(t))
+local function make(p, lines, kind)
+	setmetatable(p, { __index = methods })
+	p.id = sys.clone(lines, kind)
 	panels[p.id] = p
 	return p
 end
 
-function methods:set(t) sys.write("ui/" .. self.id .. "/ctl", settings(t)) end
+function panel(t)
+	assert(type(t) == "table" and t.size, "panel{ size = {W, H} }")
+	if not t.layer then t.layer = "overlay" end
+	return make({ w = t.size[1], h = t.size[2] }, settings(t), "clone")
+end
+
+local function winsettings(t)
+	local l = {}
+	if t.title then l[#l + 1] = "label " .. t.title:gsub("[\r\n]", " ") end
+	if t.size then l[#l + 1] = "size " .. table.concat(t.size, " ") end
+	if t.full ~= nil then l[#l + 1] = "full " .. (t.full and 1 or 0) end
+	return table.concat(l, "\n")
+end
+
+function window(t)
+	t = t or {}
+	t.title = t.title or arg[0]:match("([^/]*)$"):gsub("%.lua$", "")
+	local color = t.color
+	if color == nil then color = theme.bg end
+	return make({ w = 0, h = 0, window = true, color = color }, winsettings(t), "window")
+end
+
+function methods:set(t)
+	if self.window and t.color ~= nil then
+		self.color = t.color
+		self:redraw()
+	end
+	local l = (self.window and winsettings or settings)(t)
+	if l == "" or not panels[self.id] then return end
+	local file = "ui/" .. self.id .. "/ctl"
+	local ok, err = pcall(sys.write, file, l)
+	-- if it was closed just now, "gone" is on its way
+	if not ok and pcall(sys.read, file) then error(err, 2) end
+end
 function methods:redraw() if self.sized then self.dirty = true end end
 function methods:close()
 	if not panels[self.id] then return end
@@ -209,6 +251,9 @@ local function event(p, line)
 		if p[what] then p[what](rest) end
 	elseif what == "wheel" then
 		if p.wheel then p.wheel(rest:match("(%S+) (%S+)")) end
+	elseif what == "focus" then
+		p.focused = rest == "1"
+		if p.focus then p.focus(p.focused) end
 	elseif what == "away" then
 		if p.away then p.away() end
 	elseif p[what] then	-- click, press, release, drag
@@ -224,6 +269,7 @@ return function(from, line)
 			if p.dirty then
 				p.dirty = false
 				local c = setmetatable({}, canvas)
+				if p.window and p.color then c:rect(0, 0, p.w, p.h, { color = p.color }) end
 				if p.draw then p.draw(c) end
 				c[#c + 1] = ""
 				sys.picture(id, table.concat(c, "\n"))
