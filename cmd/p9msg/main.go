@@ -3,6 +3,7 @@
 //	p9msg MESSAGE...	write to ctl: p9msg do view 3
 //	p9msg -r FILE		print a file of the tree: status, outputs, win/3/label
 //	p9msg -f FILE		the same, as it comes, for ever: event
+//	p9msg -w FILE TEXT...	write to a file: settings/colors accent=5891d5
 //
 // It uses the full tree, $P9SRV/wsys.
 package main
@@ -36,9 +37,10 @@ func main() {
 	log.SetPrefix("p9msg: ")
 	read := flag.String("r", "", "print this `file`")
 	follow := flag.String("f", "", "print this `file` as it grows")
+	write := flag.String("w", "ctl", "write to this `file`")
 	flag.Parse()
 	if (*read == "" && *follow == "") == (flag.NArg() == 0) {
-		log.Fatal("usage: p9msg MESSAGE... | -r FILE | -f FILE")
+		log.Fatal("usage: p9msg MESSAGE... | -r FILE | -f FILE | -w FILE TEXT...")
 	}
 	nc, err := net.Dial("unix", filepath.Join(srvDir(), "wsys"))
 	if err != nil {
@@ -54,7 +56,7 @@ func main() {
 	}
 	ctx := context.Background()
 	if *read == "" && *follow == "" {
-		f, err := root.OpenPath(ctx, "ctl", proto.OWRITE)
+		f, err := root.OpenPath(ctx, *write, proto.OWRITE)
 		if err == nil {
 			_, err = f.WriteAt(ctx, []byte(strings.Join(flag.Args(), " ")), 0)
 		}

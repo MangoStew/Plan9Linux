@@ -1,0 +1,280 @@
+// P9session keeps the programs of a p9wm desktop running, and locks and ends
+// it. Its files are p9wm's /wm/session (cmd/p9wm/services.go):
+//
+//	ctl        lock | logout | restart NAME | stop NAME | start NAME
+//	state      locked or unlocked
+//	event      read: the state, then each change of it
+//	programs   what it runs, a line each: NAME running|stopped|ended PID
+//
+//	p9msg -w session/ctl lock
+//
+// A program in a window of its own namespace (p9wm -ns) has state and event
+// only.
+//
+//	p9session [COMMAND...]
+//
+// Each COMMAND, and each line of ~/.config/p9wm/session/run, is a shell
+// command, whose name is its first word's last part. One that fails is
+// started again; one that exits with 0 is done. They end with p9wm.
+//
+// It is p9wm that locks the screen (cmd/p9wm/lock.go), so nothing that
+// happens to p9session, or to what it runs, unlocks it.
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"plan9linux/srv9p"
+	"plan9linux/wmsrv"
+)
+
+type program struct {
+	name, cmd string
+	want      bool
+	pid       int           // 0: not running
+	wake      chan struct{} // want changed, or a restart is asked for
+}
+
+type session struct {
+	wm     *wmsrv.WM
+	events wmsrv.Events
+
+	mu     sync.Mutex
+	locked bool
+	ending bool
+	progs  []*program
+	left   sync.WaitGroup
+}
+
+func (s *session) state() string { // with mu held
+	if s.locked {
+		return "locked"
+	}
+	return "unlocked"
+}
+
+// told is a line of p9wm's event.
+func (s *session) told(line string) {
+	switch {
+	case line == "locked 1", line == "locked 0":
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.locked = line == "locked 1"
+		s.events.Send(s.state())
+	case strings.HasPrefix(line, "nolock "): // the lock key: nobody else to tell
+		go s.complain(strings.TrimPrefix(line, "nolock "))
+	}
+}
+
+func (s *session) complain(m string) {
+	log.Print(m)
+	if err := s.wm.Write("notify/urgent", m); err != nil {
+		log.Printf("notify: %v", err)
+	}
+}
+
+func (s *session) ctl(m string) error {
+	f := strings.Fields(m)
+	switch {
+	case len(f) == 1 && f[0] == "lock":
+		return s.wm.Ctl("lock")
+	case len(f) == 1 && f[0] == "logout":
+		// p9run looks for it, to end the login too
+		os.WriteFile(filepath.Join(wmsrv.SrvDir(), "logout"), nil, 0600)
+		return s.wm.Ctl("quit")
+	case len(f) == 2 && (f[0] == "start" || f[0] == "stop" || f[0] == "restart"):
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		i := slices.IndexFunc(s.progs, func(p *program) bool { return p.name == f[1] })
+		if i < 0 {
+			return errors.New("no such program")
+		}
+		p := s.progs[i]
+		p.want = f[0] != "stop"
+		if p.pid != 0 && f[0] != "start" {
+			syscall.Kill(-p.pid, syscall.SIGTERM)
+		}
+		select {
+		case p.wake <- struct{}{}:
+		default:
+		}
+		return nil
+	}
+	return errors.New("want lock, logout, or start, stop or restart and a program")
+}
+
+func (s *session) programs() (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var b strings.Builder
+	for _, p := range s.progs {
+		switch {
+		case p.pid != 0:
+			fmt.Fprintf(&b, "%s running %d\n", p.name, p.pid)
+		case p.want:
+			fmt.Fprintf(&b, "%s ended\n", p.name)
+		default:
+			fmt.Fprintf(&b, "%s stopped\n", p.name)
+		}
+	}
+	return b.String(), nil
+}
+
+func (s *session) add(cmd string) {
+	f := strings.Fields(cmd)
+	if len(f) == 0 {
+		return
+	}
+	base := filepath.Base(f[0])
+	name := base
+	for n := 2; slices.ContainsFunc(s.progs, func(p *program) bool { return p.name == name }); n++ {
+		name = fmt.Sprintf("%s.%d", base, n)
+	}
+	s.progs = append(s.progs, &program{name: name, cmd: cmd, want: true, wake: make(chan struct{}, 1)})
+}
+
+// keep runs p for as long as it is wanted.
+func (s *session) keep(p *program) {
+	defer s.left.Done()
+	runtime.LockOSThread() // Pdeathsig is about the thread
+	again := time.Second
+	for {
+		c := exec.Command("sh", "-c", "exec "+p.cmd)
+		c.Stdout, c.Stderr = os.Stderr, os.Stderr
+		c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
+		var err error
+		s.mu.Lock()
+		if s.ending {
+			s.mu.Unlock()
+			return
+		}
+		run := p.want
+		if run {
+			if err = c.Start(); err == nil {
+				p.pid = c.Process.Pid
+			}
+		}
+		s.mu.Unlock()
+		t0 := time.Now()
+		if run && err == nil {
+			err = c.Wait()
+			s.mu.Lock()
+			p.pid = 0
+			s.mu.Unlock()
+		}
+		var wait <-chan time.Time // nil: until it is asked for
+		s.mu.Lock()
+		run = run && p.want && !s.ending
+		s.mu.Unlock()
+		if run && err != nil {
+			if time.Since(t0) > time.Minute {
+				again = time.Second
+			}
+			log.Printf("%s: %v; again in %v", p.name, err, again)
+			wait = time.After(again)
+			again = min(2*again, time.Minute)
+		}
+		select {
+		case <-p.wake:
+			again = time.Second
+		case <-wait:
+		}
+	}
+}
+
+// end stops them all.
+func (s *session) end() {
+	s.mu.Lock()
+	s.ending = true
+	for _, p := range s.progs {
+		if p.pid != 0 {
+			syscall.Kill(-p.pid, syscall.SIGTERM)
+		}
+		select {
+		case p.wake <- struct{}{}:
+		default:
+		}
+	}
+	s.mu.Unlock()
+	gone := make(chan struct{})
+	go func() { s.left.Wait(); close(gone) }()
+	select {
+	case <-gone:
+	case <-time.After(3 * time.Second):
+	}
+}
+
+func (s *session) own() {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return
+	}
+	f, err := os.Open(filepath.Join(dir, "p9wm", "session", "run"))
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	for sc := bufio.NewScanner(f); sc.Scan(); {
+		if l := strings.TrimSpace(sc.Text()); !strings.HasPrefix(l, "#") {
+			s.add(l)
+		}
+	}
+}
+
+func main() {
+	log.SetFlags(0)
+	log.SetPrefix("p9session: ")
+	s := &session{}
+	w, err := wmsrv.Dial(s.told)
+	if err != nil {
+		log.Fatalf("no p9wm here: %v", err)
+	}
+	s.wm = w
+	if l, err := w.Read("locked"); err == nil && strings.TrimSpace(l) == "1" {
+		s.told("locked 1")
+	}
+	for _, c := range os.Args[1:] {
+		s.add(c)
+	}
+	s.own()
+
+	files := func() []srv9p.Node {
+		return []srv9p.Node{
+			&srv9p.TextFile{Name: "state", Perm: 0444, Get: func() (string, error) {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				return s.state() + "\n", nil
+			}},
+			&srv9p.OpenFile{Name: "event", Perm: 0444, New: func(context.Context, uint8) (srv9p.Handle, error) {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				return s.events.Open(s.state()), nil
+			}},
+		}
+	}
+	full := srv9p.NewDir("/", 0555, append(files(),
+		&srv9p.TextFile{Name: "ctl", Perm: 0200, Put: s.ctl},
+		&srv9p.TextFile{Name: "programs", Perm: 0400, Get: s.programs})...)
+	s.left.Add(len(s.progs))
+	for _, p := range s.progs {
+		go s.keep(p)
+	}
+	err = wmsrv.Serve(w, "session", full, srv9p.NewDir("/", 0555, files()...))
+	s.end()
+	if err != nil {
+		log.Fatal(err)
+	}
+}
