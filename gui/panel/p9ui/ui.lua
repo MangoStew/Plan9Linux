@@ -77,6 +77,15 @@ local function quoted(s)
 	return '"' .. tostring(s):gsub("[\r\n]", " "):gsub('[\\"]', "\\%0") .. '"'
 end
 
+-- A misspelt option is an error, where the script has it.
+local function known(what, t, names)
+	for k in pairs(t or {}) do
+		if not (" " .. names .. " "):find(" " .. tostring(k) .. " ", 1, true) then
+			error(("%s has no %q (it has %s)"):format(what, tostring(k), names), 4)	-- 4: gopher-lua counts error too
+		end
+	end
+end
+
 local function put(c, words, opts, names)
 	for _, k in ipairs(names) do
 		local v = opts[k]
@@ -92,18 +101,21 @@ local function put(c, words, opts, names)
 end
 
 function canvas:rect(x, y, w, h, o)
+	known("rect", o, "color radius border click")
 	o = o or {}
 	put(self, ("rect %s %s %s %s"):format(x, y, w, h), o, { "radius", "color", "border" })
 	if o.click then self:click(x, y, w, h, o.click) end
 end
 
 function canvas:circle(x, y, r, o)
+	known("circle", o, "color border click")
 	local t = { radius = r }
 	for k, v in pairs(o or {}) do t[k] = v end
 	self:rect(x - r, y - r, 2 * r, 2 * r, t)
 end
 
 function canvas:text(x, y, s, o)
+	known("text", o, "color size font align width click")
 	o = o or {}
 	put(self, ("text %s %s %s"):format(x, y, quoted(s)),
 		{ color = o.color or theme.fg, size = o.size, font = o.font or theme.font, align = o.align, width = o.width },
@@ -116,16 +128,19 @@ function canvas:text(x, y, s, o)
 end
 
 function canvas:image(x, y, w, h, file, o)
+	known("image", o, "cover click")
 	o = o or {}
 	put(self, ("image %s %s %s %s %s"):format(x, y, w, h, quoted(file)), o, { "cover" })
 	if o.click then self:click(x, y, w, h, o.click) end
 end
 
 function canvas:line(x0, y0, x1, y1, o)
+	known("line", o, "color width")
 	put(self, ("line %s %s %s %s"):format(x0, y0, x1, y1), o or {}, { "color", "width" })
 end
 
 function canvas:path(d, o)
+	known("path", o, "at scale color width")
 	put(self, "path " .. quoted(d), o or {}, { "at", "scale", "color", "width" })
 end
 
@@ -154,6 +169,8 @@ local function settings(t)
 	return table.concat(l, "\n")
 end
 
+local panelhas, windowhas = "size anchor margin reserve layer keyboard output", "title size full color"
+
 local function make(p, lines, kind)
 	setmetatable(p, { __index = methods })
 	p.id = sys.clone(lines, kind)
@@ -163,6 +180,7 @@ end
 
 function panel(t)
 	assert(type(t) == "table" and t.size, "panel{ size = {W, H} }")
+	known("panel", t, panelhas)
 	if not t.layer then t.layer = "overlay" end
 	return make({ w = t.size[1], h = t.size[2] }, settings(t), "clone")
 end
@@ -177,6 +195,7 @@ end
 
 function window(t)
 	t = t or {}
+	known("window", t, windowhas)
 	t.title = t.title or arg[0]:match("([^/]*)$"):gsub("%.lua$", "")
 	local color = t.color
 	if color == nil then color = theme.bg end
@@ -184,6 +203,7 @@ function window(t)
 end
 
 function methods:set(t)
+	known(self.window and "window" or "panel", t, self.window and windowhas or panelhas)
 	if self.window and t.color ~= nil then
 		self.color = t.color
 		self:redraw()

@@ -970,3 +970,6 @@ Costs are of one core of two; 60 Hz animations in a private headless p9wm at
 
 - Only an outline moved until the button was up, as in rio: =live= was off, and neither warren nor XFCE's policy
   turned it on. It is on in p9wm itself now, for resizing too; ~wm.style{ live = false }~ brings the outline back.
+- Every resize flashed white: devdraw gives the window a new, white image, and that was on the screen until the
+  program drew. Of a program that shows pictures by =shm= the old one now stays, and what is new has the colour
+  of its last corner. Plan 9 programs still start from white. Measured: 30 of 40 frames had white, now none.

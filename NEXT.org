@@ -237,7 +237,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step30-desk.sh= | =p9wm -b win=, p9desk: picture, input, keys, snarf, sound, its end; run as step 9 | 34 |
 | =step27-panel.sh= | panels, p9panel, warren's bar; the second half needs a GPU or llvmpipe | 87 |
 | =step28-menu.sh= | p9menu, the launcher, by itself and warren's | 18 |
-| =step29-ui.sh= | p9ui: its files from the shell, scripts, windows, the power menu | 65 |
+| =step29-ui.sh= | p9ui: its files from the shell, scripts, windows, the power menu | 66 |
 | =step31-input.sh= | scrolling, swipes, =/wm/input=, volume keys, notifications on the screen, primary selection, drag and drop | 59 |
 
 * tty2 setup

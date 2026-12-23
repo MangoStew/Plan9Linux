@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"plan9linux/9p/srv9p"
 	"plan9linux/gui/panel"
@@ -118,6 +119,8 @@ type canvas struct {
 	held  int    // buttons
 	grab  string // the region they were pressed in
 	begun bool   // that was in here
+	drawn int    // how often it was
+	gone  bool
 }
 
 // focus tells a window whether it has the keyboard, if that is new. With
@@ -359,7 +362,21 @@ func (c *canvas) run() {
 				if s := c.size(v); s != "size 1 1" || c.text != "" || c.window {
 					c.ev.send(s)
 				}
-				err = c.show()
+				if n := c.drawn; c.window && n > 0 {
+					// it is about to be drawn for the new size; if not,
+					// this will do
+					time.AfterFunc(100*time.Millisecond, func() {
+						c.mu.Lock()
+						defer c.mu.Unlock()
+						if c.drawn == n && !c.gone {
+							if err := c.show(); err != nil {
+								log.Print(c.id, ": ", err)
+							}
+						}
+					})
+				} else {
+					err = c.show()
+				}
 			}
 			if err != nil {
 				log.Print(c.id, ": ", err)
@@ -371,6 +388,9 @@ func (c *canvas) run() {
 		}
 		c.mu.Unlock()
 	}
+	c.mu.Lock()
+	c.gone = true
+	c.mu.Unlock()
 	c.s.mu.Lock()
 	delete(c.s.all, c.id)
 	c.s.mu.Unlock()
@@ -547,6 +567,7 @@ func (h *drawHandle) show() error {
 	if c.text == "" {
 		c.text = "\n" // nothing, and that is to be seen
 	}
+	c.drawn++
 	h.ops = nil
 	h.text.Reset()
 	err := c.show()

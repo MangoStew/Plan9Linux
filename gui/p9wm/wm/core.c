@@ -2618,17 +2618,24 @@ reshape(Win *w, Rectangle r)
 static void
 newcontent(Win *w)
 {
-	int i, y;
+	int i, x, y;
 	Memimage *m, *old;
 	Rectangle r;
 	Conn *c;
+	u32int *p, bg;
 
 	for(i = 0; i < w->nconn; i++){
 		c = w->conn[i];
 		if((old = c->c.screenimage) == nil || (m = clientimage(w)) == nil)
 			continue;
 		r = m->r;
-		if(w->p && rectclip(&r, old->r))	/* no gap until it draws */
+		if(c->shm && !w->p){	/* nor a white flash: what is new is as its last corner */
+			bg = *wordaddr(old, subpt(old->r.max, Pt(1, 1)));
+			for(y = 0; y < Dy(m->r); y++)
+				for(p = wordaddr(m, Pt(0, y)), x = 0; x < Dx(m->r); x++)
+					p[x] = bg;
+		}
+		if((w->p || c->shm) && rectclip(&r, old->r))	/* no gap until it draws */
 			for(y = r.min.y; y < r.max.y; y++)
 				memmove(byteaddr(m, Pt(r.min.x, y)), byteaddr(old, Pt(r.min.x, y)), 4*Dx(r));
 		c->c.mouserect = mouserect(m, w);
@@ -3269,6 +3276,10 @@ shm(Win *w, int session, int nf, char **f)
 	}
 	if(nf == 2 && strcmp(f[0], "alpha") == 0){
 		c->alpha = atoi(f[1]) != 0;
+		if(c->alpha && c->shmseq == 0 && !w->p){	/* nothing shown yet: not white either */
+			memfillcolor(m, DTransparent);
+			c->stale = m->r;
+		}
 		damagewin(w->r);
 		return reply("");
 	}

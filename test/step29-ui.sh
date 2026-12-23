@@ -168,6 +168,13 @@ p9msg key t; check "another title" waitfor '[ "$(p9msg -r win/$w/label)" = "New 
 p9msg key s; check "a size: it floats, in the middle" t 'is 305 255 ff0000 && is 495 345 000080 && is 290 300 $bare'
 p9msg key x; check "and knows it" said "key x	200	100"
 p9msg key f; check "full"       t 'is 799 599 000080 && is 0 599 000080'
+cat >"$T/o.lua" <<'E'
+local p = window{ title = "o" }
+function p.draw(c)
+	c:text(5, 5, "x", { aling = "center" })
+end
+E
+check "a misspelt option is told, with its line" t '! p9ui "$T/o.lua" 2>"$T/oerr" && grep -q "o.lua:3: text has no \"aling\"" "$T/oerr"'
 p9msg key w; check "a second one" waitfor '[ "$(wins | wc -l)" = 2 ]'
 check "and the first hasn't the keyboard" said "focus	false	false"
 for i in $(wins); do [ $i = $w ] || p9msg -w win/$i/ctl delete; done
