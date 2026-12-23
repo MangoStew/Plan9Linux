@@ -151,6 +151,14 @@ views() {	# $1: gpu or cpu
 views gpu
 
 # explicit sync
+# a click goes through a subsurface with an empty input region (icecat's picture)
+wltest input >$T/input.log 2>&1 & G=$!
+waitfor "[ -n \"\$(wins)\" ]"; N=$(last)
+echo 'move 100 100' | $W write win/$N/ctl
+waitfor "at 200 200 00ff00"
+c mouse 200 200 0; c mouse 200 200 1; c mouse 200 200 0
+check "a click through a subsurface" waitfor "grep -qx 'button: window' $T/input.log"
+kill $G; waitfor "[ -z \"\$(wins)\" ]"
 mkfifo $T/fifo
 wltest sync <$T/fifo >$T/sync.log 2>&1 & G=$!
 exec 7>$T/fifo

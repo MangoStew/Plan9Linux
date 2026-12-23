@@ -151,6 +151,9 @@ static char *P9_Get(const char *name)
             break;
         }
         n += k;
+        if (SDL_strcmp(name, "wctl") == 0) {
+            break; // the next read waits for a change
+        }
         if (max - n < 2048) {
             char *nb = SDL_realloc(b, max *= 2);
             if (!nb) {

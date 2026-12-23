@@ -1,6 +1,8 @@
 /* For step11-gpu.sh: viewports and explicit sync, by hand.
  * wltest view [crop]	a 40x40 buffer, red green / blue white, shown 200x200;
  *			crop: only its green quarter, 200x100
+ * wltest input	a subsurface over all of the window, with an empty input
+ *			region: says which of the two gets the button
  * wltest sync		dmabufs with drm_syncobj points. Red, drawn. Then green
  *			that isn't drawn yet; a line on stdin says it is. Then
  *			it waits for red's release point.
@@ -29,6 +31,8 @@ static struct xdg_wm_base *base;
 static struct wp_viewporter *vp;
 static struct zwp_linux_dmabuf_v1 *dma;
 static struct wp_linux_drm_syncobj_manager_v1 *sync_;
+static struct wl_subcompositor *subc;
+static struct wl_seat *seat;
 static int ready;
 
 #define BIND(var, iface, v) if(strcmp(i, iface.name) == 0) var = wl_registry_bind(r, name, &iface, v)
@@ -36,6 +40,8 @@ static void
 global(void *d, struct wl_registry *r, uint32_t name, const char *i, uint32_t v)
 {
 	BIND(comp, wl_compositor_interface, 4);
+	BIND(subc, wl_subcompositor_interface, 1);
+	BIND(seat, wl_seat_interface, 1);
 	BIND(shm, wl_shm_interface, 1);
 	BIND(base, xdg_wm_base_interface, 1);
 	BIND(vp, wp_viewporter_interface, 1);
@@ -49,6 +55,19 @@ static const struct xdg_surface_listener xl = { conf };
 static void tconf(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *a) { }
 static void tclose(void *d, struct xdg_toplevel *t) { exit(0); }
 static const struct xdg_toplevel_listener tl = { tconf, tclose };
+
+static struct wl_surface *under, *over, *on;
+static void penter(void *d, struct wl_pointer *p, uint32_t n, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) { on = s; }
+static void pleave(void *d, struct wl_pointer *p, uint32_t n, struct wl_surface *s) { on = NULL; }
+static void pmotion(void *d, struct wl_pointer *p, uint32_t ms, wl_fixed_t x, wl_fixed_t y) { }
+static void
+pbutton(void *d, struct wl_pointer *p, uint32_t n, uint32_t ms, uint32_t b, uint32_t down)
+{
+	if(down)
+		printf("button: %s\n", on == under ? "window" : on == over ? "subsurface" : "nowhere");
+}
+static void paxis(void *d, struct wl_pointer *p, uint32_t ms, uint32_t a, wl_fixed_t v) { }
+static const struct wl_pointer_listener pl = { penter, pleave, pmotion, pbutton, paxis };
 
 static void die(const char *s) { printf("wltest: no %s\n", s); exit(1); }
 
@@ -129,6 +148,31 @@ main(int argc, char **argv)
 		wl_surface_attach(s, b, 0, 0);
 		wl_surface_damage(s, 0, 0, 200, 200);
 		wl_surface_commit(s);
+		printf("shown\n");
+		while(wl_display_dispatch(d) >= 0)
+			;
+		return 0;
+	}
+	if(strcmp(mode, "input") == 0){
+		if(subc == NULL || seat == NULL)
+			die("subsurfaces or seat");
+		wl_pointer_add_listener(wl_seat_get_pointer(seat), &pl, NULL);
+		fd = memfd_create("input", MFD_CLOEXEC);
+		ftruncate(fd, 4*200*200);
+		p = mmap(NULL, 4*200*200, PROT_READ|PROT_WRITE, MAP_SHARED, fd, 0);
+		for(i = 0; i < 200*200; i++)
+			p[i] = 0xff00ff00;
+		b = wl_shm_pool_create_buffer(wl_shm_create_pool(shm, fd, 4*200*200), 0, 200, 200, 800, WL_SHM_FORMAT_XRGB8888);
+		under = s;
+		over = wl_compositor_create_surface(comp);
+		wl_subsurface_set_desync(wl_subcompositor_get_subsurface(subc, over, under));
+		wl_surface_set_input_region(over, wl_compositor_create_region(comp));
+		wl_surface_attach(over, b, 0, 0);
+		wl_surface_damage(over, 0, 0, 200, 200);
+		wl_surface_commit(over);
+		wl_surface_attach(under, b, 0, 0);
+		wl_surface_damage(under, 0, 0, 200, 200);
+		wl_surface_commit(under);
 		printf("shown\n");
 		while(wl_display_dispatch(d) >= 0)
 			;

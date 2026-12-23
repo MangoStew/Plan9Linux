@@ -9,31 +9,42 @@
 // It posts its file tree in the srv directory as "wsys":
 //
 //	ctl            read: screen rectangle and current window
-//	               write: new [-r minx miny maxx maxy] [command]
+//	               write: new [-r minx miny maxx maxy] [-dx n] ... [command]
 //	                      mouse x y buttons [mods] | key text | rune 0xF00E [mods]
 //	                      press RUNE [mods] | release RUNE
 //	                      outputs NAME WxH ... (headless: fake monitors) |
-//	                      unfocus | dump file.ppm | redraw | reload | quit
+//	                      unfocus | dump file.ppm | redraw | reload | quit |
+//	                      lock (then only the user's password unlocks: lock.go)
 //	event          read: one line per event, from the open on: new N,
 //	               close N, focus N, label N text, geom N x0 y0 x1 y1,
-//	               hide N, unhide N, output add|change|del NAME WxH x y
+//	               hide N, unhide N, locked 0|1, nolock WHY, output add|change|del NAME WxH x y
 //	outputs        one line per monitor: name minx miny maxx maxy, then 1
 //	               if the pointer is on it, else 0
+//	locked         1 if the screen is, else 0
 //	status         a line the policy keeps for bars (ember: JSON)
 //	snarf          the snarf buffer (nested: the desktop's clipboard)
 //	win/N/ctl      read: minx miny maxx maxy current|notcurrent visible|hidden
 //	               write: move x y | resize minx miny maxx maxy | top |
 //	                      bottom | current | hide | unhide | show | delete
+//	               or rio(4)'s: resize -dx 300, top -id 3, new -cd /tmp cmd, ...
 //	win/N/label    the window's label
+//	win/N/wdir     its directory: as written, else its first program's
+//	wsys/N/        rio's name for that: the files as window N's program has them
+//	kbdin          write: type into the current window
 //	win/N/{mouse,cons,text,consctl,kbd,cursor,winname,window,shm,draw}
 //	               the window's devices, see files.go
 //	screen         the whole screen as a Plan 9 image(6)
+//	NAME/          the tree of another program, that serves it on the
+//	               socket wm/NAME in the srv directory: services.go;
+//	               settings/ is p9settings, notify/ p9notify,
+//	               session/ p9session
 //
 // Attached with a window's id as the attach name, the tree also has that
 // window's own files:
 //
-//	wctl           as win/N/ctl
-//	label          as win/N/label
+//	wctl           rio(4)'s: as win/N/ctl, but a second read waits for a
+//	               change; one reader at a time
+//	label, wdir    as in win/N
 //	winid          its id
 //	mouse, cons, text, consctl, kbd, cursor, winname, window, shm, draw/
 //	               as in win/N; a program can run with only these
@@ -62,7 +73,6 @@ package main
 import (
 	"cmp"
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -87,6 +97,8 @@ var (
 	ns       = flag.Bool("ns", false, "run each window's program in its own namespace, the window's files on /wm (no setuid programs there: sudo won't work)")
 	wl       = flag.Bool("wl", false, "run Wayland programs too, through p9wl; dwl then uses foot and wmenu-run")
 	xwl      = flag.Bool("x", true, "with -wl, X programs too, if "+xsat+" and Xwayland are installed")
+	auth     = flag.String("auth", "", "program that checks the password to unlock (default: p9auth)")
+	lockFile = flag.String("lockfile", "", "file that exists while the screen is locked; with it there, start locked")
 	verbose  = flag.Bool("v", false, "log every 9P message")
 )
 
@@ -180,6 +192,12 @@ func main() {
 		os.Unsetenv("P9WM_WL")
 	}
 
+	if *lockFile != "" {
+		if _, err := os.Stat(*lockFile); !os.IsNotExist(err) {
+			log.Printf("starting locked: %s", *lockFile)
+			wm.StartLocked()
+		}
+	}
 	done := make(chan error, 1)
 	go func() { done <- wm.Run(*backend, w, h, *drawname, *out) }()
 
@@ -195,6 +213,7 @@ func main() {
 		go runWayland(filepath.Join(namespace(), *drawname+".wl"))
 	}
 	go events()
+	initServices(filepath.Join(*srvDir, "wm"))
 	go serve(filepath.Join(*srvDir, "wsys"))
 	go serveViews(filepath.Join(*srvDir, "wsyswin"))
 
@@ -239,6 +258,23 @@ func events() {
 			}()
 			continue
 		}
+		if f[0] == "auth" { // a password was typed: not for the log, nor /event
+			go unlock(f[1])
+			continue
+		}
+		if f[0] == "lock" { // the policy's
+			go func() {
+				if err := lock(); err != nil {
+					log.Print(err)
+					broadcast("nolock " + err.Error())
+				}
+			}()
+			continue
+		}
+		if f[0] == "tap" { // what is typed: for kbdtap's reader only
+			tapEvent(f[1:])
+			continue
+		}
 		if f[0] == "shown" {
 			shmShown(f[1:])
 			continue
@@ -250,7 +286,7 @@ func events() {
 		switch f[0] {
 		case "exec": // exec N [command]: the policy made a window
 			cmd := strings.Join(f[2:], " ")
-			if err := start(id, cmd); err != nil {
+			if err := start(id, cmd, ""); err != nil {
 				log.Printf("window %d: %v", id, err)
 				wm.Request(fmt.Sprintf("wctl %d delete", id))
 			}
@@ -271,8 +307,8 @@ func events() {
 // it. A failed mount is reported, and the program runs without /wm.
 const mountView = `p9 mount /srv/wsyswin /wm "$wmpass"; unset wmpass; exec `
 
-// start runs cmd (a shell command; default: -term) in window id.
-func start(id int, cmd string) error {
+// start runs cmd (a shell command; default: -term) in window id, in dir.
+func start(id int, cmd, dir string) error {
 	if cmd == "" {
 		cmd = *term
 	}
@@ -291,6 +327,7 @@ func start(id int, cmd string) error {
 			}
 		}
 	}
+	c.Dir = dir
 	c.Stdout, c.Stderr = os.Stderr, os.Stderr
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := c.Start(); err != nil {
@@ -328,11 +365,16 @@ func serve(path string) {
 			Put: func(m string) error { _, err := wm.Request("setsnarf " + m); return err }},
 		&srv9p.TextFile{Name: "outputs", Perm: 0444,
 			Get: func() (string, error) { return wm.Request("outputs") }},
+		&srv9p.TextFile{Name: "locked", Perm: 0444,
+			Get: func() (string, error) { return wm.Request("lock") }},
 		&srv9p.TextFile{Name: "status", Perm: 0444,
 			Get: func() (string, error) { return wm.Request("status") }},
 		&srv9p.TextFile{Name: "screen", Perm: 0400,
 			Get: func() (string, error) { return readImage(0) }},
 		&winsDir{path: srv9p.NewPath()},
+		&wsysDir{winsDir{path: srv9p.NewPath()}},
+		kbdinFile(),
+		kbdtapFile(),
 		cloneFile(func() (int, error) {
 			s, err := wm.Request("new")
 			if err != nil {
@@ -342,10 +384,14 @@ func serve(path string) {
 		}),
 		&eventFile{path: srv9p.NewPath()},
 	}
-	root := srv9p.NewDir("/", 0555, shared...)
+	root := newRoot(allServices, shared...)
+	none := newRoot(allServices, append(shared[:len(shared):len(shared)], noWindowWctl())...)
 	s := &srv9p.Server{Attach: func(_, spec string) (srv9p.Node, error) {
 		if spec == "" {
 			return root, nil
+		}
+		if spec == "none" { // rio's for no window: wctl makes them
+			return none, nil
 		}
 		// p9mountd takes no spaces in a spec, so colons do as well
 		if f := strings.FieldsFunc(spec, func(r rune) bool { return r == ' ' || r == ':' }); len(f) > 0 && f[0] == "new" {
@@ -376,7 +422,10 @@ func readCtl() (string, error) {
 func writeCtl(msg string) error {
 	msg = strings.TrimRight(msg, "\n")
 	if msg == "new" || strings.HasPrefix(msg, "new ") {
-		return newWindow(strings.TrimSpace(strings.TrimPrefix(msg, "new")))
+		return newWindow(msg)
+	}
+	if msg == "lock" {
+		return lock()
 	}
 	if strings.HasPrefix(msg, "key ") || strings.HasPrefix(msg, "do ") {
 		_, err := wm.Request("ctl " + msg) // keep the text as is
@@ -386,37 +435,39 @@ func writeCtl(msg string) error {
 	return err
 }
 
-// newWindow: [-r minx miny maxx maxy] [command]
-func newWindow(args string) error {
-	req := "new"
-	if rest, ok := strings.CutPrefix(args, "-r "); ok {
-		f := strings.Fields(rest)
-		if len(f) < 4 {
-			return fmt.Errorf("usage: new [-r minx miny maxx maxy] [command]")
-		}
-		req = "new " + strings.Join(f[:4], " ")
-		args = strings.Join(f[4:], " ")
+// newWindow does rio's wctl message new: a window, and its program unless
+// it has one already (-pid).
+func newWindow(msg string) error {
+	req, m, err := newArgs(msg)
+	if err != nil {
+		return err
 	}
 	s, err := wm.Request(req)
 	if err != nil {
 		return err
 	}
 	id, _ := strconv.Atoi(s)
-	if err := start(id, args); err != nil {
-		wm.Request(fmt.Sprintf("wctl %d delete", id))
-		return err
+	if m.pid == 0 {
+		if err := start(id, m.rest, m.cd); err != nil {
+			wm.Request(fmt.Sprintf("wctl %d delete", id))
+			return err
+		}
 	}
-	return nil
+	if m.hide {
+		_, err = wm.Request(fmt.Sprintf("wctl %d hide", id))
+	}
+	return err
 }
 
 // winsDir is /win: one directory per window, listed live from the core.
 type winsDir struct{ path uint64 }
 
 var (
-	winMu   sync.Mutex
-	winDirs = map[int]*srv9p.StaticDir{}
+	winMu    sync.Mutex
+	winDirs  = map[int]*srv9p.StaticDir{}
+	wsysDirs = map[int]*srv9p.StaticDir{}
 
-	winViews = map[int]*srv9p.StaticDir{} // roots for window attaches
+	winViews = map[int]*rootDir{} // roots for window attaches
 )
 
 func (d *winsDir) Stat() (proto.Dir, error) {
@@ -490,9 +541,49 @@ func winDir(id int) *srv9p.StaticDir {
 
 func wctl(id int) func(string) error {
 	return func(m string) error {
-		_, err := wm.Request(fmt.Sprintf("wctl %d %s", id, strings.TrimRight(m, "\n")))
-		return err
+		return windowCtl(id, m, func(id int, m string) error {
+			_, err := wm.Request(fmt.Sprintf("wctl %d %s", id, m))
+			return err
+		}, func(int) bool { return true }, newWindow)
 	}
+}
+
+// wsysDir is rio's name for win: the same windows, each with the files its
+// own program has.
+type wsysDir struct{ winsDir }
+
+func (d *wsysDir) Stat() (proto.Dir, error) {
+	s, err := d.winsDir.Stat()
+	s.Name = "wsys"
+	return s, err
+}
+
+func (d *wsysDir) Walk(name string) (srv9p.Node, error) {
+	id, err := windowID(name)
+	if err != nil {
+		return nil, err
+	}
+	return wsysWin(id), nil
+}
+
+func (d *wsysDir) List() ([]srv9p.Node, error) {
+	ids, err := windowIDs()
+	var n []srv9p.Node
+	for _, id := range ids {
+		n = append(n, wsysWin(id))
+	}
+	return n, err
+}
+
+func wsysWin(id int) *srv9p.StaticDir {
+	winMu.Lock()
+	defer winMu.Unlock()
+	d := wsysDirs[id]
+	if d == nil {
+		d = srv9p.NewDir(strconv.Itoa(id), 0500, append(winFiles(id, "wctl", wctl(id)), winidFile(id))...)
+		wsysDirs[id] = d
+	}
+	return d
 }
 
 func winidFile(id int) srv9p.Node {
@@ -503,10 +594,17 @@ func winidFile(id int) srv9p.Node {
 // winFiles are window id's own files; ctl names the control file, whose
 // messages go to put.
 func winFiles(id int, ctl string, put func(string) error) []srv9p.Node {
+	var control srv9p.Node = &srv9p.TextFile{Name: ctl, Perm: 0666,
+		Get: func() (string, error) { return wm.Request(fmt.Sprintf("wread %d", id)) },
+		Put: put}
+	if ctl == "wctl" {
+		control = wctlFile(id, put)
+	}
 	return append([]srv9p.Node{
-		&srv9p.TextFile{Name: ctl, Perm: 0666,
-			Get: func() (string, error) { return wm.Request(fmt.Sprintf("wread %d", id)) },
-			Put: put},
+		control,
+		&srv9p.TextFile{Name: "wdir", Perm: 0600,
+			Get: func() (string, error) { return windowDir(id) },
+			Put: func(m string) error { return setWindowDir(id, m) }},
 		&srv9p.TextFile{Name: "label", Perm: 0666,
 			Get: func() (string, error) { return wm.Request(fmt.Sprintf("label %d", id)) },
 			Put: func(m string) error {
@@ -530,14 +628,14 @@ func winView(spec string, shared []srv9p.Node) (srv9p.Node, error) {
 	}
 	kids := append(append([]srv9p.Node(nil), shared...), winFiles(id, "wctl", wctl(id))...)
 	kids = append(kids, winidFile(id))
-	d := srv9p.NewDir("/", 0555, kids...)
+	d := newRoot(allServices, kids...)
 	winViews[id] = d
 	return d, nil
 }
 
 // ownWindow is the view of a window made by its attach.
 type ownWindow struct {
-	*srv9p.StaticDir
+	*rootDir
 	id int
 }
 
@@ -546,18 +644,32 @@ func (w *ownWindow) Detach() {
 	programEnded(w.id)
 }
 
-// newRequest is the core's request for: [-r minx miny maxx maxy]
-func newRequest(args []string) (string, error) {
-	if len(args) == 5 && args[0] == "-r" {
-		return "new " + strings.Join(args[1:], " "), nil
-	} else if len(args) != 0 {
-		return "", errors.New("usage: new [-r minx miny maxx maxy]")
+// newRequest is the core's request for an attach as new, whose parameters
+// are wctl's. There is no command: the program is the one that attaches.
+func newRequest(args []string) (string, wctlMsg, error) {
+	req, m, err := newArgs("new " + strings.Join(args, " "))
+	if err == nil && m.rest != "" {
+		err = errWctlExtra
 	}
-	return "new", nil
+	return req, m, err
+}
+
+// settle does the rest of the attach's parameters to its window.
+func settle(id int, m wctlMsg) error {
+	if m.cd != "" {
+		if err := setWindowDir(id, m.cd); err != nil {
+			return err
+		}
+	}
+	if !m.hide {
+		return nil
+	}
+	_, err := wm.Request(fmt.Sprintf("wctl %d hide", id))
+	return err
 }
 
 func newView(args []string, shared []srv9p.Node) (srv9p.Node, error) {
-	req, err := newRequest(args)
+	req, m, err := newRequest(args)
 	if err != nil {
 		return nil, err
 	}
@@ -566,18 +678,25 @@ func newView(args []string, shared []srv9p.Node) (srv9p.Node, error) {
 		return nil, err
 	}
 	id, _ := strconv.Atoi(s)
+	if err := settle(id, m); err != nil {
+		return nil, err
+	}
 	v, err := winView(s, shared)
 	if err != nil {
 		return nil, err
 	}
-	return &ownWindow{v.(*srv9p.StaticDir), id}, nil
+	return &ownWindow{v.(*rootDir), id}, nil
 }
 
 func forget(id int) {
 	winMu.Lock()
 	delete(winDirs, id)
+	delete(wsysDirs, id)
 	delete(winViews, id)
 	winMu.Unlock()
+	wdirMu.Lock()
+	delete(wdirs, id)
+	wdirMu.Unlock()
 }
 
 // ---- /event ----
@@ -636,11 +755,36 @@ func (e *eventFile) Open(_ context.Context, mode uint8) (srv9p.Handle, error) {
 	if mode&3 != proto.OREAD {
 		return nil, srv9p.ErrPerm
 	}
-	h := &eventHandle{filter: e.filter, wake: make(chan struct{}, 1)}
+	return subscribe(e.filter), nil
+}
+
+func subscribe(filter func(string) string) *eventHandle {
+	h := &eventHandle{filter: filter, wake: make(chan struct{}, 1)}
 	subMu.Lock()
 	subs[h] = true
 	subMu.Unlock()
-	return h, nil
+	return h
+}
+
+// drain forgets the lines so far; wait waits for one. For those who only
+// need to know that something happened.
+func (h *eventHandle) drain() {
+	select {
+	case <-h.wake:
+	default:
+	}
+	h.mu.Lock()
+	h.lines = nil
+	h.mu.Unlock()
+}
+
+func (h *eventHandle) wait(ctx context.Context) error {
+	select {
+	case <-h.wake:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (h *eventHandle) IsStream() {}

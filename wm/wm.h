@@ -10,6 +10,9 @@
  */
 int wm_main(const char *backend, int w, int h, const char *drawname, const char *arg);
 
+/* Before wm_main: the screen is locked from the first frame on. */
+void wm_startlocked(void);
+
 /* Synchronous request to the core thread; malloc'd reply, "!msg" = error. */
 char *wm_request(const char *req);
 

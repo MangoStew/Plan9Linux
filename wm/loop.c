@@ -173,6 +173,12 @@ wm_emit(const char *fmt, ...)
 	pthread_mutex_unlock(&mu);
 }
 
+void
+wm_startlocked(void)
+{
+	core_startlocked();
+}
+
 int
 wm_kmsprobe(void)
 {

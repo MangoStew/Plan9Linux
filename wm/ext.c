@@ -8,9 +8,10 @@
  *	new S				a window for S (its size follows)
  *	over S x y w h kbd parent under	S is an overlay, above all windows, at
  *					x y of the screen or of window/overlay
- *					parent; kbd 1: it takes the keyboard;
- *					under 1: below all windows, and it gets
- *					no input (a wallpaper)
+ *					parent; kbd 1: it takes the keyboard,
+ *					2: when it is clicked; under 1: below all
+ *					windows, and it gets no input (a
+ *					wallpaper), but after "desk"
  *	use N x0 y0 x1 y1		what bars leave of monitor N
  *	buf S w h stride  +memfd	S's pixels (ARGB, sealed against shrinking)
  *	dmg S x0 y0 x1 y1		they changed there, or the tree's did
@@ -31,7 +32,19 @@
  *	cursor w h hotx hoty  +memfd	over p9wl's surfaces (w 0: hidden)
  *	cursor				the arrow
  *	snarf text
+ *	ask S N WHAT			after "desk", for the policy: a program with
+ *					window S, or a taskbar with window N, wants
+ *					max 0|1, min 0|1, full 0|1, move, resize, size W H,
+ *					activate, close; or (N 0) workspace I
  * To p9wl:
+ *	desk N I			the policy is a desktop's: it has N workspaces
+ *					and shows the Ith. From here on there are lists
+ *					for taskbars and pagers, windows come in the
+ *					size they like, and programs draw title bars
+ *	task N S state out label	window N (surface S or 0) as taskbars show it;
+ *					state: 1 maximized, 2 minimized, 4 current, 8
+ *					full; out: its monitor's index
+ *	untask N			it is gone
  *	keymap  +memfd			xkb text; none: p9wl uses the default
  *	dmabuf n major minor  +memfd	there is a GPU: the formats it reads, as
  *					zwp_linux_dmabuf's table; its device
@@ -302,6 +315,8 @@ run(char *m, int *fds, int nfd)
 		core_extcursor(NULL, -1, 0, 0, 0);
 	else if(strncmp(m, "snarf ", 6) == 0)
 		core_extsnarf(m+6);
+	else if(sscanf(m, "ask %d %d %n", &s, &a, &n) == 2 && n > 0)
+		core_extask(s, a, m+n);
 	else
 		fprintf(stderr, "p9wm: p9wl: bad message: %.60s\n", m);
 }

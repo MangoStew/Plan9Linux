@@ -70,8 +70,8 @@ struct Ext {
 	int	pw, ph;		/* the picture's size; 0: none yet */
 	Point	sent;		/* the size last asked for (windows) */
 	Rectangle	r;	/* overlay: on screen, or in its parent */
-	int	parent, kbd;	/* overlay */
-	int	under;		/* overlay: below the windows, without input */
+	int	parent, kbd;	/* overlay; kbd 1: takes the keyboard, 2: if clicked */
+	int	under;		/* overlay: below the windows; input if desktop */
 };
 
 struct Win {
@@ -145,7 +145,7 @@ static Win *cur;		/* current (focused) window */
 static Memimage *back;		/* what the output shows */
 static Rectangle dirty;		/* damage since the last frame */
 static int quitting;
-static Memsubfont *menufont;
+static Memsubfont *menufont, *lockfont;
 
 static Memimage *black, *white, *red, *bgcol, *titlecol, *lighttitlecol;
 static Memimage *menuback, *menuhigh, *menubord;
@@ -180,6 +180,8 @@ static int next;
 static int extkbd = -1, extout;	/* focus p9wl knows of */
 static int extmouse;		/* surface the pointer is in, for p9wl */
 static int outsdirty;
+static int desktop;		/* the policy is one's: it asked for "desk" */
+static int clicked;		/* overlay with kbd 2 that has the keyboard */
 
 /*
  * Key states, for /wm/kbd. A client whose wsysid is "N keys SESSION" (only
@@ -195,6 +197,9 @@ static struct {
 } held[32];			/* keys down that no binding took */
 static int nheld;
 static Conn *keyconn;		/* the client that has the keyboard */
+static int tapped;		/* /wm/kbdtap is read: Plan 9 windows' keys go there */
+static int tapwin = -1;		/* the window its reader was last told of */
+static int tapkeys[nelem(held)], ntapkeys;	/* keys down, as keyconn has it from the tap */
 static char *keymaptext;
 static u32int extcur[64*64];	/* p9wl's cursor */
 static int extcw = -1, extch, extchx, extchy;	/* extcw -1: the arrow, 0: hidden */
@@ -208,9 +213,25 @@ static void ghost(Win*);
 static void bufunuse(Buf*);
 static void dmadrop(Conn*);
 static int barhidden(Ext*);
+static Output *outat(Rectangle);
 static Output *outof(Win*);
 static void paintconn(Target*, Conn*);
 static char *reply(char*, ...);
+
+/* The screen is locked: it shows none of the windows, and what is typed is a
+ * password, for Go to check. */
+static struct {
+	int on;
+	char pw[512];
+	int n;			/* bytes of it */
+	int checking;
+	char *msg;		/* why the last didn't do */
+	int mods[16], nmods;	/* keys p9wl had, so it has their releases */
+} lk;
+static void lockdraw(Rectangle);
+static void lockkey(int, int);
+static void lockcode(int, int, int);
+static void hidecursor(void);
 
 static char *status;		/* the policy's (setstatus) */
 static int defaultplace;	/* cascade counter for centred windows */
@@ -657,25 +678,30 @@ extof(int s)
 	return nil;
 }
 
-/* Where an overlay is on the screen; empty if its parent isn't shown. */
+/* Where an overlay is on the screen; empty if its parent isn't shown. One
+ * with a parent, a menu, is kept on the parent's monitor. */
+static Rectangle
+overrect1(Ext *e, int depth)
+{
+	Rectangle r, pr, o;
+	Ext *p;
+
+	if(e->parent == 0)
+		return e->r;
+	p = extof(e->parent);
+	if(p == nil || (p->w && p->w->hidden) || depth > 32)
+		return ZR;
+	pr = p->w ? content(p->w) : overrect1(p, depth+1);
+	r = rectaddpt(e->r, pr.min);
+	o = outrect(outat(pr));
+	return rectaddpt(r, Pt(max(min(o.max.x - r.max.x, 0), o.min.x - r.min.x),
+		max(min(o.max.y - r.max.y, 0), o.min.y - r.min.y)));
+}
+
 static Rectangle
 overrect(Ext *e)
 {
-	Rectangle r;
-	Ext *p;
-	int n;
-
-	r = e->r;
-	for(n = 0; e->parent && n < 32; n++){
-		p = extof(e->parent);
-		if(p == nil || (p->w && p->w->hidden))
-			return ZR;
-		r = rectaddpt(r, p->w ? content(p->w).min : p->r.min);
-		if(p->w)
-			break;
-		e = p;
-	}
-	return r;
+	return overrect1(e, 0);
 }
 
 /* Text is the CPU's: draw the menu in back, and copy it from there. */
@@ -1210,6 +1236,10 @@ render(Rectangle r)
 	Conn *c;
 	Rectangle cr;
 
+	if(lk.on){
+		lockdraw(r);
+		return;
+	}
 	fx = !plain() && fxon();
 	if(fx)
 		r = blurgrow(r);
@@ -1290,7 +1320,7 @@ barhidden(Ext *e)
 {
 	Win *w;
 
-	if(e->parent || e->kbd)
+	if(e->parent || e->kbd == 1)
 		return 0;
 	w = topon(e->r);
 	return w && w->full && rectinrect(e->r, content(w));
@@ -1306,6 +1336,8 @@ core_scanout(int x, int y, int wd, int ht)
 	Buf *b;
 	int i;
 
+	if(lk.on)
+		return nil;
 	o = Rect(x, y, x+wd, y+ht);
 	w = topon(o);
 	if(w == nil || w->anim || ghosts || ui.state == Menumode && rectXrect(ui.mr, o) || Dx(ui.out) > 0)
@@ -1715,6 +1747,10 @@ updatecursor(void)
 {
 	Conn *c;
 
+	if(lk.on){
+		hidecursor();
+		return;
+	}
 	switch(ui.state){
 	case Pick:
 		showcursor(&sightcursor);
@@ -1743,6 +1779,7 @@ focus(Win *w)
 {
 	Conn *c;
 
+	clicked = 0;
 	if(w == cur)
 		return;
 	if(cur){
@@ -1889,18 +1926,24 @@ newcontent(Win *w)
 	}
 }
 
-/* The monitor with the middle of w, else the pointer's. */
+/* The monitor with the middle of r, else the pointer's. */
 static Output*
-outof(Win *w)
+outat(Rectangle r)
 {
 	int i;
 	Point p;
 
-	p = divpt(addpt(w->r.min, w->r.max), 2);
+	p = divpt(addpt(r.min, r.max), 2);
 	for(i = 0; i < nout; i++)
 		if(ptinrect(p, outrect(&outs[i])))
 			return &outs[i];
 	return curout();
+}
+
+static Output*
+outof(Win *w)
+{
+	return outat(w->r);
 }
 
 /* Fullscreen: the borders are outside the monitor. The policy hears first. */
@@ -2080,6 +2123,8 @@ delwin(Win *w)
 			}
 	}
 	event("close %d", w->id);
+	if(desktop)
+		ext_send("untask %d", w->id);
 	if(w->ext){
 		w->ext->w = nil;
 		extfree(w->ext);
@@ -2444,15 +2489,19 @@ shm(Win *w, int session, int nf, char **f)
 
 /* ---- p9wl's surfaces (ext.c) ---- */
 
-/* The topmost overlay at p. */
+/* The topmost overlay at p; on a desktop also those below the windows, where
+ * there is none. */
 static Ext*
 overat(Point p)
 {
-	int i;
+	int i, under, n;
 
-	for(i = next-1; i >= 0; i--)
-		if(exts[i]->w == nil && !exts[i]->under && exts[i]->pw && !barhidden(exts[i]) && ptinrect(p, overrect(exts[i])))
-			return exts[i];
+	n = desktop && winat(p) == nil;
+	for(under = 0; under <= n; under++)
+		for(i = next-1; i >= 0; i--)
+			if(exts[i]->w == nil && exts[i]->under == under && exts[i]->pw && !barhidden(exts[i])
+			&& ptinrect(p, overrect(exts[i])))
+				return exts[i];
 	return nil;
 }
 
@@ -2463,8 +2512,10 @@ kbdext(void)
 {
 	int i;
 
+	if(lk.on)
+		return nil;
 	for(i = next-1; i >= 0; i--)
-		if(exts[i]->w == nil && exts[i]->kbd && exts[i]->pw)
+		if(exts[i]->w == nil && exts[i]->pw && (exts[i]->kbd == 1 || exts[i]->kbd && exts[i]->s == clicked))
 			return exts[i];
 	return cur && !cur->hidden ? cur->ext : nil;
 }
@@ -2475,7 +2526,7 @@ kbdconn(void)
 {
 	Conn *c;
 
-	if(kbdext() || cur == nil || (c = top(cur)) == nil || c->c.screenimage == nil)
+	if(lk.on || kbdext() || cur == nil || (c = top(cur)) == nil || c->c.screenimage == nil)
 		return nil;
 	return c;
 }
@@ -2498,7 +2549,103 @@ keyfocus(void)
 	if(c == keyconn)
 		return;
 	putkey(keyconn, Keynone);
+	ntapkeys = 0;
 	keyconn = c;
+}
+
+/*
+ * The keyboard tap, as 9front's rio has it: messages are kbd's, "c" and a
+ * rune or "k"/"K" and the keys now down, and "z" and a window's id when
+ * another has the keyboard. Go gets them as "tap" events with the runes as
+ * numbers, and "tapkey" requests are the way back. Bindings come before it,
+ * and Wayland windows' keys (which aren't runes) pass it by.
+ */
+static void
+tapwindow(void)
+{
+	if(cur && cur->id != tapwin){
+		tapwin = cur->id;
+		wm_emit("tap z %d", tapwin);
+	}
+}
+
+static void
+tapstate(int t)
+{
+	Fmt fmt;
+	char *s;
+	int i;
+
+	tapwindow();
+	fmtstrinit(&fmt);
+	for(i = 0; i < nheld; i++)
+		fmtprint(&fmt, " %d", held[i].r);
+	s = fmtstrflush(&fmt);
+	wm_emit("tap %c%s", t, s);
+	free(s);
+}
+
+/* A rune for the Plan 9 window that has the keyboard, if one does. */
+static void
+typerune(int r)
+{
+	Conn *c;
+
+	if((c = kbdconn()) == nil)
+		return;
+	if(tapped){
+		tapwindow();
+		wm_emit("tap c %d", r);
+	}else
+		gfx_keystroke(&c->c, r);
+}
+
+static void
+settap(int on)
+{
+	keyfocus();
+	tapped = on;
+	tapwin = -1;
+	ntapkeys = 0;
+	putkey(keyconn, Keynone);
+}
+
+static int
+hasint(int *l, int n, int v)
+{
+	while(n > 0)
+		if(l[--n] == v)
+			return 1;
+	return 0;
+}
+
+/* "tapkey c|k|K RUNE...": what the tap's writer types. */
+static char*
+tapkey(int nf, char **f)
+{
+	Conn *c;
+	int l[nelem(held)], n, i;
+
+	keyfocus();
+	if((c = kbdconn()) == nil || tapped && cur->id != tapwin)
+		return reply("");	/* meant for the window before */
+	n = 0;
+	for(i = 1; i < nf && n < nelem(l); i++)
+		l[n++] = atoi(f[i]);
+	if(f[0][0] == 'c'){
+		for(i = 0; i < n; i++)
+			gfx_keystroke(&c->c, l[i]);
+		return reply("");
+	}
+	for(i = 0; i < ntapkeys; i++)
+		if(!hasint(l, n, tapkeys[i]))
+			putkey(c, Keyup|tapkeys[i]);
+	for(i = 0; i < n; i++)
+		if(!hasint(tapkeys, ntapkeys, l[i]))
+			putkey(c, Keydown|l[i]);
+	memmove(tapkeys, l, n*sizeof l[0]);
+	ntapkeys = n;
+	return reply("");
 }
 
 /* A key went down (r: its rune, -1 none) or up (r is ignored). */
@@ -2516,10 +2663,17 @@ keystate(int code, int down, int r)
 			return;
 		held[nheld].code = code;
 		held[nheld++].r = r;
-		putkey(keyconn, Keydown|r);
+		if(tapped && keyconn)
+			tapstate('k');
+		else
+			putkey(keyconn, Keydown|r);
 	}else if(i < nheld){
-		putkey(keyconn, Keyup|held[i].r);
+		r = held[i].r;
 		held[i] = held[--nheld];
+		if(tapped && keyconn)
+			tapstate('K');
+		else
+			putkey(keyconn, Keyup|r);
 	}
 }
 
@@ -2643,6 +2797,7 @@ core_exthello(void)
 	extkbd = -1;
 	extmouse = 0;
 	extcw = -1;
+	event("bridge");	/* a policy that is a desktop's says so again */
 	s = core_getsnarf();
 	if(s && s[0] && strlen(s) < 65536)
 		ext_send("snarf %s", s);
@@ -2937,6 +3092,16 @@ core_extsnarf(const char *text)
 	core_putsnarf((char*)text);
 }
 
+/* A program or a taskbar wants something of a window: the policy decides. */
+void
+core_extask(int s, int id, const char *what)
+{
+	Ext *e;
+
+	e = s ? extof(s) : nil;
+	event("ask %d %s", e && e->w ? e->w->id : id, what);
+}
+
 void
 core_setkeymap(char *text)
 {
@@ -2971,6 +3136,8 @@ tomouse(Win *w, Point p, int b, uint ms)
 char*
 core_warp(Win *w, Point p)
 {
+	if(lk.on)
+		return "the screen is locked";
 	if(backend->warp == NULL)
 		return "can't move the pointer here";
 	if(w == nil)
@@ -3062,7 +3229,7 @@ core_menu(char **items, int n, int ref)
 {
 	int i;
 
-	if((ui.b & 7) == 0 || n <= 0 || back == nil)
+	if(lk.on || (ui.b & 7) == 0 || n <= 0 || back == nil)
 		return 0;
 	uicancel();
 	for(i = 0; i < ui.mn; i++)
@@ -3081,7 +3248,7 @@ core_menu(char **items, int n, int ref)
 int
 core_sweep(int ref, int box)
 {
-	if(back == nil)
+	if(back == nil || lk.on)
 		return 0;
 	uicancel();
 	ui.box = box;
@@ -3094,7 +3261,7 @@ core_sweep(int ref, int box)
 int
 core_pick(int ref, int onpress)
 {
-	if(back == nil)
+	if(back == nil || lk.on)
 		return 0;
 	uicancel();
 	ui.onpress = onpress;
@@ -3112,7 +3279,7 @@ drag(int id, int state)
 	Point c;
 
 	w = winid(id);
-	if(w == nil || w->hidden || (ui.b & 7) == 0)
+	if(lk.on || w == nil || w->hidden || (ui.b & 7) == 0)
 		return 0;
 	uicancel();
 	ui.w = w;
@@ -3161,20 +3328,27 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 	ob = ui.b;
 	ui.xy = p;
 	ui.b = b;
+	if(lk.on)
+		return;
 	down = b & ~ob & 7;	/* newly pressed real buttons */
 
 	over = ui.state == Idle ? overat(p) : nil;
 	if(over || ui.state == Overgrab){
 		if(over == nil)
 			over = extof(extmouse);
-		if(down)
+		if(down){
 			ui.state = Overgrab;
+			if(over->kbd > 1)
+				clicked = over->s;
+		}
 		if((b & 7) == 0)
 			ui.state = Idle;
 		extmouseto(over, p, b, ms);
 		updatecursor();
 		return;
 	}
+	if(down)
+		clicked = 0;
 	if(down && next > 0)
 		ext_send("outside");
 	if(extmouse && !(ui.state == Grab || ui.state == Idle && cur && cur->ext &&
@@ -3349,28 +3523,31 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 void
 core_key(int r, int base, int mods)
 {
-	Conn *c;
-
-	if(policy_key(r, base, mods))
-		return;
-	if((c = kbdconn()) != nil)	/* Wayland clients repeat keys themselves */
-		gfx_keystroke(&c->c, r);
+	if(lk.on)
+		lockkey(r, mods);
+	else if(!policy_key(r, base, mods))
+		typerune(r);	/* Wayland clients repeat keys themselves */
 }
 
 void
 core_keycode(int code, int down, int r, int base, int mods)
 {
-	Conn *c;
 	int bound;
 
+	if(lk.on){
+		lockcode(code, down, r);
+		if(down)
+			lockkey(r, mods);
+		return;
+	}
 	bound = down && r >= 0 && policy_key(r, base, mods);
 	extfocus();
 	/* p9wl follows the modifiers, so it gets the others' keys as well */
 	ext_send("key %d %d %d", code, down, bound || kbdext() == nil);
 	if(!bound)
 		keystate(code, down, base);
-	if(down && r >= 0 && !bound && (c = kbdconn()) != nil)
-		gfx_keystroke(&c->c, r);
+	if(down && r >= 0 && !bound)
+		typerune(r);
 }
 
 /* A key that no keyboard sent (/wm/ctl): down, up or both. p9wl gets
@@ -3379,10 +3556,14 @@ enum { Kdn = 1, Kupw = 2 };
 static void
 injectkey(int r, int mods, int how)
 {
-	Conn *c;
 	int code;
 
 	code = -1 - r;		/* no evdev code is negative */
+	if(lk.on){
+		if(how & Kdn)
+			lockkey(r, mods);
+		return;
+	}
 	if((how & Kdn) && !policy_key(r, r, mods)){
 		if(kbdext()){
 			extfocus();
@@ -3391,8 +3572,7 @@ injectkey(int r, int mods, int how)
 			keystate(code, 1, r);
 			if(how == Kdn && (r == Kshift || r == Kctl || r == Kalt || r == P9_Kaltgr || r == P9_Kmod4))
 				return;		/* held, not typed */
-			if((c = kbdconn()) != nil)
-				gfx_keystroke(&c->c, r);
+			typerune(r);
 		}
 	}
 	if(how & Kupw)
@@ -3405,7 +3585,11 @@ core_focusout(void)
 	Conn *c;
 
 	ext_send("release");	/* we won't see the keys go up */
+	lk.nmods = 0;
 	nheld = 0;
+	ntapkeys = 0;
+	if(tapped && keyconn)
+		tapstate('K');
 	putkey(keyconn, Keynone);
 	if(cur && (c = top(cur)))
 		gfx_abortcompose(&c->c);
@@ -3421,6 +3605,232 @@ int
 core_quitting(void)
 {
 	return quitting;
+}
+
+/* ---- the lock ---- */
+
+int
+core_locked(void)
+{
+	return lk.on;
+}
+
+static void
+lockclear(void)
+{
+	explicit_bzero(lk.pw, sizeof lk.pw);
+	lk.n = 0;
+}
+
+static void
+lockon(void)
+{
+	if(lk.on)
+		return;
+	if(back){	/* not before the first frame: nothing is there yet */
+		uicancel();
+		if(ui.b & 7)	/* the program that has the buttons sees them go up */
+			core_mouse(ui.xy.x, ui.xy.y, 0, 0, wm_msec());
+		extmouseto(nil, ui.xy, 0, wm_msec());
+		core_focusout();
+	}
+	lockclear();
+	lk.checking = 0;
+	lk.msg = nil;
+	lk.on = 1;
+	event("locked 1");
+	updatecursor();
+	core_damageall();
+}
+
+/* The password was right. */
+static void
+lockoff(void)
+{
+	if(!lk.on)
+		return;
+	lockclear();
+	lk.on = 0;
+	ui.state = (ui.b & 7) ? Swallow : Idle;
+	event("locked 0");
+	updatecursor();
+	core_damageall();
+}
+
+/* For wm_main, before there is a screen. */
+void
+core_startlocked(void)
+{
+	lk.on = 1;
+}
+
+/* Keys that type nothing go on to p9wl, but not to its programs: it follows
+ * Caps Lock and the like. */
+static void
+lockcode(int code, int down, int r)
+{
+	int i;
+
+	for(i = 0; i < lk.nmods; i++)
+		if(lk.mods[i] == code)
+			break;
+	if(down && r < 0 && i == lk.nmods && i < nelem(lk.mods))
+		lk.mods[lk.nmods++] = code;
+	else if(!down && i < lk.nmods)
+		lk.mods[i] = lk.mods[--lk.nmods];
+	else
+		return;
+	ext_send("key %d %d 1", code, down);
+}
+
+/* A key for the password. */
+static void
+lockkey(int r, int mods)
+{
+	Rune u;
+	char hex[2*sizeof lk.pw + 1];
+	int i;
+
+	if(r < 0 || lk.checking)
+		return;
+	if(r == 0x15 || r == P9_Kesc)
+		lockclear();
+	else if(r == P9_Kbs){
+		while(lk.n > 0 && (lk.pw[--lk.n] & 0xC0) == 0x80)
+			;
+	}else if(r == '\n' || r == '\r'){
+		if(lk.n == 0)
+			return;
+		for(i = 0; i < lk.n; i++)
+			sprint(hex+2*i, "%02x", (uchar)lk.pw[i]);
+		wm_emit("auth %s", hex);
+		explicit_bzero(hex, sizeof hex);
+		lk.checking = 1;
+	}else if(r < ' ' || r >= 0x7F && r < 0xA0 || r >= 0xF000 && r < 0xF900
+	|| r > Runemax || mods & (Mctl|Malt|Msuper) || lk.n + UTFmax > sizeof lk.pw)
+		return;
+	else{
+		u = r;
+		lk.n += runetochar(lk.pw + lk.n, &u);
+	}
+	lk.msg = nil;
+	core_damageall();
+}
+
+static void
+hidecursor(void)
+{
+	static u32int none[1];
+
+	if(shownext == 2)
+		return;
+	shownext = 2;
+	shown = nil;
+	if(backend && backend->setcursor)
+		backend->setcursor(none, 1, 1, 0, 0);
+}
+
+/* A dot in back, with a smooth edge. */
+static void
+dot(Point c, double rad, u32int rgb, Rectangle clip)
+{
+	int x, y, i, v;
+	double a;
+	u32int *p, o;
+	Rectangle r;
+
+	r = insetrect(Rpt(c, c), -(int)rad - 2);
+	if(!rectclip(&r, clip))
+		return;
+	for(y = r.min.y; y < r.max.y; y++)
+		for(x = r.min.x; x < r.max.x; x++){
+			a = rad + 0.5 - hypot(x - c.x, y - c.y);
+			if(a <= 0)
+				continue;
+			if(a > 1)
+				a = 1;
+			p = wordaddr(back, Pt(x, y));
+			o = 0;
+			for(i = 0; i < 24; i += 8){
+				v = (*p>>i & 0xFF)*(1-a) + (rgb>>i & 0xFF)*a + 0.5;
+				o |= (u32int)v<<i;
+			}
+			*p = o;
+		}
+}
+
+enum { Dotr = 7, Dotgap = 26, Maxdots = 24 };
+
+/* The middle of a monitor, whose middle is c; in back. */
+static void
+lockbox(Point c, Rectangle clip)
+{
+	u32int bg;
+	int i, n;
+	char *s;
+	Memimage *ink;
+
+	fill(clip, clip, bgcol);
+	bg = xrgb(bgcol);
+	n = 0;
+	for(i = 0; i < lk.n; i++)
+		n += (lk.pw[i] & 0xC0) != 0x80;
+	if(n > Maxdots)
+		n = Maxdots;
+	for(i = 0; i < n; i++)
+		dot(Pt(c.x + i*Dotgap - (n-1)*Dotgap/2, c.y), Dotr, xrgb(lk.msg ? red : titlecol), clip);
+	s = lk.checking ? "Checking" : lk.msg ? lk.msg : n ? "" : "Locked. Type your password";
+	if(lockfont == nil)
+		return;
+	ink = 2*(bg>>16 & 0xFF) + 5*(bg>>8 & 0xFF) + (bg & 0xFF) > 8*128 ? black : white;
+	back->clipr = clip;
+	memimagestring(back, Pt(c.x - memsubfontwidth(lockfont, s).x/2, c.y + 2*Dotgap), ink, ZP, lockfont, s);
+	back->clipr = back->r;
+}
+
+/* The locked screen, instead of all else. */
+static void
+lockdraw(Rectangle r)
+{
+	int i, gpu;
+	Rectangle m;
+	Point c;
+
+	fill(r, r, bgcol);
+	for(i = 0; i < nout; i++){
+		m = outrect(&outs[i]);
+		c = divpt(addpt(m.min, m.max), 2);
+		if(!rectclip(&m, insetrect(Rpt(c, c), -Maxdots*Dotgap/2 - Dotgap))
+		|| !rectclip(&m, r) || !rectclip(&m, back->r))
+			continue;
+		gpu = ongpu;	/* as in gpumenu */
+		ongpu = 0;
+		lockbox(c, m);
+		ongpu = gpu;
+		if(!gpu)
+			continue;
+		tex_upload(&menutex, (uint32_t*)wordaddr(back, m.min), back->width*4, Dx(m), Dy(m), 0, 0, Dx(m), Dy(m));
+		if(menutex)
+			gpu_draw(menutex, m.min.x, m.min.y, r.min.x, r.min.y, r.max.x, r.max.y, 0);
+	}
+}
+
+/* lock on | off | wrong | broken: from Go, which checks passwords */
+static char*
+lockreq(char *f)
+{
+	if(strcmp(f, "on") == 0)
+		lockon();
+	else if(strcmp(f, "off") == 0)
+		lockoff();
+	else if(strcmp(f, "wrong") == 0 || strcmp(f, "broken") == 0){
+		lockclear();
+		lk.checking = 0;
+		lk.msg = f[0] == 'w' ? "Wrong password" : "Can't check passwords: see p9wm's log";
+		core_damageall();
+	}else
+		return reply("!bad lock request");
+	return reply("");
 }
 
 /* ---- requests from Go ---- */
@@ -3725,6 +4135,10 @@ ctl(int nf, char **f, char *rest)
 		core_damageall();
 		return reply("");
 	}
+	if(strcmp(f[0], "lock") == 0 && nf == 1){	/* from the policy: Go does it */
+		wm_emit("lock now");
+		return reply("");
+	}
 	if(strcmp(f[0], "quit") == 0 && nf == 1){
 		core_quit();
 		return reply("");
@@ -3765,7 +4179,7 @@ recolor(Memimage *m, u32int argb)
 	memfillcolor(m, argb<<8 | 0xFF);
 }
 
-/* style NAME VALUE...: see POLICY.md */
+/* style NAME VALUE...: see doc/POLICY.md */
 static char*
 setstyle(int nf, char **f)
 {
@@ -3848,6 +4262,28 @@ clampplace(int v)
 	return v < -30000 ? -30000 : v > 30000 ? 30000 : v;
 }
 
+/* How often has session's program attached to its window's image, and is what
+ * it has the present one? */
+static char*
+attached(int session)
+{
+	int i, j, n, now;
+	Conn *c;
+
+	for(i = 0; i < nwin; i++)
+		for(j = 0; j < wins[i]->nconn; j++){
+			c = wins[i]->conn[j];
+			if(c->keys != session)
+				continue;
+			qlock(&drawlk);
+			n = c->c.nattach;
+			now = c->c.attvers == c->c.imgvers;
+			qunlock(&drawlk);
+			return reply("%d %d", n, now);
+		}
+	return reply("!no such session");
+}
+
 char*
 core_request(const char *req)
 {
@@ -3868,6 +4304,8 @@ core_request(const char *req)
 	out = nil;
 	if(nf == 0)
 		out = reply("!empty request");
+	else if(strcmp(f[0], "lock") == 0)
+		out = nf == 2 ? lockreq(f[1]) : reply("%d", lk.on);
 	else if(strcmp(f[0], "list") == 0){
 		fmtstrinit(&fmt);
 		for(i = 0; i < nwin; i++)
@@ -3888,7 +4326,14 @@ core_request(const char *req)
 	else if(strncmp(req, "setsnarf", 8) == 0 && (req[8] == ' ' || req[8] == 0)){
 		core_putsnarf((char*)req + (req[8] ? 9 : 8));
 		out = reply("");
-	}else if(strcmp(f[0], "outputs") == 0 && nf == 1){
+	}else if(strcmp(f[0], "tap") == 0 && nf == 2){
+		settap(atoi(f[1]));
+		out = reply("");
+	}else if(strcmp(f[0], "tapkey") == 0 && nf >= 2)
+		out = tapkey(nf-1, f+1);
+	else if(strcmp(f[0], "attached") == 0 && nf == 2)
+		out = attached(atoi(f[1]));
+	else if(strcmp(f[0], "outputs") == 0 && nf == 1){
 		/* one line each: name minx miny maxx maxy current (has the pointer) */
 		fmtstrinit(&fmt);
 		for(i = 0; i < nout; i++){
@@ -3938,6 +4383,11 @@ core_request(const char *req)
 		/* windows hidden and shown from now on go and come this way; 0 0: they fade */
 		slide = Pt(atoi(f[1]), atoi(f[2]));
 		out = reply("");
+	}else if(strcmp(f[0], "desk") == 0 && nf == 3){
+		/* desk N I: the policy is a desktop's (ext.c) */
+		desktop = 1;
+		ext_send("desk %d %d", atoi(f[1]), atoi(f[2]));
+		out = reply("");
 	}else if(strcmp(f[0], "tell") == 0 && nf >= 2){
 		/* the policy to programs that read /wm/event */
 		wm_emit("tell %s", after(req, s, f[0]));
@@ -3966,7 +4416,12 @@ core_request(const char *req)
 		out = reply("!no such window");
 	else if(strcmp(f[0], "wctl") == 0 && nf >= 2)
 		out = wctl(w, nf-2, f+2);
-	else if(strcmp(f[0], "shm") == 0 && nf >= 4)
+	else if(strcmp(f[0], "task") == 0 && nf == 4){
+		/* task N MAX MIN: have taskbars show it so */
+		ext_send("task %d %d %d %d %.1000s", w->id, w->ext ? w->ext->s : 0, atoi(f[2]) | atoi(f[3])<<1
+			| (w == cur)<<2 | w->full<<3, (int)(outof(w) - outs), w->label[0] ? w->label : "window");
+		out = reply("");
+	}else if(strcmp(f[0], "shm") == 0 && nf >= 4)
 		out = shm(w, atoi(f[2]), nf-3, f+3);
 	else if(strcmp(f[0], "warp") == 0 && nf == 4){
 		char *e = core_warp(w, Pt(atoi(f[2]), atoi(f[3])));
@@ -4025,6 +4480,11 @@ core_init(const char *drawname)
 		menufont = openmemsubfont(p);
 		if(menufont == nil)
 			fprint(2, "p9wm: menu font %s: %r\n", p);
+		free(p);
+		p = smprint("%s/font/fixed/10x20.0000", getenv("PLAN9"));
+		lockfont = openmemsubfont(p);
+		if(lockfont == nil)
+			lockfont = menufont;
 		free(p);
 	}
 	return 0;

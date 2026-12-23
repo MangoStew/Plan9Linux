@@ -58,7 +58,7 @@ export DISPLAY=$D
 xterm -T 'an X program' -e sh 2>"$T/xerr" & X=$!
 check "xterm: a window"            waitfor '[ $(wins | wc -w) = 2 ]'
 x=$(wins | tr ' ' '\n' | grep -vx $w | tail -1)
-check "xterm: its label"           waitfor '[ "$(label $x)" = "an X program" ]'
+check "xterm: its label"           waitfor '[ "$(label $x)" = "p9wl an X program" ]'
 check "xterm: drawn"               waitfor '[ "$(sum)" != "$s0" ]'
 echo current | $W write win/$x/ctl; sleep 0.5
 typ 'echo "aB|~\$" >$T/typed; stty size >$T/size'

@@ -12,7 +12,7 @@
  * into them; or, without a GPU or if the display refuses its buffers, dumb
  * ones, into which the core's image is copied. k.gpu says which.
  *
- * Safety: Ctrl-Alt-Backspace quits; Ctrl-Alt-Fn switches VT. If p9wm
+ * Safety: Ctrl-Alt-Backspace quits, unless the screen is locked; Ctrl-Alt-Fn switches VT. If p9wm
  * dies, logind (or seatd) gives the VT back in text mode.
  */
 #define _GNU_SOURCE
@@ -1195,7 +1195,8 @@ key(uint32_t code, int down)
 	}
 	/* the escape hatches come first */
 	if(ctlalt && s == XKB_KEY_BackSpace){
-		core_quit();
+		if(!core_locked())	/* there may be a shell behind us */
+			core_quit();
 		return;
 	}
 	if(s >= XKB_KEY_XF86Switch_VT_1 && s <= XKB_KEY_XF86Switch_VT_12){

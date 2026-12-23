@@ -118,6 +118,8 @@ get(const char *dir, const char *name)
 		if(k <= 0)
 			break;
 		n += k;
+		if(strcmp(name, "wctl") == 0)
+			break;	/* the next read waits for a change */
 		if(max-n < 2048){
 			if((nb = realloc(b, max *= 2)) == NULL)
 				free(b);

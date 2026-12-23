@@ -41,7 +41,7 @@ SUPER=8 SHIFT=1 CTL=2
 "$T/bin/p9wm" -b headless -size 1024x768 -wl -term 'sleep 600' 2>"$T/log" & P=$!
 check "p9wl gives a display"       waitfor "grep -q 'Wayland display wayland-' $T/log"
 key 0xA $SUPER
-check "super-return: foot"         waitfor "[ \"\$(wins)\" = 1 ] && [ \"\$($W read win/1/label)\" = foot ]"
+check "super-return: foot"         waitfor "[ \"\$(wins)\" = 1 ] && [ \"\$($W read win/1/label)\" = 'p9wl foot' ]"
 check "fills the screen"           test "$(rect 1)" = "0 0 1024 768"
 sleep 0.5
 typ 'echo "$WAYLAND_DISPLAY" >$T/out1'
@@ -49,7 +49,7 @@ check "typing reaches it"          waitfor "grep -qx 'wayland-0' $T/out1"
 typ 'echo "a|B~{é}" | tr a-z A-Z >$T/out2'
 check "shifted keys"               waitfor "grep -q '^A|B~{' $T/out2"
 typ 'printf "\033]2;hello there\007"'
-check "title becomes the label"    waitfor "[ \"\$($W read win/1/label)\" = 'hello there' ]"
+check "title becomes the label"    waitfor "[ \"\$($W read win/1/label)\" = 'p9wl hello there' ]"
 typ 'stty size >$T/size1'
 waitfor "[ -s $T/size1 ]"
 

@@ -1,6 +1,6 @@
 /*
  * p9win: a p9wm window for a C program, through the window's files alone
- * (/wm; PORTING.md says what each file does). Copy p9win.[ch] into the
+ * (/wm; doc/PORTING.md says what each file does). Copy p9win.[ch] into the
  * program; they need only libc and pthreads. MIT licence.
  *
  *	P9win *w = p9win_open(0);

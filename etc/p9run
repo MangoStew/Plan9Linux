@@ -4,7 +4,7 @@
 # Wayland programs are on (-wl): super-return is foot, super-p wmenu-run.
 # X programs work too, given xwayland-satellite and Xwayland (-x=false: no).
 # Installed by guix.scm, which fills in @PLAN9@; see run.sh.
-# Ctrl-Alt-Backspace quits. Logs: ~/.local/state/p9/{p9wm,p9d}.log
+# Ctrl-Alt-Backspace quits (not while locked). Exit status 3: log out. Logs: ~/.local/state/p9/{p9wm,p9d}.log
 bin=$(dirname "$(readlink -f "$0")")
 export PLAN9=@PLAN9@
 # foot, wmenu and the X server come last: your own, if installed, win
@@ -23,8 +23,23 @@ p9d -srv "$P9SRV" 2>>"$log/p9d.log" &
 i=0
 until [ -S "$P9SRV/p9d" ] || [ $i = 20 ]; do sleep 0.1; i=$((i+1)); done
 echo "$(date): p9run $bin $*" >>"$log/p9wm.log"
-p9wm -b kms -wl "$@" 2>>"$log/p9wm.log"
-r=$?
+# While the screen is locked there is $log/locked. p9wm starts locked then, and
+# if it dies it is started again: a shell here would be open to anyone.
+rm -f "$P9SRV/logout"
+while :; do
+	stty -isig 2>/dev/null	# no Ctrl-C out of this
+	p9wm -b kms -wl -lockfile "$log/locked" "$@" 2>>"$log/p9wm.log"
+	r=$?
+	[ -e "$log/locked" ] || break
+	echo "$(date): p9wm ended ($r) while locked; again" >>"$log/p9wm.log"
+	sleep 1
+done
+stty isig 2>/dev/null
+if [ -e "$P9SRV/logout" ]; then	# p9session: log out
+	rm -f "$P9SRV/logout"
+	exit 3
+fi
 echo "p9wm exited ($r); log: $log/p9wm.log"
 [ $r = 0 ] || tail -n 5 "$log/p9wm.log"
+[ $r = 3 ] && r=1	# 3 is for log out
 exit $r	# p9d stays, as after a login

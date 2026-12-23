@@ -166,6 +166,7 @@ void core_keycode(int code, int down, int rune, int base, int mods);
 void core_setkeymap(char *xkbtext);	/* malloc'd; the core keeps it */
 void core_focusout(void);
 void core_quit(void);
+int core_locked(void);			/* then no key may end p9wm */
 
 /* core.c, called by loop.c */
 int core_init(const char *drawname);
@@ -173,6 +174,7 @@ char *core_request(const char *req);	/* malloc'd reply; "!err" on error */
 void core_frame(void);			/* composite + present if damaged */
 int core_animwait(void);		/* ms until core_frame has something to move, or -1 */
 int core_quitting(void);
+void core_startlocked(void);
 
 /* draw.c: the devdraw socket server */
 int draw_listen(const char *name);
@@ -210,6 +212,7 @@ void core_exttitle(int s, const char *title);
 void core_extdel(int s);
 void core_extcursor(const uint32_t *pix, int w, int h, int hx, int hy);
 void core_extsnarf(const char *text);
+void core_extask(int s, int id, const char *what);
 void core_extflush(void);	/* before poll: tell p9wl what changed */
 
 /* loop.c */

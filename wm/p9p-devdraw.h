@@ -87,6 +87,9 @@ struct Client
 	int		slot;
 	int		refreshme;
 	int		infoid;
+	int		imgvers;	/* p9wm: which screenimage this is */
+	int		attvers;	/* that of the last one attached by name, if it was the present one */
+	int		nattach;	/* so many times, by name */
 	int		op;
 	int		displaydpi;
 	int		forcedpi;
@@ -241,3 +244,6 @@ extern Client *client0; // set in single-client mode
 void	draw_freeclient(Client*);
 void	srv_runmsg(Client*, Wsysmsg*);
 void	draw_send(Client*, uchar*, int);
+
+/* warp.c */
+int drawwarp(Memimage *dst, Point dp, Rectangle r, Memimage *src, Point sp, int m[6], int smooth, int op);

@@ -16,7 +16,7 @@
 --	mod-shift-space	float or tile the window	mod-e	fullscreen
 --	mod-minus, mod-equal	gaps smaller/larger
 --	mod-comma, mod-period	focus the monitor left/right (shift: send)
---	mod-shift-r	reload	mod-shift-q	quit
+--	mod-shift-l	lock	mod-shift-r	reload	mod-shift-q	quit
 -- mod-button1 moves, mod-button3 resizes (they float it), mod-button2 tiles.
 --
 -- In ~/.config/p9wm/init.lua:
@@ -587,6 +587,7 @@ function ember.keys()
 	bind("button2", function(b) if win[b.id] then ember.togglefloating(b.id) end end)
 	bind("button3", function(b) ember.drag(b, wm.edge) end)
 	bind("shift-r", wm.reload)
+	bind("shift-l", wm.lock)
 	bind("shift-q", wm.quit)
 end
 

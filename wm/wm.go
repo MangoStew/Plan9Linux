@@ -47,6 +47,9 @@ func Run(backend string, w, h int, drawname, arg string) error {
 	return nil
 }
 
+// StartLocked, before Run, has the screen locked from its first frame on.
+func StartLocked() { C.wm_startlocked() }
+
 // Request sends one request to the core and waits for the reply.
 func Request(req string) (string, error) {
 	cr := C.CString(req)

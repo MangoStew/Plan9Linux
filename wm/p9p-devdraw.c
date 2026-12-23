@@ -26,6 +26,7 @@ void
 draw_initdisplaymemimage(Client *c, Memimage *m)
 {
 	c->screenimage = m;
+	c->imgvers = 1;
 	m->screenref = 1;
 	c->slot = 0;
 	c->clientid = 1;
@@ -54,6 +55,7 @@ gfx_replacescreenimage(Client *c, Memimage *m)
 	qlock(&drawlk);
 	om = c->screenimage;
 	c->screenimage = m;
+	c->imgvers++;
 	m->screenref = 1;
 	if(om && --om->screenref == 0){
 		_freememimage(om);
@@ -644,6 +646,7 @@ err:
 int
 draw_datawrite(Client *client, void *v, int n)
 {
+	int warp[6];
 	char cbuf[40], *err, ibuf[12*12+1], *s;
 	int c, ci, doflush, dstid, e0, e1, esize, j, m;
 	int ni, nw, oesize, oldn, op, ox, oy, repl, scrnid, y;
@@ -685,7 +688,7 @@ draw_datawrite(Client *client, void *v, int n)
 			if(n < m)
 				goto Eshortdraw;
 			dstid = BGLONG(a+1);
-			scrnid = BGSHORT(a+5);
+			scrnid = BGLONG(a+5);
 			refresh = a[9];
 			chan = BGLONG(a+10);
 			repl = a[14];
@@ -1092,6 +1095,8 @@ draw_datawrite(Client *client, void *v, int n)
 			memmove(di->name, a+6, j);
 			di->name[j] = 0;
 			client->infoid = dstid;
+			client->attvers = di->image == client->screenimage ? client->imgvers : 0;
+			client->nattach++;
 			continue;
 
 		/* name an image: 'N' dstid[4] in[1] j[1] name[j] */
@@ -1122,6 +1127,28 @@ draw_datawrite(Client *client, void *v, int n)
 					goto Ewrongname;
 				drawdelname(client, dn);
 			}
+			continue;
+
+		/* p9wm, as 9front: 'w' dstid[4] dp[2*4] R[4*4] srcid[4] sp[2*4]
+		 * maskid[4] mp[2*4] warp[3*3*4] flags[1]; the mask is ignored */
+		case 'w':
+			m = 1+4+2*4+4*4+4+2*4+4+2*4+3*3*4+1;
+			if(n < m)
+				goto Eshortdraw;
+			dst = drawimage(client, a+1);
+			dstid = BGLONG(a+1);
+			src = drawimage(client, a+29);
+			if(!dst || !src)
+				goto Enodrawimage;
+			drawpoint(&p, a+5);
+			drawrectangle(&r, a+13);
+			drawpoint(&sp, a+33);
+			for(j = 0; j < 6; j++)
+				warp[j] = BGLONG(a+53+4*j);
+			op = drawclientop(client);
+			if(drawwarp(dst, p, r, src, sp, warp, a[53+3*3*4]&1, op) < 0)
+				goto Edrawmem;
+			dstflush(client, dstid, dst, r);
 			continue;
 
 		/* position window: 'o' id[4] r.min [2*4] screenr.min [2*4] */

@@ -30,12 +30,14 @@ import (
 //	         (not when p9wm is nested); its record is read like any other
 //	cons     write: it appears in the terminal in the window, if there is one.
 //	         read: what is typed; whole lines, or as typed after
-//	consctl  "rawon", as long as consctl is kept open
+//	consctl  "rawon", "holdon" (reads of cons wait for "holdoff"), as long
+//	         as consctl is kept open; one open at a time, as of mouse to read
 //	kbd      read: keys going down and up, as in 9front: one message a read,
 //	         ending in a zero byte: 'k' (a key went down) or 'K' (up) and
 //	         the keys now down, unshifted, or 'c' and a typed character.
 //	         One open at a time; meanwhile cons gets nothing
-//	cursor   write: a 72-byte Plan 9 cursor; anything shorter: the arrow
+//	cursor   write: a 72-byte Plan 9 cursor; anything shorter, or closing
+//	         it: the arrow
 //	draw/    draw(3): new, N/{ctl,data,refresh}
 //	text     read: the text in the window, if a 9term is in it
 //	winname  the window's image, for draw(3)'s 'n' message
@@ -87,8 +89,16 @@ type session struct {
 	winname   string
 	wantmouse bool
 	mouse     []mouseEvent
+	lastb     int32      // buttons in the last record read
+	at        mouseEvent // where the pointer was last
+	rsent     time.Time  // when an 'r' was queued that the program hasn't attached for
+	rcount    int        // its attaches then
+	rowed     bool       // another is due then, if it attaches to an older image
 	warps     [][2]int32 // asked for, records not seen yet
 	raw       int
+	holding   int // typed lines wait
+	mouseopen bool
+	ctlopen   bool
 	keys      []rune // down now
 	kbdopen   bool
 	kbd       [][]byte // kbd's messages
@@ -225,16 +235,19 @@ func newSession(id int) (*session, error) {
 func (s *session) bindScreen(vers int) error {
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
-	name := fmt.Sprintf("window.%d.%d", s.id, vers)
-	naming := func(in byte, n string) []byte {
-		return append([]byte{'N', 0, 0, 0, 0, in, byte(len(n))}, n...)
-	}
+	// libdraw keeps off the outer 4 pixels, rio's border, but for this name:
+	// our borders aren't in the image
+	name := fmt.Sprintf("noborder.%d.%d", s.id, vers)
 	var m []byte
 	if s.winname != "" {
-		m = append(naming(0, s.winname), 'f', 0, 0, 0, 0)
+		// The old image and its name stay until the program has freed what it
+		// has of them. Without the name, what it is still drawing there would
+		// be refused, and with it the rest of that write: rio, with windows
+		// of its own, was left half drawn.
+		m = append(m, 'f', 0, 0, 0, 0)
 	}
-	m = append(m, 'J')
-	m = append(m, naming(1, name)...)
+	m = append(m, 'J', 'N', 0, 0, 0, 0, 1, byte(len(name)))
+	m = append(m, name...)
 	if err := s.dev.draw(m); err != nil {
 		return err
 	}
@@ -281,7 +294,16 @@ func (s *session) mousePump() {
 			}
 			vers++
 		}
+		var att int
+		var now bool
+		if e.resized {
+			att, now = s.attached()
+		}
 		s.mu.Lock()
+		if e.resized {
+			e.resized = s.tellResize(att, now)
+		}
+		s.at = e
 		if i := slices.Index(s.warps, [2]int32{e.x, e.y}); i >= 0 {
 			s.warps = s.warps[i+1:]
 			e.alone = true
@@ -289,7 +311,7 @@ func (s *session) mousePump() {
 		if s.wantmouse || e.resized {
 			q := s.mouse
 			if n := len(q); n > 0 && !e.resized && !q[n-1].resized && !e.alone && !q[n-1].alone && q[n-1].b == e.b &&
-				(n == 1 || q[n-2].b == e.b) {
+				(n == 1 && s.lastb == e.b || n > 1 && q[n-2].b == e.b) {
 				q[n-1] = e // only the last of a run of moves matters
 			} else {
 				q = append(q, e)
@@ -301,6 +323,84 @@ func (s *session) mousePump() {
 			s.changed()
 		}
 		s.mu.Unlock()
+	}
+}
+
+// A program that attaches twice to one image, as its getwindow does for each
+// 'r', has the windows it made on the first one paint over the second when
+// they go. So after a quick run of resizes it gets a single 'r', and another
+// only if it attached to an image that was already old. This is for libdraw's
+// programs, which attach by name; others get every 'r'.
+
+// attached: how often the program attached to the window's image, and is it to
+// the present one.
+func (s *session) attached() (n int, now bool) {
+	a, err := wm.Request(fmt.Sprintf("attached %d", s.id))
+	if err == nil {
+		var cur int
+		fmt.Sscan(a, &n, &cur)
+		now = cur != 0
+	}
+	return n, now
+}
+
+const attachTime = 2 * time.Second // for a program that heeds an 'r'
+
+// tellResize: is a resize to be told now? Called with s.mu held.
+func (s *session) tellResize(att int, now bool) bool {
+	switch {
+	case att == 0:
+		return true
+	case now: // it saw the new image before we could say
+		return false
+	case att == s.rcount && time.Since(s.rsent) < attachTime:
+		s.rowed = true
+		return false
+	}
+	s.waitAttach(att)
+	return true
+}
+
+// waitAttach: an 'r' was just queued. Called with s.mu held.
+func (s *session) waitAttach(att int) {
+	t := time.Now()
+	s.rsent, s.rcount, s.rowed = t, att, false
+	time.AfterFunc(attachTime, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.rsent == t && s.rowed && !s.dead {
+			s.resizeNow(att)
+		}
+	})
+}
+
+// resizeNow queues an 'r' without the core's asking. Called with s.mu held.
+func (s *session) resizeNow(att int) {
+	e := s.at
+	e.resized, e.alone, e.msec = true, false, wm.Msec()
+	s.waitAttach(att)
+	s.mouse = append(s.mouse, e)
+	s.changed()
+}
+
+// drew is called after the program's draw messages: did it attach?
+func (s *session) drew() {
+	s.mu.Lock()
+	waiting := !s.rsent.IsZero()
+	s.mu.Unlock()
+	if !waiting {
+		return
+	}
+	n, now := s.attached()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n == s.rcount || s.rsent.IsZero() {
+		return
+	}
+	if s.rowed && !now {
+		s.resizeNow(n)
+	} else {
+		s.rsent, s.rowed = time.Time{}, false
 	}
 }
 
@@ -521,13 +621,17 @@ func (h *devHandle) Close() error {
 
 // deviceFiles are window id's devices.
 func deviceFiles(id int) []srv9p.Node {
-	file := func(name string, perm uint32, open func(s *session, mode uint8) *devHandle) srv9p.Node {
+	file := func(name string, perm uint32, open func(s *session, mode uint8) (*devHandle, error)) srv9p.Node {
 		return &devFile{name: name, perm: perm, path: srv9p.NewPath(), open: func(mode uint8) (srv9p.Handle, error) {
 			s, err := openSession(id, false)
 			if err != nil {
 				return nil, err
 			}
-			h := open(s, mode)
+			h, err := open(s, mode)
+			if err != nil {
+				s.release()
+				return nil, err
+			}
 			if c := h.close; c != nil {
 				h.close = func() { c(); s.release() }
 			} else {
@@ -559,7 +663,7 @@ func deviceFiles(id int) []srv9p.Node {
 		&devFile{name: "kbd", perm: 0400, path: srv9p.NewPath(), open: func(uint8) (srv9p.Handle, error) {
 			return openKbd(id)
 		}},
-		file("cursor", 0200, openCursor),
+		file("cursor", 0600, openCursor), // libdraw opens it to read too
 		&srv9p.TextFile{Name: "winname", Perm: 0400, Get: func() (string, error) {
 			sessMu.Lock()
 			defer sessMu.Unlock()
@@ -580,11 +684,30 @@ func deviceFiles(id int) []srv9p.Node {
 	}
 }
 
-func openMouse(s *session, _ uint8) *devHandle {
+func openMouse(s *session, mode uint8) (*devHandle, error) {
+	if mode == proto.OWRITE {
+		// rio refuses this one too, but on Linux a write waits for a read of
+		// the same open file, so programs open it again to move the pointer
+		return &devHandle{write: s.moveMouse}, nil
+	}
+	att, now := s.attached()
 	s.mu.Lock()
-	s.wantmouse = true
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	if s.mouseopen {
+		return nil, errInUse
+	}
+	// what happened before isn't for this program
+	s.mouseopen, s.wantmouse, s.mouse, s.lastb = true, true, nil, 0
+	s.rsent, s.rowed = time.Time{}, false
+	if att > 0 && !now { // but this is: it was resized between its getwindow and here
+		s.resizeNow(att)
+	}
 	return &devHandle{
+		close: func() {
+			s.mu.Lock()
+			s.mouseopen, s.wantmouse, s.mouse = false, false, nil
+			s.mu.Unlock()
+		},
 		read: func(ctx context.Context, _ int, _ int64) ([]byte, error) {
 			var e mouseEvent
 			err := s.wait(ctx, func() bool {
@@ -592,6 +715,7 @@ func openMouse(s *session, _ uint8) *devHandle {
 					return false
 				}
 				e, s.mouse = s.mouse[0], s.mouse[1:]
+				s.lastb = e.b
 				return true
 			})
 			if err != nil {
@@ -603,33 +727,35 @@ func openMouse(s *session, _ uint8) *devHandle {
 			}
 			return fmt.Appendf(nil, "%c%11d %11d %11d %11d ", t, e.x, e.y, e.b, e.msec), nil
 		},
-		write: func(p []byte) error {
-			var x, y int32
-			if _, err := fmt.Sscan(strings.TrimPrefix(string(p), "m"), &x, &y); err != nil {
-				return errors.New("bad mouse message (want: m x y)")
-			}
-			w := [2]int32{x, y}
-			s.mu.Lock()
-			s.warps = append(s.warps, w)
-			s.mu.Unlock()
-			_, err := wm.Request(fmt.Sprintf("warp %d %d %d", s.win, x, y))
-			if err != nil {
-				s.mu.Lock()
-				if i := slices.Index(s.warps, w); i >= 0 {
-					s.warps = slices.Delete(s.warps, i, i+1)
-				}
-				s.mu.Unlock()
-			}
-			return err
-		},
+		write: s.moveMouse,
+	}, nil
+}
+
+func (s *session) moveMouse(p []byte) error {
+	var x, y int32
+	if _, err := fmt.Sscan(strings.TrimPrefix(string(p), "m"), &x, &y); err != nil {
+		return errors.New("bad mouse message (want: m x y)")
 	}
+	w := [2]int32{x, y}
+	s.mu.Lock()
+	s.warps = append(s.warps, w)
+	s.mu.Unlock()
+	_, err := wm.Request(fmt.Sprintf("warp %d %d %d", s.win, x, y))
+	if err != nil {
+		s.mu.Lock()
+		if i := slices.Index(s.warps, w); i >= 0 {
+			s.warps = slices.Delete(s.warps, i, i+1)
+		}
+		s.mu.Unlock()
+	}
+	return err
 }
 
 func openCons(s *session, _ uint8) *devHandle {
 	return &devHandle{read: func(ctx context.Context, n int, _ int64) ([]byte, error) {
 		var b []byte
 		err := s.wait(ctx, func() bool {
-			if len(s.typed) == 0 {
+			if len(s.typed) == 0 || s.holding > 0 {
 				return false
 			}
 			b, s.typed = s.typed[0], s.typed[1:]
@@ -653,7 +779,7 @@ func openKbd(id int) (srv9p.Handle, error) {
 	s.mu.Unlock()
 	if busy {
 		s.release()
-		return nil, &srv9p.Error{Plan9: "file in use", Errno: syscall.EBUSY}
+		return nil, errInUse
 	}
 	return &devHandle{
 		read: func(ctx context.Context, _ int, _ int64) ([]byte, error) {
@@ -676,35 +802,70 @@ func openKbd(id int) (srv9p.Handle, error) {
 	}, nil
 }
 
-func openConsctl(s *session, _ uint8) *devHandle {
+func openConsctl(s *session, _ uint8) (*devHandle, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctlopen {
+		return nil, errInUse
+	}
+	s.ctlopen = true
 	var mu sync.Mutex
-	raw := false
-	set := func(on bool) {
-		mu.Lock()
-		defer mu.Unlock()
-		if on != raw {
-			raw = on
-			s.setRaw(map[bool]int{true: 1, false: -1}[on])
+	raws := 0 // ours of s.raw; both nest, as in 9front
+	set := func(d int) {
+		if raws+d >= 0 {
+			raws += d
+			s.setRaw(d)
 		}
 	}
+	hold := func(d int) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.holding = max(0, s.holding+d)
+		s.changed()
+	}
+	const all = -1 << 30
 	return &devHandle{
 		write: func(p []byte) error {
-			switch strings.TrimSpace(string(p)) {
-			case "rawon":
-				set(true)
-			case "rawoff":
-				set(false)
+			mu.Lock()
+			defer mu.Unlock()
+			m := string(p)
+			switch {
+			case strings.HasPrefix(m, "holdon"):
+				hold(1)
+			case strings.HasPrefix(m, "holdoff"):
+				hold(-1)
+			case strings.HasPrefix(m, "rawon"):
+				hold(all)
+				set(1)
+			case strings.HasPrefix(m, "rawoff"):
+				set(-1)
 			default:
-				return errors.New("bad consctl message")
+				return errors.New("unknown control message")
 			}
 			return nil
 		},
-		close: func() { set(false) },
-	}
+		close: func() {
+			mu.Lock()
+			defer mu.Unlock()
+			hold(all)
+			set(-raws)
+			s.mu.Lock()
+			s.ctlopen = false
+			s.mu.Unlock()
+		},
+	}, nil
 }
 
-func openCursor(s *session, _ uint8) *devHandle {
-	return &devHandle{write: func(p []byte) error {
+func openCursor(s *session, mode uint8) (*devHandle, error) {
+	arrow := append(make([]byte, 72), 1)
+	h := &devHandle{read: func(context.Context, int, int64) ([]byte, error) {
+		return nil, errors.New("cursor read not implemented")
+	}}
+	if mode == proto.OREAD {
+		return h, nil
+	}
+	h.close = func() { s.dev.rpc(mTcursor, arrow) }
+	h.write = func(p []byte) error {
 		m := make([]byte, 73)
 		if len(p) < 72 {
 			m[72] = 1 // the arrow
@@ -716,7 +877,8 @@ func openCursor(s *session, _ uint8) *devHandle {
 		}
 		_, err := s.dev.rpc(mTcursor, m)
 		return err
-	}}
+	}
+	return h, nil
 }
 
 // ---- shm ----
@@ -743,7 +905,7 @@ func shmShown(f []string) {
 
 const shmTimeout = 100 * time.Millisecond
 
-func openShm(s *session, _ uint8) *devHandle {
+func openShm(s *session, _ uint8) (*devHandle, error) {
 	req := func(m string) (string, error) {
 		return wm.Request(fmt.Sprintf("shm %d %d %s", s.win, s.id, m))
 	}
@@ -859,7 +1021,7 @@ func openShm(s *session, _ uint8) *devHandle {
 			}
 		},
 	}
-	return h
+	return h, nil
 }
 
 // openMemfd opens another process's memfd, and nothing else: opening some
@@ -972,8 +1134,12 @@ func (c *drawClient) List() ([]srv9p.Node, error) {
 		file("ctl", 0600, s.paths[1], s.ctlHandle),
 		file("data", 0600, s.paths[2], func() *devHandle {
 			return &devHandle{
-				read:  func(_ context.Context, n int, _ int64) ([]byte, error) { return s.dev.drawRead(n) },
-				write: func(p []byte) error { return s.dev.draw(p) },
+				read: func(_ context.Context, n int, _ int64) ([]byte, error) { return s.dev.drawRead(n) },
+				write: func(p []byte) error {
+					err := s.dev.draw(p)
+					s.drew()
+					return err
+				},
 				close: s.release,
 			}
 		}),

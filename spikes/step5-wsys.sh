@@ -17,6 +17,7 @@ P= D=
 trap 'kill $P $D 2>/dev/null; rm -rf "$T"' EXIT
 W="9p -a unix!$T/srv/wsys"
 c() { echo "$*" | $W write ctl; }
+wctl() { timeout 1 $W -A $1 read wctl; }	# as in rio, the next read waits for a change
 waitfor() { for i in $(seq 50); do eval "$1" >/dev/null 2>&1 && return 0; sleep 0.1; done; return 1; }
 pass=0 fail=0
 t() { eval "$1"; }
@@ -30,7 +31,7 @@ waitfor '[ -S "$T/srv/wsys" ]'
 # ---- views, over 9P ----
 c new -r 10 10 210 110; c new -r 300 10 500 110
 check "view: winid"               t "[ \$($W -A 1 read winid) = 1 ] && [ \$($W -A 2 read winid) = 2 ]"
-check "view: wctl is the window's" t "$W -A 1 read wctl | grep -q '^ *10 *10 *210 *110 ' && $W -A 2 read wctl | grep -q '^ *300 '"
+check "view: wctl is the window's" t "wctl 1 | grep -q '^ *10 *10 *210 *110 ' && wctl 2 | grep -q '^ *300 '"
 echo 'move 20 30' | $W -A 1 write wctl
 check "view: wctl write"          t "$W read win/1/ctl | grep -q '^ *20 *30 *220 *130 '"
 echo one | $W -A 1 write label
@@ -63,7 +64,7 @@ if [ -w "$P9MOUNTD" ]; then
 {
 	echo id $(cat /wm/winid)
 	echo mine >/wm/label && echo label $(cat /wm/label)
-	echo 'move 40 50' >/wm/wctl && echo wctl $(cat /wm/wctl)
+	echo 'move 40 50' >/wm/wctl && echo wctl $(dd bs=128 count=1 </wm/wctl 2>/dev/null)
 	echo wins $(ls /wm/win)
 	head -n 1 /wm/event & e=$!
 	sleep 0.5; echo 'move 60 70' >/wm/wctl; wait $e

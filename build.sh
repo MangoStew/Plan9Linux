@@ -29,4 +29,5 @@ go vet -tags nested ./wm ./cmd/p9wm
 go build -tags nested -o bin/ ./cmd/p9wm
 p9wl/build.sh bin/p9wl
 ports/build.sh bin/p9way
+auth/build.sh bin/p9auth
 echo "built: $(ls bin | tr '\n' ' ')"

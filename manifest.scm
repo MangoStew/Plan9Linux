@@ -21,6 +21,7 @@
        "libdisplay-info" ; EDID parsing
        "pixman"        ; fast CPU fallback for memdraw
        "lua@5.4"       ; config (init.lua)
+       "linux-pam"     ; p9auth: the password that unlocks the screen
        ;; p9wl, the optional Wayland bridge
        "wayland"
        "wayland-protocols"

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"plan9linux/proto"
 	"plan9linux/srv9p"
 	"plan9linux/wm"
 )
@@ -25,10 +26,12 @@ import (
 // window's files, and
 //
 //	win/      the program's windows only: its own and those from clone
+//	wsys/     rio's name for that
 //	clone     as in the full tree
 //	event     those windows' events, and the outputs'; focus 0 is any other's
 //	snarf     only while one of those windows has the focus
 //	outputs
+//	NAME/     what a service gives any program (services.go)
 //
 // A window's number is no secret, so it doesn't open the window: the attach
 // name is "new", as in the full tree, or a pass, which p9wm makes for a
@@ -72,7 +75,7 @@ type viewConn struct {
 	mu   sync.Mutex
 	own  map[int]bool
 	hid  map[int]bool       // those that their program hid
-	dirs map[int]srv9p.Node // win/N
+	dirs map[int]srv9p.Node // win/N; wsys/N under -N
 	// The kernel attaches again for each user of a mount: same pass, same root.
 	pass string
 	root srv9p.Node
@@ -105,13 +108,21 @@ func serveViews(path string) {
 func (v *viewConn) attach(_, spec string) (srv9p.Node, error) {
 	f := strings.FieldsFunc(spec, func(r rune) bool { return r == ' ' || r == ':' })
 	if len(f) > 0 && f[0] == "new" {
-		req, err := newRequest(f[1:])
+		req, m, err := newRequest(f[1:])
 		if err != nil {
 			return nil, err
 		}
 		id, err := v.newWindow(req)
 		if err != nil {
 			return nil, err
+		}
+		if err := settle(id, m); err != nil {
+			return nil, err
+		}
+		if m.hide { // so it may show it
+			v.mu.Lock()
+			v.hid[id] = true
+			v.mu.Unlock()
 		}
 		return &ownWindow{v.tree(id, false), id}, nil
 	}
@@ -181,7 +192,7 @@ func (v *viewConn) focused() error {
 
 // tree is the root for window id (0: none). shm takes memory of any process
 // of ours by its number, so only a program that p9wm started has it.
-func (v *viewConn) tree(id int, shm bool) *srv9p.StaticDir {
+func (v *viewConn) tree(id int, shm bool) *rootDir {
 	kids := []srv9p.Node{
 		&srv9p.TextFile{Name: "outputs", Perm: 0444,
 			Get: func() (string, error) { return wm.Request("outputs") }},
@@ -201,17 +212,22 @@ func (v *viewConn) tree(id int, shm bool) *srv9p.StaticDir {
 			}},
 		&eventFile{path: srv9p.NewPath(), filter: v.event},
 		cloneFile(func() (int, error) { return v.newWindow("new") }),
-		&viewWins{winsDir{path: srv9p.NewPath()}, v, shm},
+		&viewWins{winsDir{path: srv9p.NewPath()}, v, shm, false},
+		&viewWins{winsDir{path: srv9p.NewPath()}, v, shm, true},
 	}
 	if id != 0 {
 		kids = append(kids, v.files(id, "wctl", shm)...)
 		kids = append(kids, winidFile(id))
 	}
-	return srv9p.NewDir("/", 0555, kids...)
+	return newRoot(viewServices, kids...)
 }
 
 func (v *viewConn) files(id int, ctl string, shm bool) []srv9p.Node {
-	return slices.DeleteFunc(winFiles(id, ctl, func(m string) error { return v.wctl(id, m) }),
+	return slices.DeleteFunc(winFiles(id, ctl, func(m string) error {
+		return windowCtl(id, m, v.wctl, v.owns, func(string) error {
+			return errors.New("no new windows with a command here: use clone, or mount /srv/wsys")
+		})
+	}),
 		func(n srv9p.Node) bool {
 			d, err := n.Stat()
 			return err != nil || d.Name == "shm" && !shm
@@ -274,16 +290,31 @@ type viewWins struct {
 	winsDir
 	v   *viewConn
 	shm bool
+	rio bool // as wsys/
+}
+
+func (d *viewWins) Stat() (proto.Dir, error) {
+	s, err := d.winsDir.Stat()
+	if d.rio {
+		s.Name = "wsys"
+	}
+	return s, err
 }
 
 func (d *viewWins) dir(id int) srv9p.Node {
 	d.v.mu.Lock()
 	defer d.v.mu.Unlock()
-	n := d.v.dirs[id]
-	if n == nil {
-		n = srv9p.NewDir(strconv.Itoa(id), 0555, d.v.files(id, "ctl", d.shm)...)
-		d.v.dirs[id] = n
+	k := id
+	if d.rio {
+		k = -id
 	}
+	n := d.v.dirs[k]
+	if n == nil && d.rio {
+		n = srv9p.NewDir(strconv.Itoa(id), 0500, append(d.v.files(id, "wctl", d.shm), winidFile(id))...)
+	} else if n == nil {
+		n = srv9p.NewDir(strconv.Itoa(id), 0555, d.v.files(id, "ctl", d.shm)...)
+	}
+	d.v.dirs[k] = n
 	return n
 }
 
