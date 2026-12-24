@@ -63,8 +63,7 @@ it doesn't move.
 - =gui/ports/sdl/SDL_plan9video.c=: SDL's driver; =gui/ports/sdl/patch.sh= puts it in an SDL 3
   tree, =gui/ports/sdl/guix.scm= builds that and sdl2-compat on it.
 - =gui/ports/p9win.c=: a window by its files, for C programs; =p9gl.c=: OpenGL in
-  one. =p9way.c=: p9wm's side of p9wl's socket on top of p9win, so changes to
-  the messages in =gui/p9wm/wm/ext.c= concern it too. =mpv/=, =kitty/=: back ends and
+  one. =mpv/=, =kitty/=: back ends and
   =patch.sh=; =gui/ports/guix.scm= builds them. =gui/p9wm/clone.go=: =/wm/clone=.
   p9win's sockets, on p9wm's side: =core_tell= in =core.c= sends what the program doesn't know
   yet, =eventcmd= and =picturecmd= take what it says; polled in =draw.c=. New state for programs

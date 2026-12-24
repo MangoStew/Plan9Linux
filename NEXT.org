@@ -21,8 +21,8 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 | =p9 import=, =p9d -listen= (dp9ik, TLS-PSK, exports): =/net=, =/wm=, files | done Linux to Linux, between two machines too (step 18); 9front untried |
 | =/wm/shm= (pictures in shared memory), SDL 3 and SDL 2 programs on it (=gui/ports/sdl/=), OpenGL without a copy in memory (read-back without a GPU) | done headless; tty2 untried |
 | GPU: compositing with GLES into scanout buffers, p9wl dmabufs without a copy, explicit sync, fullscreen buffers straight to the display; falls back to the CPU (=-gpu auto/on/off=) | done headless, and on the KMS code with faked commits (steps 11, 12); tty2 untried |
-| Wayland programs on =/wm= files: guide (=doc/PORTING.org=), mpv and kitty ports, =p9way= for the rest (emacs), =/wm/clone= | done headless; tty2 untried |
-| Two sockets beside the files (=sock= in =shm= and =clone=) for every program with p9win: kitty, mpv, SDL, p9way, =p9wm -b win=; frames drawn in p9wm's buffers (doc/RESULTS.org, "All of a window by two sockets") | opening and showing take 2 to 6 times less than with one socket on the slow machine; kitty is level with p9wl, in large windows too since frames there aren't copied any more (doc/RESULTS.org, "Why kitty was faster by Wayland"); headless only, tty2 untried |
+| Wayland programs on =/wm= files: guide (=doc/PORTING.org=), mpv and kitty ports, =/wm/clone= | done headless; tty2 untried |
+| Two sockets beside the files (=sock= in =shm= and =clone=) for every program with p9win: kitty, mpv, SDL, =p9wm -b win=; frames drawn in p9wm's buffers (doc/RESULTS.org, "All of a window by two sockets") | opening and showing take 2 to 6 times less than with one socket on the slow machine; kitty is level with p9wl, in large windows too since frames there aren't copied any more (doc/RESULTS.org, "Why kitty was faster by Wayland"); headless only, tty2 untried |
 | Effects (=wm.style=), the warren window manager, =p9msg= | done headless (=test/step15-warren.sh=); tty2 untried |
 | Services: other programs' trees as =/wm/NAME= (=gui/p9wm/services.go=, =wmsrv/=): =p9session= is =/wm/session=, =/wm/settings= (colours, wallpaper) and =/wm/notify= (three programs until 2026-12-24; one since, headless only, tty2 untried); warren follows the settings, and starts it | done headless (=test/step19-services.sh=, =step20-notify.sh=); settings on a kernel mount too; tty2 has run p9settings, looks unconfirmed; p9notify untried there |
 | Screen lock in p9wm's core, password by PAM (=gui/session/p9auth/p9auth.c=, =gui/p9wm/lock.go=); =p9session= (=/wm/session=): lock, log out, keeps programs running; =p9run= restarts a p9wm that dies locked | the user says the lock works on a laptop's own screen (2026-12-23); glenda's tty2 untried; a right password through the real =login= service untried |
@@ -132,7 +132,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    headless; try with item 5). Scales: =wm.scale=; try
    ={["eDP-1"] = 1.5}= on tty2 (needs you), and different ones on two
    monitors. Missing: choosing a mode; X programs are enlarged, not sharp;
-   =p9way=, mpv and SDL by window files don't know the scale (kitty does: =p9win_scale=);
+   mpv and SDL by window files don't know the scale (kitty does: =p9win_scale=);
    borders and gaps stay as many pixels.
 - [ ] 5b. p9wl, missing: frame callbacks from
    the real vblank (a 16 ms timer now), cursor-shape, input regions of overlays,
@@ -143,7 +143,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
   - step 12, "gpu: gone: client's GPU buffer" failed once with five tests at a time (2026-12-23), then
     passed 5 times of 5, as it did without that day's changes; not explained;
   - frame callbacks go at 60 Hz to hidden windows too: p9wl isn't told that a
-    window is hidden (a new message, p9way needs it as well);
+    window is hidden (a new message);
   - a monitor too many: =modeset= gives up the GPU before the monitor;
   - =Aopen= means to wait 700 ms for a window's first picture, but
     =ease(anim0) == 0= holds only in its first millisecond;
@@ -182,10 +182,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    user says (2026-12-24, =~/kitty-try/start=, resizing and the quick start too). The desktop's tty2 untried
    (needs you): super-return, resizing, scrolling, copy and paste, super-shift-c on one that runs something, 9term
    from it, larger letters on a monitor with a scale. Missing: other pointer shapes, colour in them; input methods.
-- [ ] 5j. A browser of this machine in a window of the slow one (=doc/INSTALL.org=, "One program of another machine"): works,
-   on a private headless p9wm there; its real screen untried (needs you). Slow: 0.6 s for a letter, 1.1 s for a whole new page.
-   Probably since p9way waits for each piece of a picture to arrive, 50 ms by that Wi-Fi; send them without waiting.
-- [ ] 5f. Ports on tty2 (needs you): =p9way emacs=, mpv and kitty
+- [ ] 5f. Ports on tty2 (needs you): mpv and kitty
    from =gui/ports/guix.scm=; then over an import between two machines. Missing:
    menus taller than their window. =ctl key= with more than
    about 80 characters at once loses some (the 256-rune ring, =p9p-devdraw.h=).
@@ -261,7 +258,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step10-sdl.sh= | SDL, OpenGL, chocolate-doom; run as step 5 | 33, on the GPU 35 |
 | =step11-gpu.sh= | GPU against CPU pixels with =ctl gpucheck=, OpenGL clients, viewports, explicit sync, input regions | 50 |
 | =step12-kms.sh= | kms.c with a faked seat and commits | 85 |
-| =step13-ports.sh= | kitty by p9way, emacs, mpv, kitty by window files, on the GPU too; p9win's sockets and a rude program (=sock=); run as step 5 | 131 |
+| =step13-ports.sh= | emacs by p9wl, mpv, kitty by window files, on the GPU too; p9win's sockets and a rude program (=sock=); run as step 5 | 111 |
 | =step14-views.sh= | wsyswin: a program sees only its own windows; run as step 5 |  |
 | =step15-warren.sh= | warren and the effects; needs a GPU or llvmpipe | 55 |
 | =step16-remote.sh= | rcpu, rexport, reconnecting, devices, =/env=; run as step 9 | 38 |

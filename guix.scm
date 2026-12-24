@@ -1,5 +1,5 @@
 ;; Guix package for all of Plan9Linux, built from this checkout: p9wm, p9wl,
-;; p9way, p9mcp, p9msg, p9ui, p9desk and p9run, with links to the tools of guix-tools.scm.
+;; p9mcp, p9msg, p9ui, p9desk and p9run, with links to the tools of guix-tools.scm.
 ;;   guix build -f guix.scm          build
 ;;   guix package -f guix.scm        install into your profile
 ;; For /net, mounts and namespaces alone, use guix-tools.scm instead.
@@ -66,7 +66,6 @@
                 (setenv "CGO_LDFLAGS" (string-append "-L" plan9 "/lib"))
                 (invoke "go" "install" "-trimpath" "./gui/p9wm")
                 (invoke "sh" "gui/p9wl/build.sh" "gui/p9wl/p9wl")
-                (invoke "sh" "gui/ports/build.sh" "gui/ports/p9way")
                 (invoke "sh" "9p/p9view/build.sh" "9p/p9view/p9view")
                 (invoke "sh" "gui/session/p9auth/build.sh" "gui/session/p9auth/p9auth")
                 (setenv "CGO_ENABLED" "0")))))
@@ -84,7 +83,6 @@
                                  (string-append #$output "/bin/" f)))
                       '("p9" "p9d" "p9mountd" "9"))
             (install-file "src/plan9linux/gui/p9wl/p9wl" (string-append #$output "/bin"))
-            (install-file "src/plan9linux/gui/ports/p9way" (string-append #$output "/bin"))
             ;; of no use until it is setuid root: etc/p9mountd-service.scm
             (install-file "src/plan9linux/9p/p9view/p9view" (string-append #$output "/bin"))
             (install-file "src/plan9linux/gui/session/p9auth/p9auth" (string-append #$output "/bin"))

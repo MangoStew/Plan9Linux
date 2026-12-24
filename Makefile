@@ -14,10 +14,6 @@ p9wl:
 	mkdir -p bin
 	gui/p9wl/build.sh bin/p9wl
 
-p9way:
-	mkdir -p bin
-	gui/ports/build.sh bin/p9way
-
 p9view:
 	mkdir -p bin
 	9p/p9view/build.sh bin/p9view
@@ -29,4 +25,4 @@ p9auth:
 test:
 	CGO_ENABLED=0 go test ./...
 
-.PHONY: all tools p9wl p9way p9view p9auth test
+.PHONY: all tools p9wl p9view p9auth test

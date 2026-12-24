@@ -366,7 +366,6 @@ build() {
 	CGO_ENABLED=1 CGO_CFLAGS="-I$p9build/include -O2" CGO_LDFLAGS="-L$p9build/lib" \
 		GOTOOLCHAIN=local "$go" build -trimpath -o out/ ./gui/p9wm
 	sh gui/p9wl/build.sh out/p9wl
-	sh gui/ports/build.sh out/p9way
 	sh 9p/p9view/build.sh out/p9view
 	rm -f out/p9auth
 	if wants lock; then
@@ -379,9 +378,9 @@ build() {
 
 install_files() {	# under $destdir
 	step "Installing in $destdir$bin"
-	for f in p9wm p9wl p9way p9run p9msg p9ui p9desk p9session p9greet p9mcp; do put 755 out/$f "$destdir$bin/$f"; done
+	for f in p9wm p9wl p9run p9msg p9ui p9desk p9session p9greet p9mcp; do put 755 out/$f "$destdir$bin/$f"; done
 	rm -f "$destdir$bin/p9auth" "$destdir$bin/p9login" "$destdir$bin/p9xfce" "$destdir$bin/p9rice"	# p9login, p9rice, and:
-	rm -f "$destdir$bin/p9settings" "$destdir$bin/p9notify" "$destdir$bin/p9menu" "$destdir$bin/p9panel"	# older versions had them
+	rm -f "$destdir$bin/p9settings" "$destdir$bin/p9notify" "$destdir$bin/p9menu" "$destdir$bin/p9panel" "$destdir$bin/p9way"	# older versions had them
 	rm -rf "$destdir$share"
 	put 4755 out/p9view "$destdir$bin/p9view"	# setuid root: /wm in windows where sudo works
 	! wants lock || put 755 out/p9auth "$destdir$bin/p9auth"
@@ -494,7 +493,7 @@ if [ $mode = install ] && [ -z "$destdir" ]; then
 fi
 
 if [ -n "$prebuilt" ]; then
-	for f in p9wm p9wl p9way p9run p9msg p9ui p9desk p9session p9greet p9mcp; do
+	for f in p9wm p9wl p9run p9msg p9ui p9desk p9session p9greet p9mcp; do
 		[ -x out/$f ] || [ $f = p9run ] || die "--prebuilt: no out/$f"
 	done
 	[ -x out/p9view ] || die "--prebuilt: no out/p9view"

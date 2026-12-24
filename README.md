@@ -341,8 +341,7 @@ need only the first.
 - p9wm: Go + cgo. C core (DRM, EGL/GLES, libinput, Lua) on one OS-locked
   thread; Go serves the files (srv9p) and passes ctl strings. Own package.
 - p9wl: C, separate binary (`gui/p9wl/build.sh`). `p9wm -wl` runs it.
-- p9way: runs a Wayland program through `/wm` alone; `gui/ports/` also has mpv and
-  kitty as native programs, and the C library they use. See `doc/PORTING.org`.
+- `gui/ports/`: mpv and kitty as native programs, and the C library they use. See `doc/PORTING.org`.
 
 ## Ideas
 

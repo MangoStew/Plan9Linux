@@ -1438,3 +1438,9 @@ connection there was from its address, not this one's. 10 MB in 0.6 s by Wi-Fi.
   seen in 8 s when it changes all the time. ssh alone sends 22 MB/s there, so 3.7 MB of picture could take 0.2 s; a
   round trip takes 50 ms on average. p9way seems to wait for each piece (not looked into).
 - From a kitty window it fails: kitty has the window, and gives its programs only =/wm/clone=. =p9msg new= works.
+
+** p9way is gone; waypipe instead (2026-12-25; headless only, tty2 untried)
+
+- p9way ran a Wayland program through =/wm='s files, also of another machine. What it was good for, waypipe does with
+  compression, and p9wl does on one machine. The last commit with it is dd11528.
+- waypipe 0.11 with IceCat, both ends on this machine, on =p9wm -wl=: shows its page, takes typing. eweOS has no package.

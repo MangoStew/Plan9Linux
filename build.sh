@@ -20,7 +20,6 @@ export CGO_ENABLED=1 CGO_CFLAGS="-I$PLAN9/include -O2 -g" CGO_LDFLAGS="-L$PLAN9/
 go vet ./gui/p9wm/wm ./gui/p9wm
 go build -o bin/ ./gui/p9wm
 gui/p9wl/build.sh bin/p9wl
-gui/ports/build.sh bin/p9way
 9p/p9view/build.sh bin/p9view
 gui/session/p9auth/build.sh bin/p9auth
 echo "built: $(ls bin | tr '\n' ' ')"

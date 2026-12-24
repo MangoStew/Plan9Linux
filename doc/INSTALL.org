@@ -6,7 +6,7 @@ Two parts, installable separately:
 | Part | What | Package |
 |---+---+---|
 | Tools | =p9d=, =p9mountd=, =p9= (=rfork=, =bind=, =mount=, ...): =/net=, namespaces | =guix-tools.scm= (12 MB) |
-| Everything | the tools plus =p9wm=, =p9wl=, =p9way=, =p9run=, its bar, launcher and services, =p9mcp= | =guix.scm= (2.2 GB with dependencies) |
+| Everything | the tools plus =p9wm=, =p9wl=, =p9run=, its bar, launcher and services, =p9mcp= | =guix.scm= (2.2 GB with dependencies) |
 
 Needs Linux on x86_64 (the only CPU tried) with 9p support (=9p=, =9pnet=,
 =9pnet_fd=) and unprivileged user namespaces.
@@ -145,36 +145,15 @@ For sound that machine needs =pactl= and a sound server that runs for that user.
 
 ** One program of another machine
 
-A browser that runs on FAST, in a window of OLD's p9wm: FAST's processor, memory
-and network, OLD's screen and keyboard. By ssh from FAST, so that no port is open.
-OLD runs =p9run -ns=; both have p9mountd, and FAST has icecat.
-
-Once, on FAST:
+A browser that runs on another machine, in a window here: =waypipe=, a program of its own that sends Wayland over ssh,
+compressed. p9wm needs =-wl=, which =p9run= gives it.
 
 #+begin_src sh
-echo 'cpu rw glenda' >>~/.config/p9/exports      # the user in ~/.config/p9/keys, not the login's
-ssh me@OLD 'mkdir -p ~/.config/p9' && scp -p ~/.config/p9/keys me@OLD:.config/p9/keys
-mkdir -p ~/.icecat-old      # a profile: icecat doesn't make the folder
+waypipe ssh me@FAST icecat
 #+end_src
 
-Each time, on FAST, until ctrl-c:
-
-#+begin_src sh
-p9d -srv $XDG_RUNTIME_DIR/p9far -listen 'tcp!127.0.0.1!17019' & ssh -N -R 17019:127.0.0.1:17019 me@OLD; kill $!
-#+end_src
-
-And on OLD:
-
-#+begin_src sh
-p9msg new p9 rcpu -h 127.0.0.1 -c /path/on/FAST/p9way icecat --no-remote --profile /home/me/.icecat-old
-#+end_src
-
-- =p9msg new= gives it a window of its own. kitty takes its window for itself: "no window files in /wm".
-- p9way's path: the login shell there may not have it in PATH.
-- =--profile=: with FAST's path, not ~, which is OLD's home. One that is in use on FAST's own screen can't be used twice.
-- While it runs, FAST can read and write your files on OLD.
-- Pictures aren't compressed, and sound stays on FAST. For sound here: =p9desk=.
-- X programs don't work with p9way; =p9desk= has them.
+Both need waypipe (Guix, Debian, Fedora, Arch and others have it, eweOS doesn't), and FAST an ssh server. Sound stays
+there. For sound, X programs, or without waypipe: =p9desk=, above. Tried with IceCat on one machine, headless.
 
 * Who to put in group p9
 
@@ -203,10 +182,9 @@ own INSTALL.md says and set =SDL3_DYNAMIC_API= to the library; for SDL 2
 programs build sdl2-compat too. Outside p9wm the same library uses Wayland or
 X as usual.
 
-* Wayland programs without Wayland
+* Programs without Wayland
 
-=p9way emacs= runs a Wayland program through the files of the window it is
-started in (=p9wm -ns=). mpv and kitty have ports that need no p9way:
+mpv and kitty have ports that use their p9wm window directly:
 =guix build -f gui/ports/guix.scm=. See =PORTING.org=.
 
 * By hand on other distributions
@@ -441,7 +419,7 @@ running =seatd=.
   set =CC= (and =PKG_CONFIG= for the other tool):
   =CC=clang ./install.sh --wm=. =LDFLAGS= is passed on too.
 - *make*: not needed. For those who like it there is a =Makefile= that any
-  make reads (GNU make, bmake): =all=, =tools=, =p9wl=, =p9way=, =p9auth=,
+  make reads (GNU make, bmake): =all=, =tools=, =p9wl=, =p9auth=,
   =test=. It builds into =bin/=; =all= wants =PLAN9= set.
 - *libc*: glibc or musl.
 
@@ -509,7 +487,6 @@ In the source directory, with =PLAN9= and =PKG_CONFIG_PATH= set as above:
 export CGO_ENABLED=1 CGO_CFLAGS="-I$PLAN9/include -O2" CGO_LDFLAGS="-L$PLAN9/lib"
 go build -trimpath -o out/ ./gui/p9wm
 sh gui/p9wl/build.sh out/p9wl
-sh gui/ports/build.sh out/p9way
 sh 9p/p9view/build.sh out/p9view             # sudo in the windows of p9wm -ns
 sh gui/session/p9auth/build.sh out/p9auth       # the screen lock; needs PAM's headers
 CGO_ENABLED=0 go build -trimpath -o out/ ./gui/tools/p9msg ./gui/tools/p9mcp \
@@ -517,7 +494,7 @@ CGO_ENABLED=0 go build -trimpath -o out/ ./gui/tools/p9msg ./gui/tools/p9mcp \
 	./gui/session/p9session ./gui/session/p9greet
 sed "s|@PLAN9@|$PLAN9|; s|@KITTY@||; s|@WLBIN@|/usr/bin|" gui/session/p9run >out/p9run
 
-for f in p9wm p9wl p9way p9run p9auth p9greet p9msg p9mcp p9ui p9session; do
+for f in p9wm p9wl p9run p9auth p9greet p9msg p9mcp p9ui p9session; do
 	sudo install -m 755 out/$f /usr/local/bin/
 done
 sudo install -o root -g root -m 4755 out/p9view /usr/local/bin/

@@ -3,7 +3,7 @@
 # in windows of p9wm by their files. Needs p9mountd (see step5-wsys.sh):
 #   export P9D=/var/guix/profiles/per-user/$USER/p9/bin/p9d
 #   sg p9 -c "./dev.sh test/step13-ports.sh"		all, at the same time
-#   sg p9 -c "./dev.sh test/step13-ports.sh p9way"	one of: p9way emacs mpv sock kitty kittygpu
+#   sg p9 -c "./dev.sh test/step13-ports.sh mpv"	one of: emacs mpv sock kitty kittygpu
 # The first run builds gui/ports/guix.scm: a few minutes.
 cd "$(dirname "$0")/.." || exit 1
 export P9MOUNTD=${P9MOUNTD:-/run/p9mountd.sock}
@@ -15,12 +15,12 @@ if [ $# != 1 ]; then
 	guix build -f gui/ports/guix.scm >/dev/null 2>&1 || echo "gui/ports/guix.scm doesn't build"
 	R=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 	trap 'rm -rf "$R"' EXIT
-	for i in p9way emacs mpv sock kitty kittygpu; do
+	for i in emacs mpv sock kitty kittygpu; do
 		{ sh test/step13-ports.sh $i >$R/$i 2>&1; echo $? >$R/$i.status; } &
 	done
 	wait
 	bad=0
-	for i in p9way emacs mpv sock kitty kittygpu; do
+	for i in emacs mpv sock kitty kittygpu; do
 		echo "== $i"; cat $R/$i
 		[ "$(cat $R/$i.status)" = 0 ] || bad=1
 	done
@@ -53,7 +53,8 @@ label() { waitfor "$W read win/$N/label | grep -q '$1'"; }
 ${P9D:-bin/p9d} -srv "$T/srv" 2>"$T/p9d.log" & D=$!
 waitfor '[ -S "$T/srv/p9d" ]'
 echo 'wm.bind("super-return", function() wm.spawn(os.getenv("T") .. "/spawned") end)' >$T/init.lua
-bin/p9wm -b headless -size 800x600 -init $T/init.lua -ns -term 'sleep 600' 2>"$T/log" & P=$!
+wl=; [ $1 != emacs ] || { wl=-wl; export XDG_RUNTIME_DIR=$T/run; mkdir -m 700 $T/run; }	# GTK, by p9wl
+bin/p9wm -b headless -size 800x600 -init $T/init.lua -ns $wl -term 'sleep 600' 2>"$T/log" & P=$!
 waitfor '[ -S "$T/srv/wsys" ]'
 
 # what a terminal should do; $1: the command that starts one
@@ -109,39 +110,18 @@ sock)	# p9win's sockets (sock in shm) and a program that doesn't behave
 	check "its window deleted: it hears" has gone
 	check "p9wm lives"                $W read ctl
 	;;
-p9way)	# kitty again, made to use Wayland
-	k=$(guix build -f gui/ports/guix.scm 2>/dev/null | pick | withbin kitty)
-	[ -x "$k" ] || { echo "SKIP: no kitty from gui/ports/guix.scm"; exit 0; }
-	f="p9way $k --config NONE -o linux_display_server=wayland -o background=#112233 -o confirm_os_window_close=0 -o clipboard_control='write-clipboard read-clipboard'"
-	terminal "$f"
-	echo "- without shared memory, as over a network:"
-	export P9NOSHM=1; f="env P9NOSHM=1 $f"
-	run "$f sh $PWD/test/ports-probe.sh $L 2>>$T/err"
-	check "draws"                     waitfor '[ $(px 690 490) = 332211 ] || [ $(px 690 490) = 112233 ]'
-	echo delete | $W write win/$N/ctl; gone
-	run "sh -c 'p9way sh -c \"exit 3\"; echo status \$? >>$L'"
-	check "p9way: the program's exit status" has "status 3"
-	echo delete | $W write win/$N/ctl	# p9wm keeps the window of a program that drew nothing
-	gone
-	g="$k --config NONE -o linux_display_server=wayland -o confirm_os_window_close=0"
-	run "p9way sh -c '$g sleep 60 & sleep 1; exec $g sleep 61' 2>>$T/err"
-	check "two windows"               waitfor '[ $(wins) = 2 ]'
-	M=$($W ls win | sort -n | tail -1)
-	echo delete | $W write win/$M/ctl
-	check "one closed, the other stays" t 'waitfor "[ \$(wins) = 1 ]"; sleep 0.5; [ $(wins) = 1 ]'
-	echo delete | $W write win/$N/ctl
-	check "both closed: all ends"     t "gone && waitfor '! pgrep -P $P p9way'"
-	;;
 emacs)
 	e=$(guix build emacs-pgtk 2>/dev/null | pick | withbin emacs)
 	[ -x "$e" ] || { echo "SKIP: no emacs-pgtk"; exit 0; }
 	printf '%s\n' ';; -*- lexical-binding: t -*-' '(set-background-color "#112233")' >$T/init.el
-	run "GDK_BACKEND=wayland p9way $e -Q -l $T/init.el 2>>$T/err"
+	printf '#!/bin/sh\nHOME=%s XDG_CONFIG_HOME=%s GDK_BACKEND=wayland exec %s -Q -l %s 2>>%s\n' $T/home $T/home $e $T/init.el $T/err >$T/spawned; chmod +x $T/spawned
+	waitfor "grep -q 'Wayland display' $T/log"; : >$L; c rune 10 8
+	waitfor '[ $(wins) = 1 ]'; N=$($W ls win | tail -1); sleep 1; echo 'resize 100 100 700 500' | $W write win/$N/ctl
 	check "starts, with a title"      label 'GNU Emacs'
 	check "draws"                     waitfor '[ $(px 400 400) = 332211 ] || [ $(px 400 400) = 112233 ]'
 	[ $fail = 0 ] || c dump $S/dbg.ppm
 	sleep 0.5; c key '(write-region "typed é" nil "'$L'")'; sleep 0.3
-	c press 0xF017; c press 0x6A; c release 0x6A; c release 0xF017	# ctrl-j evaluates
+	c rune 0x6A 2	# ctrl-j evaluates
 	check "keys: a line of Lisp, run by ctrl-j" has 'typed é'
 	a=$(px 150 300)
 	c mouse 125 155 0; c mouse 126 155 1; sleep 0.1; c mouse 126 155 0
@@ -154,10 +134,10 @@ emacs)
 	check "so does a click elsewhere" waitfor "[ \$(px 150 300) = $a ]"
 	echo 'resize 50 50 750 550' | $W write win/$N/ctl
 	check "resized: draws"            waitfor '[ $(px 700 400) = 332211 ] || [ $(px 700 400) = 112233 ]'
-	c press 0xF017; c press 0x78; c release 0x78; c release 0xF017; sleep 0.2
+	c rune 0x78 2; sleep 0.2
 	c key '52'; sleep 0.3
 	check "a second frame"            waitfor '[ $(wins) = 2 ]'; sleep 1
-	c key '(kill-emacs)'; c press 0xF017; c press 0x6A; c release 0x6A; c release 0xF017
+	c key '(kill-emacs)'; c rune 0x6A 2
 	check "ends"                      gone
 	;;
 mpv)
@@ -195,10 +175,6 @@ mpv)
 	[ -n "$SHOT" ] && c dump $SHOT
 	echo delete | $W write win/$N/ctl
 	check "ends with its window"      waitfor "[ \$(wins) = 0 ] && ! pgrep -f 'input-conf=$T/keys'"
-	run "p9way $m --no-config --no-osc --vo=wlshm av://lavfi:color=c=white:size=100x100:rate=25 >>$L 2>&1"
-	check "under p9way: draws"        waitfor '[ $(px 400 300) = ffffff ]'
-	check "there too: not idle"       waitfor "[ \"\$(p9msg -r idle)\" = '0 $N' ]"
-	echo delete | $W write win/$N/ctl; gone
 	run "$m --no-config --untimed --frames=600 av://lavfi:testsrc2=size=1920x1080:rate=600 >>$L 2>&1"
 	waitfor '[ $(wins) = 1 ]'; s=$(date +%s%N); gone; e=$(date +%s%N)
 	echo "     1920x1080 scaled into 592x392: $((600000000000/(e-s))) frames a second"
@@ -304,7 +280,7 @@ kitty|kittygpu)
 	check "closes without asking"     waitfor "[ \$(wins) = 0 ] && ! pgrep -f 'sleep 987'"
 	;;
 *)
-	echo "usage: step13-ports.sh [p9way|emacs|mpv|kitty|kittygpu]"; exit 2;;
+	echo "usage: step13-ports.sh [emacs|mpv|kitty|kittygpu]"; exit 2;;
 esac
 c quit; wait $P; r=$?; P=
 check "quit"                      test $r = 0

@@ -11,7 +11,7 @@ display library. The files are described in =gui/p9wm/files.go=.
 | The program | Do this | Work |
 |---+---+---|
 | uses SDL 2 or 3 | nothing: our SDL driver (=INSTALL.org=, "SDL programs") | none |
-| must run today, or is GTK, Qt or tied to Wayland throughout | =p9way program= | none |
+| must run today, or is GTK, Qt or tied to Wayland throughout | =p9wm -wl=: it runs as it is | none |
 | has an output or platform layer with several back ends (mpv, GLFW, a game engine) | add a back end with =gui/ports/p9win.c= | 300 to 600 lines |
 | is yours, or small | write to =p9win=, or to the files | small |
 
@@ -21,31 +21,11 @@ What we did, as examples:
 |---+---+---|
 | mpv | =gui/ports/mpv/vo_p9.c=, an output like its X11 one | one struct of functions to fill in |
 | kitty | =gui/ports/kitty/p9_window.c=, a fourth module beside x11, wayland, cocoa | its GLFW has a fixed list of platform functions |
-| emacs (pgtk) | =p9way emacs= | GTK draws and handles input; that would be a GDK back end |
+| emacs (pgtk) | not ported: =p9wm -wl= | GTK draws and handles input; that would be a GDK back end |
 
 =guix build -f gui/ports/guix.scm= builds mpv and kitty. Elsewhere, run
 =gui/ports/mpv/patch.sh= or =gui/ports/kitty/patch.sh= on the unpacked source and
 build as usual. Outside p9wm both work as they always did.
-
-* p9way: unmodified programs
-
-#+begin_example
-p9way emacs
-p9way icecat
-#+end_example
-
-starts a p9wl for this program alone and shows its windows through =/wm=.
-The first takes over the window you are in; others are new ones. It ends
-with the program and gives its exit status. p9wm needs no =-wl=.
-
-- =XDG_SESSION_TYPE= is set and =DISPLAY= unset. A GTK program that still
-  picks something else: =GDK_BACKEND=wayland=; Qt: =QT_QPA_PLATFORM=wayland=.
-- The keyboard layout is =$XKB_DEFAULT_LAYOUT='s (US if unset). Characters
-  the layout lacks are typed all the same.
-- Menus are drawn inside their window; one taller than the window is cut off.
-- OpenGL programs draw in software. No drag and drop, no primary selection.
-- Under =p9wm -wl= Wayland programs run without p9way, and faster. p9way is
-  for the network, and for a p9wm without p9wl.
 
 * What becomes what
 
@@ -129,7 +109,7 @@ An older p9wm, or one on another machine, has none: the files do the same, slowe
   by a script.
 - *Repeat* is p9wm's: =P9text= with =repeat= set. Don't run a timer.
 - *Sizes are pixels*, whatever the scale: =p9win_scale= says how large to draw, and =P9scale= that it may have changed
-  (another monitor, or a new number). kitty uses it; mpv, SDL and p9way don't yet.
+  (another monitor, or a new number). kitty uses it; mpv and SDL don't yet.
 - *Pixels are opaque* unless you call =p9win_alpha=. Then they are premultiplied, and what is behind shows only if
   the policy's =alpha= is on and p9wm draws on the GPU; else they look darker, as on black.
 - *One clipboard*, text only, and nothing says when it changes: read it
@@ -148,7 +128,7 @@ Without p9win, these are the traps of a kernel 9P mount:
 * Porting a program: the order that worked
 
 1. Find the seam: the struct of functions, or the platform file. If Wayland
-   calls are spread all over, stop and use p9way.
+   calls are spread all over, stop and use =p9wm -wl=.
 2. Make the build take a new back end with =p9win.c= in it, every function a
    stub. Choose it when =p9win_here()=, before X11 and Wayland.
 3. Window, pixels, title. Then resize, then =P9gone=.

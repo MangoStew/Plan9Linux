@@ -78,7 +78,7 @@ gui/                  the window system (./setup-wm.sh, guix.scm); uses 9p/, nev
   session/            p9run p9desk p9session p9greet p9auth
   tools/              p9msg p9mcp
   wmsrv/              Go package: p9wm's socket, and services in /wm
-  ports/              p9way, mpv, kitty, sdl/
+  ports/              p9win.c, p9gl.c, mpv, kitty, sdl/
 #+end_example
 
 Use our own 9P codec rather than a library: =hugelgupf/p9= is
