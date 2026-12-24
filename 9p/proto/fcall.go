@@ -43,7 +43,19 @@ const (
 )
 
 const (
-	Version  = "9P2000"
+	Version = "9P2000"
+
+	// VersionS is ours, between client9p and srv9p; others take it for
+	// 9P2000, as version(5) has it of what follows a dot. Then a file whose
+	// bytes come in order and once, a TCP connection's, is opened with
+	// OrderedBit in its iounit. Reads of it are answered in the order they were
+	// sent, and so are writes, so a client may have many on their way; a
+	// flushed read has taken nothing; and a Twrite at UnreadOff gives back
+	// bytes that were read, to be read again first.
+	VersionS   = "9P2000.s"
+	OrderedBit = 1 << 31
+	UnreadOff  = 1 << 63
+
 	NoTag    = uint16(0xFFFF)
 	NoFid    = uint32(0xFFFFFFFF)
 	MaxWElem = 16

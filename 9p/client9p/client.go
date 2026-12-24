@@ -23,6 +23,7 @@ type Conn struct {
 	next  uint16
 	fids  uint32
 	err   error
+	verS  bool          // the server speaks proto.VersionS
 	done  chan struct{} // closed when err is there to stay
 }
 
@@ -32,19 +33,26 @@ type Error string
 func (e Error) Error() string { return string(e) }
 
 func Dial(rw io.ReadWriteCloser) (*Conn, error) {
-	c := &Conn{rw: rw, msize: 64*1024 + proto.IOHdrSz, tags: map[uint16]chan *proto.Fcall{}, busy: map[uint16]bool{},
+	c := &Conn{rw: rw, msize: 128*1024 + proto.IOHdrSz, tags: map[uint16]chan *proto.Fcall{}, busy: map[uint16]bool{},
 		done: make(chan struct{})}
-	b, _ := proto.Marshal(&proto.Fcall{Type: proto.Tversion, Tag: proto.NoTag, Msize: c.msize, Version: proto.Version})
-	if _, err := rw.Write(b); err != nil {
-		return nil, err
+	var r *proto.Fcall
+	for _, v := range []string{proto.VersionS, proto.Version} {
+		b, _ := proto.Marshal(&proto.Fcall{Type: proto.Tversion, Tag: proto.NoTag, Msize: c.msize, Version: v})
+		if _, err := rw.Write(b); err != nil {
+			return nil, err
+		}
+		var err error
+		if r, err = proto.ReadMsg(rw, c.msize); err != nil {
+			return nil, err
+		}
+		if r.Type == proto.Rversion && (r.Version == v || r.Version == proto.Version) {
+			break
+		}
+		if v == proto.Version {
+			return nil, fmt.Errorf("version: %v", r)
+		}
 	}
-	r, err := proto.ReadMsg(rw, c.msize)
-	if err != nil {
-		return nil, err
-	}
-	if r.Type != proto.Rversion || r.Version != proto.Version {
-		return nil, fmt.Errorf("version: %v", r)
-	}
+	c.verS = r.Version == proto.VersionS
 	if r.Msize < proto.MinMsize || r.Msize > c.msize {
 		return nil, fmt.Errorf("version: bad msize %d", r.Msize)
 	}
@@ -85,10 +93,10 @@ func (c *Conn) reader() {
 		}
 		ch := c.tags[r.Tag]
 		delete(c.tags, r.Tag)
-		c.mu.Unlock()
 		if ch != nil {
-			ch <- r
+			ch <- r // has room; before the unlock, for Flush
 		}
+		c.mu.Unlock()
 	}
 }
 
@@ -176,6 +184,94 @@ type Fid struct {
 	num    uint32
 	Qid    proto.Qid
 	Iounit uint32
+
+	Ordered bool // once open: see proto.VersionS
+}
+
+// Conn is f's connection.
+func (f *Fid) Conn() *Conn { return f.c }
+
+// MaxIO is the most that one read or write moves.
+func (f *Fid) MaxIO() int { return int(f.c.msize - proto.IOHdrSz) }
+
+// Call is a request that is on its way, for having many of them.
+type Call struct {
+	c  *Conn
+	f  *proto.Fcall
+	ch chan *proto.Fcall
+	N  int // bytes asked for, or written
+}
+
+// StartRead sends a read of n bytes.
+func (f *Fid) StartRead(n int, off int64) (*Call, error) {
+	n = min(n, f.MaxIO())
+	t := &proto.Fcall{Type: proto.Tread, Fid: f.num, Offset: uint64(off), Count: uint32(n)}
+	ch, err := f.c.send(t)
+	return &Call{f.c, t, ch, n}, err
+}
+
+// StartWrite sends the first Call.N bytes of p.
+func (f *Fid) StartWrite(p []byte, off uint64) (*Call, error) {
+	p = p[:min(len(p), f.MaxIO())]
+	t := &proto.Fcall{Type: proto.Twrite, Fid: f.num, Offset: off, Data: p}
+	ch, err := f.c.send(t)
+	t.Data = nil // it is the caller's again
+	return &Call{f.c, t, ch, len(p)}, err
+}
+
+func (k *Call) result(r *proto.Fcall, ok bool) (*proto.Fcall, error) {
+	switch {
+	case !ok:
+		return nil, k.c.Err()
+	case r.Type == proto.Rerror:
+		return nil, Error(r.Ename)
+	case r.Type != k.f.Type+1:
+		return nil, fmt.Errorf("got %v for %v", r, k.f)
+	}
+	return r, nil
+}
+
+// Wait waits for the answer, once. If ctx ends first, the request goes on: Wait again, or Flush.
+func (k *Call) Wait(ctx context.Context) (*proto.Fcall, error) {
+	select {
+	case r, ok := <-k.ch:
+		return k.result(r, ok)
+	default:
+	}
+	select {
+	case r, ok := <-k.ch:
+		return k.result(r, ok)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// Flush takes the request back; the answer, if it came before that, else nil.
+func (k *Call) Flush() *proto.Fcall {
+	k.c.mu.Lock()
+	out := k.c.tags[k.f.Tag] == k.ch // else it is answered, and the tag may be another's
+	if out {
+		k.c.busy[k.f.Tag] = true // not to be used again before the Rflush
+	}
+	k.c.mu.Unlock()
+	if out {
+		fch, err := k.c.send(&proto.Fcall{Type: proto.Tflush, Oldtag: k.f.Tag})
+		if err == nil {
+			<-fch
+		}
+		k.c.mu.Lock()
+		delete(k.c.tags, k.f.Tag)
+		delete(k.c.busy, k.f.Tag)
+		k.c.mu.Unlock()
+	}
+	select {
+	case r, ok := <-k.ch:
+		if r, err := k.result(r, ok); err == nil {
+			return r
+		}
+	default:
+	}
+	return nil
 }
 
 func (c *Conn) newFid() uint32 {
@@ -226,6 +322,10 @@ func (f *Fid) Open(ctx context.Context, mode uint8) error {
 		return err
 	}
 	f.Qid, f.Iounit = r.Qid, r.Iounit
+	if f.c.verS {
+		f.Ordered = r.Iounit&proto.OrderedBit != 0
+		f.Iounit &^= proto.OrderedBit
+	}
 	return nil
 }
 

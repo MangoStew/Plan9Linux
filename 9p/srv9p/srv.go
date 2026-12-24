@@ -37,6 +37,16 @@ type Qider interface {
 	FreshQid() (q proto.Qid, ok bool)
 }
 
+// QidOpener is an Opener that may know it isn't a directory, and whose handles
+// say which qid they opened: that spares the Stat before, on another machine.
+type QidOpener interface {
+	Opener
+	KnownFile() bool
+}
+
+// QidHandle is a QidOpener's.
+type QidHandle interface{ OpenQid() proto.Qid }
+
 type Dir interface {
 	Node
 	Walk(name string) (Node, error)
@@ -71,6 +81,15 @@ type Handle interface {
 // kernel's loop and gives the program its short read, as on Plan 9. Other
 // clients (Plan 9, plan9port) never see this: for them a 0 would be EOF.
 type Stream interface{ IsStream() }
+
+// Ordered is a Stream that says whether its bytes come once and in order: then
+// reads and writes run in the order they were asked for (see proto.VersionS).
+// Unread puts back bytes that nobody got; they are read next.
+type Ordered interface {
+	Stream
+	Ordered() bool
+	Unread(p []byte)
+}
 
 // KernelAname is the attach name p9mountd uses for Linux kernel mounts.
 const KernelAname = "v9fs"
@@ -227,6 +246,7 @@ type conn struct {
 	roots  []Detacher
 	dead   bool
 	sawV   bool
+	verS   bool        // the client speaks proto.VersionS
 	kernel atomic.Bool // a Linux kernel mount attached (aname KernelAname)
 }
 
@@ -241,10 +261,46 @@ type fid struct {
 	dirOff uint64   // next expected offset in a directory read
 	dirEnt [][]byte // pending encoded entries
 
-	kernel bool // attached by a Linux kernel mount (see Stream); immutable
+	kernel bool   // attached by a Linux kernel mount (see Stream); immutable
+	ord    *order // set by open, before its answer; nil: not an Ordered
+
 	// last read on a Stream handle, to recognise v9fs continuation reads
 	lastOff          uint64
 	lastCount, lastN uint32
+}
+
+// order is the queues of an Ordered: each request waits for the one before.
+// Only conn.loop uses the channels here.
+type order struct {
+	h           Ordered
+	read, write chan struct{} // closed when the last one so far is answered
+}
+
+// queue gives a request on an Ordered its place: it is to wait for before (or
+// nil), and to close done.
+func (c *conn) queue(f *proto.Fcall) (o *order, before, done chan struct{}) {
+	if f.Type != proto.Tread && f.Type != proto.Twrite {
+		return
+	}
+	c.mu.Lock()
+	if fd := c.fids[f.Fid]; fd != nil {
+		o = fd.ord
+	}
+	c.mu.Unlock()
+	if o == nil {
+		return
+	}
+	last := &o.write
+	if f.Type == proto.Tread || c.unread(f) {
+		last = &o.read
+	}
+	before, done = *last, make(chan struct{})
+	*last = done
+	return
+}
+
+func (c *conn) unread(f *proto.Fcall) bool {
+	return c.verS && f.Type == proto.Twrite && f.Offset == proto.UnreadOff
 }
 
 func (f *fid) node() Node { return f.path[len(f.path)-1] }
@@ -295,10 +351,25 @@ func (c *conn) loop() {
 		}
 		c.reqs[f.Tag] = r
 		c.mu.Unlock()
+		o, before, done := c.queue(f)
 		go func() {
-			rf := c.handle(ctx, f)
+			if before != nil {
+				<-before
+			}
+			var rf *proto.Fcall
+			if o != nil && c.unread(f) {
+				o.h.Unread(f.Data)
+				rf = &proto.Fcall{Type: proto.Rwrite, Count: uint32(len(f.Data))}
+			} else {
+				rf = c.handle(ctx, f)
+			}
 			rf.Tag = f.Tag
-			c.respond(f.Tag, r, rf)
+			if !c.respond(f.Tag, r, rf) && o != nil && rf.Type == proto.Rread && len(rf.Data) > 0 {
+				o.h.Unread(rf.Data)
+			}
+			if done != nil {
+				close(done)
+			}
 			cancel()
 		}()
 	}
@@ -325,7 +396,7 @@ func (c *conn) write(f *proto.Fcall) {
 
 // respond sends the reply unless the request was flushed. Holding wmu while
 // checking guarantees an Rflush can never overtake the reply it flushes.
-func (c *conn) respond(tag uint16, r *req, f *proto.Fcall) {
+func (c *conn) respond(tag uint16, r *req, f *proto.Fcall) (sent bool) {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	r.mu.Lock()
@@ -339,6 +410,7 @@ func (c *conn) respond(tag uint16, r *req, f *proto.Fcall) {
 	if !flushed {
 		c.write(f)
 	}
+	return !flushed
 }
 
 func (c *conn) flush(f *proto.Fcall) {
@@ -369,6 +441,9 @@ func (c *conn) version(f *proto.Fcall) {
 	if len(f.Version) >= 6 && f.Version[:6] == "9P2000" {
 		v = proto.Version // downgrade .u/.L to plain 9P2000
 		c.sawV = true
+	}
+	if c.verS = f.Version == proto.VersionS; c.verS {
+		v = proto.VersionS
 	}
 	c.msize = msize
 	c.send(&proto.Fcall{Type: proto.Rversion, Tag: f.Tag, Msize: msize, Version: v})
@@ -584,9 +659,12 @@ func (c *conn) open(ctx context.Context, f *proto.Fcall) (*proto.Fcall, error) {
 		return nil, ErrOpen
 	}
 	n := fd.node()
-	q, err := qidOf(n)
-	if err != nil {
-		return nil, err
+	var q proto.Qid
+	k, known := n.(QidOpener)
+	if known = known && k.KnownFile(); !known {
+		if q, err = qidOf(n); err != nil {
+			return nil, err
+		}
 	}
 	if q.Type&proto.QTDIR != 0 {
 		if f.Mode&3 != proto.OREAD && f.Mode&3 != proto.OEXEC || f.Mode&proto.OTRUNC != 0 {
@@ -600,9 +678,21 @@ func (c *conn) open(ctx context.Context, f *proto.Fcall) (*proto.Fcall, error) {
 		if fd.h, err = o.Open(ctx, f.Mode); err != nil {
 			return nil, err
 		}
+		if known {
+			q = fd.h.(QidHandle).OpenQid()
+		}
 	}
 	fd.open, fd.omode = true, f.Mode
-	return &proto.Fcall{Type: proto.Ropen, Qid: q, Iounit: c.iounit()}, nil
+	unit := c.iounit()
+	if h, ok := fd.h.(Ordered); ok && h.Ordered() {
+		c.mu.Lock()
+		fd.ord = &order{h: h}
+		c.mu.Unlock()
+		if c.verS {
+			unit |= proto.OrderedBit
+		}
+	}
+	return &proto.Fcall{Type: proto.Ropen, Qid: q, Iounit: unit}, nil
 }
 
 func (c *conn) create(f *proto.Fcall) (*proto.Fcall, error) {

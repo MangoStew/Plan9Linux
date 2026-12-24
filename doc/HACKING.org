@@ -28,6 +28,9 @@ it doesn't move.
   =9p/internal/ed448pak= (its key exchange); =9p/internal/tlspsk= over
   =9p/internal/ccpoly=. =9p/dev/export=: a directory that can't be left (unlike
   =9p/dev/ufs=), and =ReadOnly=. =9p/p9/import.go=: the command.
+- =9p/dev/remote/stream.go=: read-ahead and write-behind on a far =/net/tcp/N/data=; only for files whose handle is
+  =srv9p.Ordered=. Never make a mouse, a keyboard or a query file one: reading ahead takes events nobody asked for.
+- =9p/p9d/ssh.go=: import by ssh (host =ssh!...=); the far end is =9p/p9/exportfs.go=.
 - =9p/p9d/cpu.go=: what rcpu's and rexport's scripts ask for (=9p/internal/rcscript=
   reads them); =9p/p9/rcpu.go=: the sending side, which serves our tree.
   =9p/dev/remote= =Link=: reconnecting. =9p/dev/{media,proc,sd,res}=: the devices.

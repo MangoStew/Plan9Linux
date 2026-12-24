@@ -86,6 +86,9 @@ type tree struct {
 	mu           sync.Mutex
 	root         *client9p.Fid
 	conn         *client9p.Conn // root's
+	readers      map[streamKey]*reader
+	writers      map[*writer]string // the directory of its file
+	keeps        map[*Node]bool     // who may have a kept fid
 }
 
 func (t *tree) fid() (*client9p.Fid, error) {
@@ -112,8 +115,14 @@ func (t *tree) fid() (*client9p.Fid, error) {
 // other server may do something then: p9wm deletes a window made by it.
 func (n *Node) Detach() {
 	n.tree.mu.Lock()
-	root := n.tree.root
+	root, keeps := n.tree.root, n.tree.keeps
+	n.tree.keeps = nil
 	n.tree.mu.Unlock()
+	for k := range keeps { // it isn't over while there are fids
+		if f := k.takeKept(); f != nil {
+			f.Forget()
+		}
+	}
 	if root != nil {
 		root.Forget()
 	}
@@ -134,7 +143,14 @@ type Node struct {
 	tree *tree
 	path string                    // "" for the root, else "/a/b"
 	qid  atomic.Pointer[proto.Qid] // from the walk that found it, until asked for
+	kept atomic.Pointer[kept]
+	file atomic.Bool // it wasn't a directory when last seen
 }
+
+// KnownFile: see srv9p.QidOpener. If it is a directory by now, the open says so.
+func (n *Node) KnownFile() bool { return n.file.Load() }
+
+func (h *handle) OpenQid() proto.Qid { return h.fid().Qid }
 
 // FreshQid: see srv9p.Qider.
 func (n *Node) FreshQid() (proto.Qid, bool) {
@@ -151,6 +167,9 @@ func (n *Node) child(name string) *Node { return &Node{tree: n.tree, path: n.pat
 
 // walk is a new fid for n.
 func (n *Node) walk() (*client9p.Fid, error) {
+	if f := n.takeKept(); f != nil {
+		return f, nil
+	}
 	for try := 0; ; try++ {
 		root, err := n.tree.fid()
 		if err != nil {
@@ -188,11 +207,21 @@ func (n *Node) look(fn func(*client9p.Fid) error) error {
 }
 
 func (n *Node) Stat() (d proto.Dir, err error) {
-	err = n.look(func(f *client9p.Fid) error {
-		d, err = f.Stat()
-		return err
-	})
-	return d, err
+	for try := 0; ; try++ {
+		f, err := n.walk()
+		if err != nil {
+			return d, err
+		}
+		if d, err = f.Stat(); err == nil {
+			n.file.Store(d.Qid.Type&proto.QTDIR == 0)
+			n.keep(f)
+			return d, nil
+		}
+		f.Forget()
+		if try > 0 || !n.tree.again(f) {
+			return d, err
+		}
+	}
 }
 
 func (n *Node) Walk(name string) (srv9p.Node, error) {
@@ -201,8 +230,9 @@ func (n *Node) Walk(name string) (srv9p.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	f.Forget()
 	c.qid.Store(&f.Qid)
+	c.file.Store(f.Qid.Type&proto.QTDIR == 0)
+	c.keep(f)
 	return c, nil
 }
 
@@ -251,7 +281,11 @@ func (n *Node) Open(ctx context.Context, mode uint8) (srv9p.Handle, error) {
 		f.Clunk()
 		return nil, err
 	}
-	return &handle{n: n, f: f, mode: mode}, nil
+	h := &handle{n: n, f: f, mode: mode, ordered: f.Ordered}
+	if f.Ordered {
+		h.stream()
+	}
+	return h, nil
 }
 
 func (n *Node) Create(name string, perm uint32, mode uint8) (srv9p.Node, srv9p.Handle, error) {
@@ -289,6 +323,11 @@ type handle struct {
 	mode uint8
 	mu   sync.Mutex
 	f    *client9p.Fid
+
+	ordered bool    // an ordered file (stream.go), and then:
+	r       *reader // nil: not open for reading
+	w       *writer // nil: nor for writing
+	key     streamKey
 }
 
 func (h *handle) IsStream() {}
@@ -322,6 +361,9 @@ func (h *handle) reopen(ctx context.Context, old *client9p.Fid) bool {
 }
 
 func (h *handle) Read(ctx context.Context, p []byte, off int64) (int, error) {
+	if h.r != nil {
+		return h.r.read(ctx, p)
+	}
 	f := h.fid()
 	n, err := f.ReadAt(ctx, p, off)
 	if err != nil && ctx.Err() == nil && h.reopen(ctx, f) {
@@ -331,6 +373,12 @@ func (h *handle) Read(ctx context.Context, p []byte, off int64) (int, error) {
 }
 
 func (h *handle) Write(ctx context.Context, p []byte, off int64) (int, error) {
+	if err := h.n.tree.settle(ctx, h.n.path, h.w); err != nil {
+		return 0, err
+	}
+	if h.w != nil {
+		return h.w.write(ctx, h.f, p)
+	}
 	f := h.fid()
 	n, err := f.WriteAt(ctx, p, off)
 	if err != nil && ctx.Err() == nil && h.reopen(ctx, f) {
@@ -339,4 +387,9 @@ func (h *handle) Write(ctx context.Context, p []byte, off int64) (int, error) {
 	return n, err
 }
 
-func (h *handle) Close() error { return h.fid().Clunk() }
+func (h *handle) Close() error {
+	if h.ordered {
+		return h.closeStream()
+	}
+	return h.fid().Clunk()
+}

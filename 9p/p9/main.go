@@ -6,8 +6,10 @@
 //	newns [-n nsfile] [cmd ...]          new namespace built from a file
 //	bind [-abcC] new old                 bind (or union) new onto old
 //	mount [-abcC] srvfile old [spec]     mount a 9P service (e.g. /srv/net)
-//	import [-abcC] [-u user] host tree [old [spec]]
-//	                                     mount another machine's tree
+//	import [-abcC] [-ssh] [-u user] host tree [old [spec]]
+//	                                     mount another machine's tree; -ssh:
+//	                                     by ssh, which runs exportfs there
+//	exportfs [-r] tree                   serve a tree on standard input and output
 //	rexport [-u user] [-s name] [-m mtpt] tree host [cmd ...]
 //	                                     give another machine a tree of ours
 //	rcpu [-n] [-u user] [-h host] [-c cmd ...]
@@ -30,17 +32,18 @@ import (
 )
 
 var cmds = map[string]func([]string) error{
-	"rfork":   rforkMain,
-	"newns":   newnsCmd,
-	"nsrun":   nsrunCmd,
-	"bind":    bindCmd,
-	"mount":   mountCmd,
-	"import":  importCmd,
-	"rexport": rexportCmd,
-	"rcpu":    rcpuCmd,
-	"env":     envCmd,
-	"unmount": unmountCmd,
-	"ns":      nsCmd,
+	"rfork":    rforkMain,
+	"newns":    newnsCmd,
+	"nsrun":    nsrunCmd,
+	"bind":     bindCmd,
+	"mount":    mountCmd,
+	"import":   importCmd,
+	"exportfs": exportfsCmd,
+	"rexport":  rexportCmd,
+	"rcpu":     rcpuCmd,
+	"env":      envCmd,
+	"unmount":  unmountCmd,
+	"ns":       nsCmd,
 }
 
 func main() {
@@ -55,7 +58,7 @@ func main() {
 	name, args := filepath.Base(os.Args[0]), os.Args[1:]
 	if _, ok := cmds[name]; !ok {
 		if len(args) == 0 {
-			fmt.Fprintln(os.Stderr, "usage: p9 rfork|newns|bind|mount|import|rexport|rcpu|env|unmount|ns args...")
+			fmt.Fprintln(os.Stderr, "usage: p9 rfork|newns|bind|mount|import|exportfs|rexport|rcpu|env|unmount|ns args...")
 			os.Exit(2)
 		}
 		name, args = args[0], args[1:]

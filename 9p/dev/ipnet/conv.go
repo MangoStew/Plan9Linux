@@ -81,6 +81,8 @@ type conv struct {
 	laddr   net.Addr
 	raddr   net.Addr
 
+	back []byte // tcp: read, but given back: to be read first
+
 	rturn, wturn turn // who reads and who writes the socket
 }
 
@@ -109,7 +111,7 @@ func (c *conv) hangupLocked() {
 		close(c.done)
 	}
 	c.tc, c.ln, c.uc, c.calls, c.done = nil, nil, nil, nil, nil
-	c.laddr, c.raddr, c.udpConn = nil, nil, false
+	c.laddr, c.raddr, c.udpConn, c.back = nil, nil, false, nil
 	c.state = "Closed"
 }
 
@@ -357,6 +359,12 @@ func (c *conv) read(ctx context.Context, p []byte) (int, error) {
 	defer c.rturn.done()
 	c.mu.Lock()
 	tc, uc, udpConn, headers := c.tc, c.uc, c.udpConn, c.headers
+	if len(c.back) > 0 {
+		n := copy(p, c.back)
+		c.back = c.back[n:]
+		c.mu.Unlock()
+		return n, nil
+	}
 	c.mu.Unlock()
 	switch {
 	case tc != nil:
@@ -401,6 +409,14 @@ func (c *conv) read(ctx context.Context, p []byte) (int, error) {
 		return udpHdrSize + n, nil
 	}
 	return 0, errNotConn
+}
+
+func (c *conv) unread(p []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.tc != nil {
+		c.back = append(append([]byte(nil), p...), c.back...)
+	}
 }
 
 func (c *conv) write(ctx context.Context, p []byte) (int, error) {

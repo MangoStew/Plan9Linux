@@ -1259,3 +1259,50 @@ The Celeron as above (800 MHz, GPU, =P9WM_HZ=60=); ms, medians:
 - The picture is the same as by p9wl, byte for byte. Step 13 has two checks more; that for a large window can only fail on such a GPU.
 - To measure again: =~/kpar= there: =P9WM_HZ=60 KV=native python3 kb.py ~/kpar/fout 1 big= (or =~/kpar/out= and =busy=, =thru=;
   =KV=p9wl=), =kclean.sh= after each. =fbase=, =base=: before. =t/m.c= shows Mesa's wrong modifiers.
+
+** Step 35: import by ssh, and how fast =/net= is (2026-12-24)
+
+=import -ssh host tree= is =import ssh!host tree=: p9d runs =ssh host p9 exportfs tree= and speaks 9P on
+it (=9p/p9d/ssh.go=, =9p/p9/exportfs.go=). As the host's name says it all, =ns=, =unmount= and connecting again
+needed nothing new. =test/step35-ssh.sh=: 20 of 20, with a real sshd on one machine. No display involved.
+
+=/net= of the slow machine (Celeron N4020, Wi-Fi), imported by ssh and mounted, against =ssh -L= to the same
+program there, in turns; 8 MB each way, 5 rounds, medians:
+
+| | =/net= | =ssh -L= |
+|---+---+---|
+| download | 4.9 MB/s (3.3 to 6.5) | 30.0 (23.1 to 34.1) |
+| upload | 5.8 MB/s (5.3 to 6.5) | 30.2 (12.2 to 36.5) |
+| one byte there and back | 7.5 ms | 3.4 ms |
+| open a connection, first answer | 96 ms | 7.8 ms |
+
+- That machine's =p9= has no =exportfs= yet: a few lines of Python passed its p9d's socket on instead (=-p=).
+- Not compared with WireGuard.
+- Likely why, not proven: a mounted =data= file has one read or write on its way at a time, of at most 64 kB
+  (=client9p='s msize), so each waits for the network; opening takes about ten such waits. To try:
+  read ahead in =9p/dev/remote= for =/net/*/data=, a larger msize, and fewer steps to open.
+- An =ssh= to an account whose =.bashrc= and =.bash_profile= read each other for ever says "no answer" after
+  25 s (seen here: gunter's own do, over ssh only). The test has a HOME of its own for that.
+- p9mountd's labels can't have blanks or quotes, so neither can an imported tree's name (dp9ik's too).
+
+*** =/net= read and written ahead (2026-12-24)
+
+Four ways in turns to the same machine, 7 rounds, medians; =old= is as above, =blocks= has blocks of 128 kB and
+fewer steps to open but an old p9d there, =new= has the new p9d at both ends. All downloads compared: none differed.
+
+| | =ssh -L= | old | blocks | new |
+|---+---+---+---+---|
+| download, MB/s | 24.4 | 4.2 | 7.0 | 19.9 |
+| upload, MB/s | 29.7 | 6.1 | 7.5 | 25.2 |
+| one byte there and back, ms | 3.5 | 7.4 | 7.3 | 7.5 |
+| open, first answer, ms | 7.8 | 94.7 | 54.6 | 57.9 |
+
+- So it was the waiting: up to 8 blocks are on their way now (=9p/dev/remote/stream.go=), as many as large reads and
+  writes ask for. Small ones still go one by one.
+- 9P promises no order between requests, and a byte read ahead is gone from the connection. Our two ends
+  agree on both by the version =9P2000.s= (=proto.VersionS=): reads of a TCP =data= file are answered in order, and
+  what nobody read is given back at the close, so =head -n1 data= and then =cat data= loses nothing. To others,
+  9front too, it is plain 9P2000, one request at a time as before (9front itself untried).
+- A large write can fail later than it was made, as with a socket: the next write says so.
+- Opening: a walk's fid is kept for the stat and the open after it, and the open's qid comes from its own answer.
+- No display involved.

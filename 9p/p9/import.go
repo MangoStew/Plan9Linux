@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"syscall"
 
@@ -20,19 +21,25 @@ func hostTree(s string) (host, tree string) {
 	return s[:i], strings.TrimPrefix(s[i:], "!")
 }
 
-// importCmd: import [-abcC] [-u user] host tree [mountpoint [spec]]. p9d
+// importCmd: import [-abcC] [-ssh] [-p prog] [-u user] host tree [mountpoint
+// [spec]]. -ssh is short for ssh!host: log in there by ssh, where prog
+// (default p9) exports the tree, and p9d needn't listen. Otherwise p9d
 // makes the connection (its keys file has the passwords) and serves it to
 // the kernel, which never sees the other machine's bytes.
 func importCmd(args []string) error {
-	usage := errors.New("usage: import [-abcC] [-u user] host tree [mountpoint [spec]]")
-	user := ""
+	usage := errors.New("usage: import [-abcC] [-ssh] [-p prog] [-u user] host tree [mountpoint [spec]]")
+	user, prog, ssh := "", "", false
 	var opts []string
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
-		if args[0] == "-u" {
+		if args[0] == "-ssh" {
+			ssh, args = true, args[1:]
+			continue
+		}
+		if p := map[string]*string{"-u": &user, "-p": &prog}[args[0]]; p != nil {
 			if len(args) < 2 {
 				return usage
 			}
-			user, args = args[1], args[2:]
+			*p, args = args[1], args[2:]
 			continue
 		}
 		opts, args = append(opts, args[0]), args[1:]
@@ -42,6 +49,12 @@ func importCmd(args []string) error {
 		return fmt.Errorf("%w%s", usage, errSuffix(err))
 	}
 	host, tree, old, spec := args[0], args[1], args[1], ""
+	if ssh && !strings.HasPrefix(host, "ssh!") {
+		host = "ssh!" + host
+	}
+	if prog != "" && !strings.HasPrefix(host, "ssh!") {
+		return errors.New("-p goes with -ssh")
+	}
 	if len(args) > 2 {
 		old = args[2]
 	}
@@ -51,7 +64,8 @@ func importCmd(args []string) error {
 	if old, err = absClean(old); err != nil {
 		return err
 	}
-	_, out, err := ctl(map[string]any{"op": "import", "host": host, "user": user, "tree": tree, "spec": spec != ""}, nil)
+	_, out, err := ctl(map[string]any{"op": "import", "host": host, "user": user, "tree": tree, "spec": spec != "",
+		"prog": prog, "agent": os.Getenv("SSH_AUTH_SOCK")}, nil)
 	if err != nil {
 		return err
 	}

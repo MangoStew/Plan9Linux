@@ -290,5 +290,10 @@ func (h *queryHandle) Read(_ context.Context, p []byte, _ int64) (int, error) {
 func (h *queryHandle) Close() error { return nil }
 
 // Data and query files are streams: a read returns what is available.
-func (*dataHandle) IsStream()  {}
+func (*dataHandle) IsStream() {}
+
+// A datagram is not to be read before it is asked for: it is cut to the count.
+func (h *dataHandle) Ordered() bool   { return h.c.p.name == "tcp" }
+func (h *dataHandle) Unread(p []byte) { h.c.unread(p) }
+
 func (*queryHandle) IsStream() {}

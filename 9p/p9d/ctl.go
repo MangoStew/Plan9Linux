@@ -23,7 +23,8 @@ package main
 //   {"op":"import","host":...,"user":...,"tree":...}
 //     -> a 9P socket fd serving that machine's tree (net.go); if the
 //     connection is lost another is made, unless "spec" is true: an attach
-//     name can mean something that happens, as wsys's new does
+//     name can mean something that happens, as wsys's new does. Host
+//     ssh!... goes by ssh (ssh.go), with "prog" for p9 there, and "agent"
 //   {"op":"connect","host":...,"user":...,"script":...}
 //     -> the connection itself, on which p9 serves 9P (rcpu, rexport);
 //     host "any" is the least busy one of <conf>/cpus (any.go)
@@ -38,6 +39,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -66,6 +68,7 @@ type ctlReq struct {
 	Host, User, Tree string // import
 	Script           string // connect
 	Spec             bool   // import
+	Prog, Agent      string // import, from ssh!host: p9 there, SSH_AUTH_SOCK here
 }
 
 type memberDesc struct {
@@ -162,16 +165,22 @@ func (u *unions) handle(req *ctlReq, fds []int) (ctlReply, []int) {
 		return ctlReply{}, []int{fd}
 	}
 	if req.Op == "import" {
-		conn, err := u.net.dial(req.Host, req.User, req.Tree)
+		r := *req
+		dial := func() (net.Conn, error) {
+			if strings.HasPrefix(r.Host, sshPrefix) {
+				return dialSSH(r.Host, r.User, r.Prog, r.Tree, r.Agent)
+			}
+			return u.net.dial(r.Host, r.User, r.Tree)
+		}
+		conn, err := dial()
 		if err != nil {
 			return ctlReply{Err: err.Error()}, nil
 		}
 		var again func() (net.Conn, error)
 		if !req.Spec {
-			host, user, tree := req.Host, req.User, req.Tree
 			again = func() (net.Conn, error) {
-				c, err := u.net.dial(host, user, tree)
-				log.Printf("import %s!%s: connecting again: %v", host, tree, cmp.Or(err, errOK))
+				c, err := dial()
+				log.Printf("import %s!%s: connecting again: %v", r.Host, r.Tree, cmp.Or(err, errOK))
 				return c, err
 			}
 		}
@@ -246,8 +255,18 @@ func connOf(fd int) (net.Conn, error) {
 
 // start9p starts a 9P client on c.
 func start9p(c net.Conn) (*client9p.Conn, error) {
-	c.SetDeadline(time.Now().Add(5 * time.Second)) // for the Tversion
+	wait := 5 * time.Second // for the Tversion
+	s, _ := c.(*sshConn)
+	if s != nil {
+		wait = sshTime
+	}
+	c.SetDeadline(time.Now().Add(wait))
 	up, err := client9p.Dial(c)
+	if err != nil && s != nil {
+		err = s.why(err)
+		c.Close()
+		return nil, err
+	}
 	if err != nil {
 		c.Close()
 		return nil, fmt.Errorf("9P service: %v", err)

@@ -73,6 +73,9 @@ type network struct {
 // address takes host, host!port or tcp!host!port.
 func address(s string) (string, error) {
 	f := strings.Split(s, "!")
+	if f[0] == "ssh" {
+		return "", errors.New("ssh! is for import")
+	}
 	if len(f) == 3 && (f[0] == "tcp" || f[0] == "net") {
 		f = f[1:]
 	}

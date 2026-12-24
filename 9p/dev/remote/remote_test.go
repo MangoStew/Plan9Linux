@@ -202,7 +202,7 @@ func TestFewRequests(t *testing.T) {
 	if err := f.Create("x", 0600, proto.OWRITE); err != nil {
 		t.Fatal(err)
 	}
-	if cn.n[proto.Tstat] != 0 || cn.n[proto.Twalk] != 1 || cn.n[proto.Tcreate] != 1 {
+	if cn.n[proto.Tstat] != 0 || cn.n[proto.Twalk] > 1 || cn.n[proto.Tcreate] != 1 {
 		t.Errorf("create: %v", cn.n)
 	}
 	clear(cn.n)
@@ -224,8 +224,13 @@ func TestFewRequests(t *testing.T) {
 	if err := g.Open(context.Background(), proto.OREAD); err != nil {
 		t.Fatal(err)
 	}
-	if cn.n[proto.Tstat] != 1 {
+	if cn.n[proto.Topen] != 1 || cn.n[proto.Tstat]+cn.n[proto.Twalk] != 0 {
 		t.Errorf("open: %v", cn.n)
+	}
+	if st, err := files.Walk("x"); err != nil {
+		t.Error(err)
+	} else if d, _ := st.Stat(); g.Qid != d.Qid {
+		t.Errorf("open's qid %v, the file's %v", g.Qid, d.Qid)
 	}
 }
 

@@ -71,7 +71,22 @@ import -a box /home/glenda/lib $home/lib
 import box /srv/wsyswin /wm new      # a window on box's screen
 ```
 
-`-u user` picks a key; `box!port` another port. `p9d -listen ADDR` is the
+Or by ssh, with nothing listening there but sshd, and its logins:
+
+```
+import -ssh glenda@box /net          # the same as: import ssh!glenda@box /net
+import -ssh -p /its/path/p9 box /home/glenda/lib /n/lib
+```
+
+- box needs our `p9` (with `exportfs`), and p9d for `/net`, `/dev`, `/srv/...`; directories need only `p9`.
+- ssh can't ask anything here: use a key (or an agent), for a host that `ssh box` knows already.
+- `exports` has no say: who can log in has all that this user has. To let a key have one
+  tree only, in box's `~/.ssh/authorized_keys`:
+  `restrict,command="p9 exportfs -r /home/glenda/pub" ssh-ed25519 AAAA...`
+- `/net` this way has about 80% of the speed of a tunnel of ssh's, if p9d is as new at both
+  ends; opening a connection takes longer, 60 ms against 8 by Wi-Fi (`doc/RESULTS.org`, step 35).
+
+Without ssh, `-u user` picks a key; `box!port` another port. `p9d -listen ADDR` is the
 other end. It offers only what `~/.config/p9/exports` lists:
 
 ```
