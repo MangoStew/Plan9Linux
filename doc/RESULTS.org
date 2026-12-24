@@ -1375,3 +1375,21 @@ fewer steps to open but an old p9d there, =new= has the new p9d at both ends. Al
 - A large write can fail later than it was made, as with a socket: the next write says so.
 - Opening: a walk's fid is kept for the stat and the open after it, and the open's qid comes from its own answer.
 - No display involved.
+
+*** vnet: programs that know nothing of =/net= (2026-12-24; a prototype)
+
+=p9 vnet curl https://example.com= in a namespace with an imported =/net= loads the page through the other machine: the
+connection there was from its address, not this one's. 10 MB in 0.6 s by Wi-Fi.
+
+- No TUN and no network stack (gVisor was the other plan): a network namespace, all addresses routed to lo, and
+  one nftables rule that redirects TCP to =9p/p9/vnet.go=, which dials by =/net='s files. No root, no dependency.
+- Name lookups: a DNS server in there asks =/net/dns=. nscd has to be hidden, else libc asks it, here.
+- Missing: UDP but for DNS, IPv6. A refused connection looks like one that was made and then reset.
+- A =data= file is opened twice: Linux doesn't read and write one open file at once.
+- *A v9fs bug, older than vnet and open for other programs*: after a large write to a =data= file, small answers don't
+  reach a =read= of it. v9fs asks for the rest of a short read; p9d answers 0 bytes (=srv9p.Stream=), but that ends the
+  read only at the file's end, and the write has moved the end that the kernel remembers. So it asks again, and that
+  waits. HTTP/2 uploads over 64 kB hung. p9d can't tell the second request from a program's own. vnet reads at offset
+  1<<40, past any end (=farRead=). Reads with a buffer over 128 kB hang even so.
+- =test/step36-vnet.sh=: 11 checks, against a server of its own. By hand with curl, here and through the slow machine:
+  HTTP/2 with 100 kB and 3 MB uploads. Browsers untried.

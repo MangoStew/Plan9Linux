@@ -32,6 +32,7 @@ it doesn't move.
 - =9p/dev/remote/stream.go=: read-ahead and write-behind on a far =/net/tcp/N/data=; only for files whose handle is
   =srv9p.Ordered=. Never make a mouse, a keyboard or a query file one: reading ahead takes events nobody asked for.
 - =9p/p9d/ssh.go=: import by ssh (host =ssh!...=); the far end is =9p/p9/exportfs.go=.
+- =9p/p9/vnet.go=: a program's TCP by =/net=: network namespace, nftables, DNS.
 - =9p/p9d/cpu.go=: what rcpu's and rexport's scripts ask for (=9p/internal/rcscript=
   reads them); =9p/p9/rcpu.go=: the sending side, which serves our tree.
   =9p/dev/remote= =Link=: reconnecting. =9p/dev/{media,proc,sd,res}=: the devices.

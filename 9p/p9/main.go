@@ -21,6 +21,7 @@
 //	                                     as p9wm -ns does; sudo works there
 //	unmount [new] old                    undo a bind or mount
 //	ns                                   print the namespace
+//	vnet [cmd ...]                       run cmd with its connections made by /net
 //
 // p9d makes the connections; outside a namespace p9 finds it through $P9SRV.
 // bind, mount, import and unmount only work inside an rfork namespace. In
@@ -47,6 +48,7 @@ var cmds = map[string]func([]string) error{
 	"view":     viewCmd,
 	"unmount":  unmountCmd,
 	"ns":       nsCmd,
+	"vnet":     vnetCmd,
 }
 
 func main() {
@@ -58,10 +60,17 @@ func main() {
 		}
 		return
 	}
+	if st := os.Getenv(vnetEnv); st != "" {
+		if err := vnetStage(st, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "vnet:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	name, args := filepath.Base(os.Args[0]), os.Args[1:]
 	if _, ok := cmds[name]; !ok {
 		if len(args) == 0 {
-			fmt.Fprintln(os.Stderr, "usage: p9 rfork|newns|bind|mount|import|exportfs|rexport|rcpu|env|view|unmount|ns args...")
+			fmt.Fprintln(os.Stderr, "usage: p9 rfork|newns|bind|mount|import|exportfs|rexport|rcpu|env|view|unmount|ns|vnet args...")
 			os.Exit(2)
 		}
 		name, args = args[0], args[1:]
