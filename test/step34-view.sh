@@ -26,7 +26,7 @@ python=$(command -v python3 >/dev/null && real python3 || echo "$(guix build pyt
 sudo=$(guix build sudo | tail -n 1)
 pam=$($PKG_CONFIG --variable=libdir pam)/security
 ln -s "$(real bash)" "$T/t/bash"
-cp bin/p9 bin/p9d bin/p9mountd bin/p9view bin/p9wm bin/p9greet bin/p9ui bin/p9panel bin/p9msg gui/session/p9run etc/p9wm.desktop "$T/t/bin/"
+cp bin/p9 bin/p9d bin/p9mountd bin/p9view bin/p9wm bin/p9greet bin/p9ui bin/p9msg gui/session/p9run etc/p9wm.desktop "$T/t/bin/"
 cp test/step34-inside.sh "$T/t/inside.sh"
 cat >"$T/t/env" <<X
 export PATH=/usr/local/bin:$GUIX_ENVIRONMENT/bin:$PLAN9/bin:$(dirname "$python")

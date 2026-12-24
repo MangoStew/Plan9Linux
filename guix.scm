@@ -1,5 +1,5 @@
 ;; Guix package for all of Plan9Linux, built from this checkout: p9wm, p9wl,
-;; p9way, p9mcp, p9msg, p9panel, p9ui, p9desk and p9run, with links to the tools of guix-tools.scm.
+;; p9way, p9mcp, p9msg, p9ui, p9desk and p9run, with links to the tools of guix-tools.scm.
 ;;   guix build -f guix.scm          build
 ;;   guix package -f guix.scm        install into your profile
 ;; For /net, mounts and namespaces alone, use guix-tools.scm instead.
@@ -58,7 +58,7 @@
           (lambda* (#:key import-path #:allow-other-keys)
             (with-directory-excursion (string-append "src/" import-path)
               (setenv "CGO_ENABLED" "0")
-              (invoke "go" "install" "-trimpath" "./gui/tools/p9mcp" "./gui/tools/p9msg" "./gui/panel/p9panel" "./gui/panel/p9ui" "./gui/session/p9session" "./gui/session/p9desk" "./gui/session/p9greet")
+              (invoke "go" "install" "-trimpath" "./gui/tools/p9mcp" "./gui/tools/p9msg" "./gui/panel/p9ui" "./gui/session/p9session" "./gui/session/p9desk" "./gui/session/p9greet")
               ;; p9wm: cgo, linking plan9port's libraries; KMS and
               ;; headless backends (nested is for development only).
               (let ((plan9 #$(file-append plan9port "/plan9")))

@@ -1,6 +1,6 @@
 #!/bin/sh
 # A bar at the bottom with the machine's pulse, and a drawer over it: every
-# reading as a row of heat, two minutes of it. All from /proc, by p9panels.
+# reading as a row of heat, two minutes of it. All from /proc, by bars (p9ui :bar).
 #	pulse [SECONDS]		between readings, 1 if not said
 # Click the graph (or anything in the middle): the drawer. The wheel over the
 # bar: how often it reads. Button 3: it ends.
@@ -89,7 +89,7 @@ function bar(	l, i, k) {
 function drawer(	i, k, j, l, v, a) {
 	for (i = 1; i <= rows; i++) {
 		k = order[i]
-		if (!(k in cmd)) cmd[k] = sprintf("p9panel -layer %s -anchor bottom -reserve 0 -size 1000x20 -margin 0,0,%d,0 -pad 14 -font monospace -fontsize 11 -bg 11141ce8 -fg c9cedb >&3", layer, 10 + (rows - i) * 20)
+		if (!(k in cmd)) cmd[k] = sprintf("p9ui :bar -layer %s -anchor bottom -reserve 0 -size 1000x20 -margin 0,0,%d,0 -pad 14 -font monospace -fontsize 11 -bg 11141ce8 -fg c9cedb >&3", layer, 10 + (rows - i) * 20)
 		l = "%{l}" sprintf("%-11s", label[k])
 		for (j = n - long + 1; j <= n; j++) {
 			v = j > 0 ? hist[k, j % long] : 0
@@ -101,13 +101,13 @@ function drawer(	i, k, j, l, v, a) {
 function shut(	k) { for (k in cmd) close(cmd[k]); for (k in cmd) delete cmd[k] }
 # The next tick is asked for when this picture is done: no more than it can.
 # The loop at the end sleeps, not a child of awk: that would keep the pipes to
-# the p9panels open, and them on the screen, after the end.
+# the bars open, and them on the screen, after the end.
 function tick() { print wait; fflush() }
 
 BEGIN {
 	long = 120; hue = "28 34 52  36 92 128  60 164 132  236 188 80  236 104 64  250 70 100"
 	split("▁ ▂ ▃ ▄ ▅ ▆ ▇ █", block, " ")
-	main = "p9panel -layer " layer " -anchor \"bottom left right\" -size 0x34 -margin 0,14,10,14 -radius 17 -pad 16 -font monospace -fontsize 12 -bg 11141ce8 -fg e6e9ef >&3"
+	main = "p9ui :bar -layer " layer " -anchor \"bottom left right\" -size 0x34 -margin 0,14,10,14 -radius 17 -pad 16 -font monospace -fontsize 12 -bg 11141ce8 -fg e6e9ef >&3"
 	readall(); bar(); tick()
 }
 $0 == "tick" { readall(); bar(); if (open) drawer(); tick() }

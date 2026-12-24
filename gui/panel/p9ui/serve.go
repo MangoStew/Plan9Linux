@@ -40,7 +40,9 @@ func serve() error {
 	}
 	defer lock.Close()
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		log.Print("already running")
+		if os.Getenv("P9UI_FOR") == "" { // else a script started it, as others did just now
+			log.Print("already running")
+		}
 		return nil
 	}
 	w, err := wmsrv.Dial(nil)
@@ -501,12 +503,12 @@ func (c *canvas) mouse(e panel.Event) {
 		c.ev.send("wheel " + orNone(under(c.ops, at.x, at.y)) + " " + way)
 		return
 	case e.Buttons&7 != 0 && c.held == 0:
+		c.hover() // first: held, it stays where it was, and a tap comes from nowhere
 		c.held, c.begun = e.Buttons&7, c.in
 		if !c.in {
 			c.ev.send("away")
 			break
 		}
-		c.hover()
 		c.grab = c.over
 		c.ev.send(fmt.Sprintf("press %s %s %d", orNone(c.grab), where, button(c.held)))
 	case e.Buttons&7 != 0:

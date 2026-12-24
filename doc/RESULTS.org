@@ -1393,3 +1393,21 @@ connection there was from its address, not this one's. 10 MB in 0.6 s by Wi-Fi.
   1<<40, past any end (=farRead=). Reads with a buffer over 128 kB hang even so.
 - =test/step36-vnet.sh=: 11 checks, against a server of its own. By hand with curl, here and through the slow machine:
   HTTP/2 with 100 kB and 3 MB uploads. Browsers untried.
+
+** The bar and the wallpaper in Lua: p9ui :bar and :wall instead of p9panel (headless only, tty2 untried)
+
+- The same options and text language, and =:pines=. =lines(fn)= is new for scripts: standard input, without waiting for it.
+- Celeron N4020, headless at 1366x768 without the GPU, medians:
+
+  |                                 | p9panel | p9ui                         |
+  |---------------------------------+---------+------------------------------|
+  | bar: start to pixels            | 207 ms  | 291 ms                       |
+  | bar: a line to pixels           | 93 ms   | 100 ms                       |
+  | bar: CPU for a line             | 2.5 ms  | 8.2 ms                       |
+  | bar: memory                     | 5.4 MB  | 6.6 MB, and the server's 6.3 |
+  | wallpaper (:pines): start to pixels | 1.2 s   | 1.2 s                        |
+  | wallpaper: memory after         | 11.7 MB | 4 MB, the server's too       |
+
+- A wallpaper is decoded without the lock on fonts and images, so other panels draw meanwhile (=once=).
+- p9ui's server gave a press to the region where the pointer had been before, if it came there with the button down (a tap).
+- gopher-lua's =os.date("%a")= is always "mon".

@@ -319,7 +319,7 @@ Desktop protocols in p9wl map onto `/wm`:
 - Viable: LXQt 2.x the same way, Waybar/fuzzel/swaylock/mako, KDE and GNOME apps.
 - Not viable: KDE Plasma shell (needs KWin), GNOME Shell (part of Mutter).
 - Plan 9 way: a taskbar is a small program reading `/wm/event`, in a panel
-  (`/wm/panel`, `p9panel`, the Go package `panel`): no Wayland.
+  (`/wm/panel`, `p9ui`, the Go package `panel`): no Wayland.
 
 ### Games and video
 

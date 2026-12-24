@@ -1,0 +1,295 @@
+-- A line of text as a bar: p9ui :bar. For scripts and window managers.
+--
+--	while p9msg -r status; do sleep 1; done | p9ui :bar
+--	p9ui :bar -anchor bottom -size 400x32 -margin 0,0,8,0 -radius 16 -bg 222222c0 <pipe
+--
+-- Each line of standard input replaces the last. In it,
+--
+--	%{l} %{c} %{r}        what follows is at the left, in the middle, at the right
+--	%{F#RRGGBB} %{B#RRGGBB}   its colour and what is behind it, with AA perhaps; %{F-} %{B-}: as before
+--	%{P#RRGGBB}           a round label of that colour behind it, no narrower than high; %{P-}
+--	%{G:dot} %{G:ring} %{G:line}   a small shape in the text's colour; a line
+--	                      touches what is beside it, so they make a map
+--	%{A:TEXT}...%{A}      a click on this prints TEXT; %{A3:TEXT} with button 3,
+--	                      4 and 5 the wheel; they may be in one another
+--	%{D:%a %d %b %H:%M}   the date, as strftime has it, kept right
+--	%{S:NAME}             what follows is for monitor NAME alone; %{S}: for all
+--	%%                    a %
+--
+-- With -do, clicks go to the window manager, as p9msg do TEXT does. With -tell
+-- NAME the lines come from there: its events "tell NAME LINE" (wm.tell in
+-- Lua). Then "do NAME" asks for the first, and the line "quit" ends it.
+--
+-- It is on every monitor, or that of -output. The other options, and what they
+-- are without, are below; -reserve is what windows leave for it: its height,
+-- if it is at the top or the bottom.
+
+local opt = {
+	layer = "top", anchor = "top left right", size = "0x26", margin = "0,0,0,0", reserve = "", output = "",
+	font = "sans", fontsize = "14", fg = "eeeeee", bg = "222222", radius = "0", pad = "10", tell = "",
+}
+do
+	local i = 1
+	while arg[i] do
+		local k = arg[i]:match("^%-%-?(%l+)$")
+		if k == "do" then
+			opt.act = true
+		else
+			if not opt[k] or not arg[i + 1] then
+				io.stderr:write("p9ui :bar: what is ", arg[i], "? See p9ui's bar.lua\n")
+				os.exit(2)
+			end
+			i = i + 1
+			opt[k] = arg[i]
+		end
+		i = i + 1
+	end
+end
+
+local function color(s)
+	s = s:gsub("^#", "")
+	return s:match("^%x+$") and (#s == 6 or #s == 8) and s or nil
+end
+local function numbers(s, n)
+	local t = {}
+	for v in s:gmatch("%-?%d+") do t[#t + 1] = tonumber(v) end
+	if #t ~= n then error(("%q: want %d numbers"):format(s, n), 0) end
+	return t
+end
+local size, margin = numbers(opt.size, 2), numbers(opt.margin, 4)
+local radius, pad, points = tonumber(opt.radius), tonumber(opt.pad), tonumber(opt.fontsize)
+local fg = color(opt.fg) or error("bad colour " .. opt.fg, 0)
+local bg = color(opt.bg) or error("bad colour " .. opt.bg, 0)
+local reserve = tonumber(opt.reserve)
+if not reserve then
+	local top, bottom = opt.anchor:find("top"), opt.anchor:find("bottom")
+	reserve = (top and not bottom or bottom and not top) and size[2] or 0
+end
+local font = { size = points, font = opt.font }
+
+-- ---- the language ----
+
+local days = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" }
+
+local function date(f)
+	if f == "" then f = "%H:%M" end
+	local s = f:gsub("%%(.)", function(k)
+		if k == "e" then return ("%2d"):format(os.date("*t").day) end
+		if k == "a" or k == "A" then	-- gopher-lua's %a is always "mon"
+			local d = days[os.date("*t").wday]
+			return k == "A" and d or d:sub(1, 3)
+		end
+		if k == "R" then return os.date("%H:%M") end
+		if k == "T" then return os.date("%H:%M:%S") end
+		return k:match("[HIMSpdmyYbBFZ]") and os.date("%" .. k) or k
+	end)
+	return s, f:find("%%[ST]") and 1 or 60
+end
+
+-- parse gives the pieces for a monitor, each { at, text or shape, fg, bg, pill,
+-- clicks }, and how often the date in it changes, in seconds, if there is one.
+local function parse(l, out)
+	local ps, ticks = {}, nil
+	local at, ink, back, pill, mine = "l", fg, nil, false, true
+	local clicks = {}	-- never changed, only replaced: pieces share it
+	local text = ""
+	local function add(shape)
+		if mine and (shape or text ~= "") then
+			ps[#ps + 1] = { at = at, text = text, shape = shape, fg = ink, bg = back, pill = pill, clicks = clicks }
+		end
+		if not shape then text = "" end
+	end
+	local i = 1
+	while i <= #l do
+		local p = l:find("%", i, true)
+		if not p then
+			text = text .. l:sub(i)
+			break
+		end
+		text = text .. l:sub(i, p - 1)
+		local tag = l:match("^%%{([^}]+)}", p)
+		if not tag then
+			text = text .. "%"
+			i = p + (l:sub(p + 1, p + 1) == "%" and 2 or 1)
+		else
+			i = p + #tag + 3
+			local k, v = tag:sub(1, 1), tag:sub(2)
+			if k ~= "D" then add() end
+			if k == "l" or k == "c" or k == "r" then
+				at = k
+			elseif k == "F" then
+				ink = color(v) or fg
+			elseif k == "B" or k == "P" then
+				pill, back = k == "P" and v ~= "-", color(v)
+			elseif k == "G" then
+				v = v:gsub("^:", "")
+				if v == "dot" or v == "ring" or v == "line" then add(v) end
+			elseif k == "S" then
+				v = v:gsub("^:", "")
+				mine = v == "" or v == out
+			elseif k == "D" then
+				if mine then
+					local s, t = date((v:gsub("^:", "")))
+					text, ticks = text .. s, math.min(ticks or t, t)
+				end
+			elseif k == "A" then
+				local b, command = v:match("^([^:]*):(.*)$")
+				local new = {}
+				for j, a in ipairs(clicks) do new[j] = a end
+				if b then
+					new[#new + 1] = { button = tonumber(b:match("^[1-5]$") or 1), text = command }
+				else
+					new[#new] = nil
+				end
+				clicks = new
+			end
+		end
+	end
+	add()
+	return ps, ticks
+end
+
+-- ---- the bars ----
+
+local line = ""
+local bars = {}	-- by monitor
+local clock
+
+local function round(x) return math.floor(x + 0.5) end
+
+-- How wide a piece is. A label is never narrower than it is high, so that one
+-- digit has a circle, and they line up; shapes are in whole pixels, and touch.
+local function width(p, h)
+	if p.shape == "line" then return round(h * 0.4) end
+	if p.shape then return 2 * round(h / 6) end
+	local w = p.w or textwidth(p.text, font)
+	p.w = w
+	if p.pill then
+		h = h - 2 * round(h / 6)
+		w = math.max(w + h / 2, h)
+	end
+	return w
+end
+
+local function drawpiece(c, p, x, w, h, room)
+	if p.pill then
+		local d = round(h / 6)
+		if p.bg then c:rect(round(x), d, round(w), h - 2 * d, { radius = (h - 2 * d) / 2, color = p.bg }) end
+		c:text(round(x) + (round(w) - p.w) / 2, h / 2, p.text, { size = points, font = opt.font, color = p.fg })
+		return
+	end
+	if p.bg then c:rect(math.floor(x), 0, round(x + w) - math.floor(x), h, { color = p.bg }) end
+	x = p.shape and math.floor(x) or x
+	if p.shape == "line" then
+		c:rect(x, h / 2 - 1, w, 2, { color = p.fg })
+	elseif p.shape then
+		c:circle(x + w / 2, h / 2, w / 2, { color = p.fg, border = p.shape == "ring" and 2 or nil })
+	else
+		c:text(x, h / 2, p.text, { size = points, font = opt.font, color = p.fg, width = room })
+	end
+end
+
+local tick
+local function newbar(name)
+	local p = panel{ size = size, anchor = opt.anchor, margin = margin, reserve = reserve, layer = opt.layer, output = name }
+	local areas
+	function p.draw(c)
+		local ps, ticks = parse(line, name)
+		local h, sum = p.h, { l = 0, c = 0, r = 0 }
+		for _, q in ipairs(ps) do sum[q.at] = sum[q.at] + width(q, h) end
+		c:rect(0, 0, p.w, h, { radius = radius, color = bg })
+		areas = {}
+		-- the ends have what they need, and the middle what is left
+		local left = pad + sum.l
+		local right = math.max(p.w - pad - sum.r, left)
+		local lo, hi = left + 16, right - 16
+		local x = { l = pad, r = right, c = math.min(math.max((p.w - sum.c) / 2, lo), math.max(hi - sum.c, lo)) }
+		local most = { l = p.w - pad, r = p.w - pad, c = hi }
+		for _, q in ipairs(ps) do
+			local at, room = x[q.at], most[q.at] - x[q.at]
+			local w = width(q, h)
+			if not q.pill and not q.shape then w = math.min(w, room) end
+			if room > 0 and w <= room + 1 then
+				drawpiece(c, q, at, w, h, room)
+				if #q.clicks > 0 then
+					areas[#areas + 1] = q.clicks
+					c:click(at, 0, w, h, #areas)
+				end
+				x[q.at] = at + w
+			else
+				x[q.at] = most[q.at]
+			end
+		end
+		if ticks then tick(ticks) end
+	end
+	local function act(name, button)
+		local clicks = areas and areas[tonumber(name)]
+		for i = clicks and #clicks or 0, 1, -1 do	-- the innermost first
+			if clicks[i].button == button then
+				if opt.act then
+					wm.write("ctl", "do " .. clicks[i].text)
+				else
+					io.stdout:write(clicks[i].text, "\n")
+				end
+				return
+			end
+		end
+	end
+	function p.press(name, _, _, button) act(name, button) end
+	function p.wheel(name, way) act(name, way == "up" and 4 or 5) end
+	function p.closed() if bars[name] == p then bars[name] = nil end end
+	return p
+end
+
+local function redraw()
+	for _, p in pairs(bars) do p:redraw() end
+end
+
+function tick(every)
+	if clock and clock.every <= every then return end
+	if clock then cancel(clock.id) end
+	clock = { every = every }
+	clock.id = after((every - os.time() % every) * 1000, function()
+		clock = nil
+		redraw()
+	end)
+end
+
+local function monitors()
+	local there, scale = {}, {}
+	local all = wm.read("scale")
+	for name, k in all:gmatch("(%S+) (%S+)") do scale[name] = k end
+	all = wm.read("outputs")
+	for name in all:gmatch("(%S+)[^\n]*\n?") do
+		if opt.output == "" or opt.output == name then there[name] = scale[name] or "1" end
+	end
+	for name, p in pairs(bars) do
+		if there[name] ~= p.scale then p:close() end	-- another scale: a new one
+	end
+	for name in pairs(there) do
+		if not bars[name] then
+			bars[name] = newbar(name)
+			bars[name].scale = there[name]
+		end
+	end
+end
+
+local function show(l)
+	line = l
+	redraw()
+end
+
+wm.on(function(l)
+	if l:sub(1, 7) == "output " then return monitors() end
+	if opt.tell ~= "" and l:sub(1, #opt.tell + 6) == "tell " .. opt.tell .. " " then
+		l = l:sub(#opt.tell + 7)
+		if l == "quit" then quit() end
+		show(l)
+	end
+end)
+monitors()
+if opt.tell ~= "" then
+	wm.write("ctl", "do " .. opt.tell)
+else
+	lines(function(l) if l then show(l) else quit() end end)
+end

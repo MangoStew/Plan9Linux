@@ -92,19 +92,19 @@ run stats                  a Plan 9 program for it, instead of drawing yourself
 Then draw through =panel/N/shm=, =window= or =draw/=, with alpha; =blur= and =anim= of the look apply.
 Only =/srv/wsys= has them, not the =/wm= of a window. In Go: package =panel=.
 
-=p9panel= is one for scripts: each line it reads is the bar's text (=p9panel -h=, and
-the top of =gui/panel/p9panel/main.go= for =%{A:click}=, =%{F#colour}=, =%{D:%H:%M}=).
+=p9ui :bar= is one for scripts: each line it reads is the bar's text (the top of
+=gui/panel/p9ui/bar.lua= for =%{A:click}=, =%{F#colour}=, =%{D:%H:%M}=).
 
 #+begin_example
-while uptime; do sleep 5; done | p9panel -anchor "bottom left right"
-p9panel -image wall.jpg
+while uptime; do sleep 5; done | p9ui :bar -anchor "bottom left right"
+p9ui :wall wall.jpg
 #+end_example
 
-warren has both, unless told not to; its wallpaper, =:pines=, is in p9panel. In it the workspaces are a burrow's
+warren has both, unless told not to; its wallpaper, =:pines=, is in p9ui. In it the workspaces are a burrow's
 rooms: the number is where you are, a dot has windows, a ring is empty.
 
 #+begin_src lua
-warren.bar = false                -- or p9panel's arguments: "-size 0x32 -margin 8,12,0,12 -radius 16 -bg 1b1916a0"
+warren.bar = false                -- or p9ui :bar's arguments: "-size 0x32 -margin 8,12,0,12 -radius 16 -bg 1b1916a0"
 warren.wallpaper = "/home/me/wall.jpg"   -- p9msg do wallpaper FILE: another; false: none
 warren.colors.accent = "5891d5"  -- after warren.start(): then warren.restyle()
 warren.bartext = function(monitor) return "..." end   -- to say something else

@@ -169,7 +169,7 @@ check "a machine whose mounts are private" t "grep -qx 'winid 1' $o && grep -qx 
 done_
 fi
 if [ $PART = greetd ]; then
-for f in p9greet p9ui p9panel p9msg p9run; do install -m 755 /t/bin/$f /usr/local/bin/; done
+for f in p9greet p9ui p9msg p9run; do install -m 755 /t/bin/$f /usr/local/bin/; done
 mkdir -p /etc/greetd /usr/share/wayland-sessions /home/greeter /var/run
 cp /t/bin/p9wm.desktop /usr/share/wayland-sessions/
 echo 'greeter:x:900:900::/home/greeter:/bin/sh' >>/etc/passwd; echo 'greeter:x:900:' >>/etc/group
@@ -184,7 +184,7 @@ X
 cat >/usr/local/bin/session <<X
 #!/bin/sh
 export PATH=$PATH
-echo "\$(id -un) \$HOME [\$1] \$XKB_DEFAULT_LAYOUT" >>/tmp/in
+echo "\$(id -un) \$HOME [\$1] \$XKB_DEFAULT_LAYOUT \$P9LOGIN" >>/tmp/in
 while [ ! -e /tmp/out ]; do sleep 0.1; done
 X
 cat >/usr/local/bin/greet <<X
@@ -229,7 +229,7 @@ g key "$right"
 check "dots, not letters"           t 'waitfor "[ \$(screen | grep -c \"radius 4\") = 9 ]" && ! screen | grep -q "pass"'
 g rune 10
 check "the right one: a session"    waitfor '[ -s /tmp/in ]'
-check "as the user, words and keyboard kept" t 'grep -qx "ann /home/ann \[a  b\] us" /tmp/in || { cat /tmp/in; false; }'
+check "as the user, words and keyboard kept, P9LOGIN set" t 'grep -qx "ann /home/ann \[a  b\] us 1" /tmp/in || { cat /tmp/in; false; }'
 check "the greeter is gone"         t '! g -r login/users'
 touch /tmp/out
 check "logged out: the greeter again" ready

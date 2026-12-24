@@ -1,5 +1,5 @@
 #!/bin/sh
-# An almanac, of a dozen p9panels one under another: the sky through the day, the
+# An almanac, of a dozen bars (p9ui :bar) one under another: the sky through the day, the
 # month with its moons, and the year by its daylight.
 #	almanac [LATITUDE LONGITUDE]	else those of the time zone's city
 # Click a day, or a week of the year; the wheel turns the month; "today" goes back.
@@ -60,7 +60,7 @@ function sky(a) {	# for the sun a degrees up
 }
 function put(n, l) { if (l != old[n]) { print l | cmd[n]; fflush(cmd[n]); old[n] = l } }
 function row(n, h, size, font, bg, radius) {
-	cmd[n] = sprintf("p9panel -layer %s -anchor \"bottom left\" -reserve 0 -size 616x%d -margin 0,0,%d,24 -pad 18 -font %s -fontsize %s -bg %s -radius %d -fg e9e4d6 >&3",
+	cmd[n] = sprintf("p9ui :bar -layer %s -anchor \"bottom left\" -reserve 0 -size 616x%d -margin 0,0,%d,24 -pad 18 -font %s -fontsize %s -bg %s -radius %d -fg e9e4d6 >&3",
 		layer, h, 24 + under, font, size, bg, radius)
 	under += h
 }

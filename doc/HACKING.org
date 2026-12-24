@@ -44,12 +44,11 @@ it doesn't move.
 - =gui/p9wm/wm/core.c=: windows, compositing (pixman), menu, gestures, requests.
 - =gui/p9wm/wm/lua.c=, =policy.h=: Lua host; =gui/p9wm/wm/lua/{prelude,warren,xfwm}.lua=.
 - =gui/p9wm/panel.go=, =core.c= "panels": bars and wallpapers, windows that aren't in =wins=;
-  use =anywin= for what concerns both. =gui/panel/=: the Go client, with drawing (=raster.go= fills outlines) and fonts;
-  =gui/panel/p9panel=: for scripts, and warren's bar.
+  use =anywin= for what concerns both. =gui/panel/=: the Go client, with drawing (=raster.go= fills outlines) and fonts.
 - =gui/panel/p9ui=: =/wm/ui=. =serve.go= the files, =list.go= the drawing commands, =path.go= outlines and
-  strokes, =script.go= and =ui.lua= the Lua side, a client of those files; =menu.lua= the launcher (awk and find look for programs), =power.lua= the power menu, =osd.lua= notifications and levels.
+  strokes, =script.go= and =ui.lua= the Lua side, a client of those files; =menu.lua= the launcher (awk and find look for programs), =bar.lua= a bar for scripts and warren, =wall.lua= the wallpaper, =power.lua= the power menu, =osd.lua= notifications and levels.
   A window is =panel.Desk.Window=: the same type as a panel, from =/wm/clone=.
-- =gui/showcase/=: large programs for p9ui (Lua) and p9panel (sh and awk), to strain them; =install.sh= there.
+- =gui/showcase/=: large programs for p9ui (Lua, and :bar by sh and awk), to strain them; =install.sh= there.
 - =vendor/=: golang.org/x/image and what it needs, gopher-lua (Lua 5.1 in Go, for p9ui) (=go mod vendor=); guix-tools.scm leaves it out.
 - =gui/p9wm/wm/ext.c=: the socket to p9wl (=$NAMESPACE/p9wm.wl=) and its messages;
   =core.c= "p9wl's surfaces" shows them (=Ext=: window or overlay).

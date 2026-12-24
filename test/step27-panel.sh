@@ -1,5 +1,5 @@
 #!/bin/sh
-# Step-27 test, headless: panels (gui/p9wm/panel.go), transparency, p9panel,
+# Step-27 test, headless: panels (gui/p9wm/panel.go), transparency, p9ui :bar and :wall,
 # and warren's bar and wallpaper. Again on the GPU, if there is one or llvmpipe.
 #   ./dev.sh ./build.sh && ./dev.sh test/step27-panel.sh
 cd "$(dirname "$0")/.." || exit 1
@@ -174,12 +174,12 @@ files() {	# the files, on the CPU or the GPU
 
 G=
 start off "$T/a.lua"; files
-# p9panel
+# p9ui :bar
 mkfifo "$T/bar"
-p9panel -bg 102030 -fg ffffff -size 0x20 <"$T/bar" >"$T/clicks" 2>"$T/bar.err" & C=$!
+p9ui :bar -bg 102030 -fg ffffff -size 0x20 <"$T/bar" >"$T/clicks" 2>"$T/bar.err" & C=$!
 exec 8>"$T/bar"
 echo '%{A:left}%{B#ff0000}WWWW%{B-}%{A}%{r}%{A3:right}%{B#00ff00}%{D:%H:%M}%{B-}%{A}' >&8
-check "p9panel: a bar"             waitfor "[ \"\$(win 1)\" = '0 20 800 600' ] && [ \$(px 400 10) = 102030 ]"
+check "p9ui :bar: a bar"             waitfor "[ \"\$(win 1)\" = '0 20 800 600' ] && [ \$(px 400 10) = 102030 ]"
 check "its text"                   waitfor "[ \$(px 12 1) = ff0000 ] && [ \$(px 788 1) = 00ff00 ]"
 p9msg mouse 20 8 0; p9msg mouse 20 8 1; p9msg mouse 20 8 0; p9msg mouse 780 8 1; p9msg mouse 780 8 0; p9msg mouse 780 8 4; p9msg mouse 780 8 0
 check "clicks on it"               waitfor '[ "$(tr "\n" " " <"$T/clicks")" = "left right " ]'
@@ -216,7 +216,7 @@ check "a reload leaves one of each" waitfor "[ \$($W ls panel | grep -vc clone) 
 p9msg outputs A 800x600 B 640x480
 check "a second monitor's map is at its left too" waitfor '[ $(px 814 12) = 948a7b ]'
 p9msg outputs A 800x600
-check "no lua errors"              t "! grep -i 'lua:\|on [a-z]*: \|key:\|p9panel' $L"
+check "no lua errors"              t "! grep -i 'lua:\|on [a-z]*: \|key:\|p9ui' $L"
 stop
 
 echo 'warren.wallpaper = ":pines" warren.start()' | cat "$T/plain.lua" - >"$T/p.lua"

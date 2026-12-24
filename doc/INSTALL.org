@@ -481,11 +481,11 @@ sh gui/ports/build.sh out/p9way
 sh 9p/p9view/build.sh out/p9view             # sudo in the windows of p9wm -ns
 sh gui/session/p9auth/build.sh out/p9auth       # the screen lock; needs PAM's headers
 CGO_ENABLED=0 go build -trimpath -o out/ ./gui/tools/p9msg ./gui/tools/p9mcp \
-	./gui/panel/p9panel ./gui/panel/p9ui \
+	./gui/panel/p9ui \
 	./gui/session/p9session ./gui/session/p9greet
 sed "s|@PLAN9@|$PLAN9|; s|@KITTY@||; s|@WLBIN@|/usr/bin|" gui/session/p9run >out/p9run
 
-for f in p9wm p9wl p9way p9run p9auth p9greet p9msg p9mcp p9panel p9ui p9session; do
+for f in p9wm p9wl p9way p9run p9auth p9greet p9msg p9mcp p9ui p9session; do
 	sudo install -m 755 out/$f /usr/local/bin/
 done
 sudo install -o root -g root -m 4755 out/p9view /usr/local/bin/

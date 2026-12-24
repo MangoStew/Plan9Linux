@@ -4,6 +4,8 @@
 //	p9ui menu.lua [ARGS]    run a script
 //	p9ui :power             one that is built in: lock, log out, shut down
 //	p9ui :menu              the launcher; ls | p9ui :menu -dmenu asks for a script
+//	p9ui :bar               a line of text as a bar, for scripts: see bar.lua
+//	p9ui :wall FILE         a picture as the wallpaper
 //	p9ui :osd               another: notifications, and the volume as it changes
 //	p9ui :login             the login screen, for p9greet
 //	p9ui :lock              the lock screen's looks; p9wm does the locking
@@ -41,8 +43,9 @@
 //	rect X Y W H [radius N] [color RRGGBB[AA]] [border N]
 //	text X Y "WORDS" [size N] [font NAME] [color K] [align left|center|right] [width N]
 //		Y is its middle; no wider than width
-//	image X Y W H FILE [cover]
-//		png or jpeg; cover: cut off, not stretched
+//	image X Y W H FILE [cover] [once]
+//		png, jpeg or gif; cover: cut off, not stretched; once: not kept
+//		in memory for the next picture. :pines is one of p9ui's own
 //	line X Y X Y [width N] [color K]
 //	path "M 0 0 L 9 9 ..." [at X Y] [scale N] [color K] [width N]
 //		as in an SVG file; filled, or with a width drawn along
@@ -78,7 +81,7 @@ func main() {
 	log.SetPrefix("p9ui: ")
 	lib := flag.Bool("lib", false, "print the Lua library")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: p9ui [script.lua | :menu | :power | :osd | :login | :lock] [args]\n       p9ui -lib")
+		fmt.Fprintln(os.Stderr, "usage: p9ui [script.lua | :menu | :bar | :wall | :power | :osd | :login | :lock] [args]\n       p9ui -lib")
 	}
 	flag.Parse()
 	var err error

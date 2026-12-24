@@ -45,7 +45,7 @@ local warren = {
 	scratch = nil,		-- nil: term
 	menu = nil,		-- a command or a function; nil: p9ui :menu, in our colours
 	font = "sans",		-- the bar's and the launcher's
-	bar = true,		-- by p9panel, floating; or your arguments for it, or false
+	bar = true,		-- p9ui :bar, floating; or your arguments for it, or false
 	osd = true,		-- by p9ui: notifications, and the volume as it changes; or false
 	lock = ":lock",		-- the lock screen's looks, a script for p9ui; false: p9wm's own plain one
 	notify = true,		-- /wm/notify, by p9session, if nobody has it
@@ -57,7 +57,7 @@ local warren = {
 		dim = "948a7b", fg = "e8e4d0", accent = "336b78",
 		ok = "99b86a", warn = "e0b45c", urgent = "d9705f",	-- for a bartext of yours
 	},
-	wallpaper = ":pines",	-- a png or jpeg; :pines is p9panel's own; false: none
+	wallpaper = ":pines",	-- a png, jpeg or gif; :pines is p9ui's own; false: none
 	layouts = { "dwindle", "master", "monocle", "float" },
 }
 
@@ -199,7 +199,7 @@ local function status()
 	end
 end
 
--- The bar: a line for p9panel, which has the language. Set warren.bartext to
+-- The bar: a line for p9ui :bar, which has the language. Set warren.bartext to
 -- say something else; it gets the monitor's name. Ours has the burrow's map:
 -- rooms joined by tunnels, full if there are windows, and where you are.
 
@@ -258,14 +258,14 @@ local haswall
 local function startwall()
 	wm.tell("wallpaper quit")
 	haswall = warren.wallpaper and true or false
-	if haswall then wm.spawn("p9panel -tell wallpaper -image " .. quoted(warren.wallpaper)) end
+	if haswall then wm.spawn("p9ui :wall -tell wallpaper " .. quoted(warren.wallpaper)) end
 end
 local function startbar()
 	wm.tell("bar quit")
 	if warren.bar then
 		local more = type(warren.bar) == "string" and warren.bar
 			or "-size 0x32 -margin 10,14,0,14 -radius 16 -pad 8 -bg " .. warren.colors.bg:gsub("^#", ""):sub(1, 6) .. "d0"
-		wm.spawn(string.format("p9panel -tell bar -do -font %s -fg %s -bg %s %s", quoted(warren.font), warren.colors.fg, warren.colors.bg, more))
+		wm.spawn(string.format("p9ui :bar -tell bar -do -font %s -fg %s -bg %s %s", quoted(warren.font), warren.colors.fg, warren.colors.bg, more))
 	end
 end
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# A wall of coloured lights, each row a p9panel of its own.
+# A wall of coloured lights, each row a p9ui :bar of its own.
 #	ledwall [COLUMNS [ROWS]]	48 by 24 if not said
 # Life, plasma, fire or rain: click a name. A click on a light puts one there
 # (life: a glider with button 3); the wheel over the wall changes the speed.
@@ -21,7 +21,7 @@ function ramp(name, l,	v, n, i, f, k) {
 	}
 }
 function row(y) {
-	return sprintf("p9panel -layer %s -anchor top -reserve 0 -size %dx14 -margin %d,0,0,0 -pad 8 -font monospace -fontsize 6.65 -bg 0b0c12f0 >&3",
+	return sprintf("p9ui :bar -layer %s -anchor top -reserve 0 -size %dx14 -margin %d,0,0,0 -pad 8 -font monospace -fontsize 6.65 -bg 0b0c12f0 >&3",
 		layer, cols * 14 + 12, top + 30 + y * 14)
 }
 function button(name, on) {
@@ -96,7 +96,7 @@ function show(	x, y, l, k, p) {
 }
 # The next tick is asked for when this picture is done: no more than it can.
 # The loop at the end sleeps, not a child of awk: that would keep the pipes to
-# the p9panels open, and them on the screen, after the end.
+# the bars open, and them on the screen, after the end.
 function tick() { print wait; fflush() }
 
 BEGIN {
@@ -105,7 +105,7 @@ BEGIN {
 	ramp("plasma", "30 20 70  120 30 150  235 70 110  255 170 70  250 240 170  90 200 190  30 60 150")
 	ramp("fire", "20 18 24  90 16 20  210 50 16  250 150 30  255 230 120  255 255 235")
 	ramp("rain", "16 22 24  8 70 50  20 160 90  120 240 150  235 255 240")
-	title = sprintf("p9panel -layer %s -anchor top -reserve 0 -size %dx30 -margin %d,0,0,0 -pad 8 -fontsize 12 -bg 0b0c12f0 >&3", layer, cols * 14 + 12, top)
+	title = sprintf("p9ui :bar -layer %s -anchor top -reserve 0 -size %dx30 -margin %d,0,0,0 -pad 8 -fontsize 12 -bg 0b0c12f0 >&3", layer, cols * 14 + 12, top)
 	for (y = 0; y < rows; y++) cmd[y] = row(y)
 	seed(); show(); head(); tick()
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"embed"
 	"encoding/json"
@@ -24,7 +25,7 @@ import (
 //go:embed ui.lua
 var library string
 
-//go:embed power.lua osd.lua login.lua lock.lua menu.lua
+//go:embed power.lua osd.lua login.lua lock.lua menu.lua bar.lua wall.lua
 var builtin embed.FS
 
 // host runs a script. It is a client of /wm's files like any other; ui.lua
@@ -64,7 +65,7 @@ func run(file string, args []string) error {
 	for name, f := range map[string]func(*lua.LState) (int, error){
 		"clone": h.clone, "close": h.close, "picture": h.picture,
 		"read": h.read, "write": h.write, "listen": h.listen, "after": h.after, "spawn": h.spawn,
-		"follow": h.follow, "json": h.json, "width": h.width, "line": h.line,
+		"follow": h.follow, "json": h.json, "width": h.width, "line": h.line, "lines": h.lines,
 	} {
 		sys.RawSetString(name, L.NewFunction(func(L *lua.LState) int {
 			n, err := f(L)
@@ -160,6 +161,7 @@ func (h *host) server(name string) (*client9p.Fid, error) {
 	}
 	c := exec.Command(self)
 	c.Dir, c.Stderr = "/", os.Stderr
+	c.Env = append(os.Environ(), "P9UI_FOR=script")
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := c.Start(); err != nil {
 		return nil, err
@@ -406,6 +408,20 @@ func (h *host) follow(L *lua.LState) (int, error) {
 			}
 			f.Clunk()
 		}
+	}()
+	return 0, nil
+}
+
+// lines: each of standard input's as ("line", text), and then "end".
+func (h *host) lines(*lua.LState) (int, error) {
+	h.told = true
+	go func() {
+		in := bufio.NewScanner(os.Stdin)
+		in.Buffer(nil, 1<<20)
+		for in.Scan() {
+			h.what <- [2]string{"line", in.Text()}
+		}
+		h.what <- [2]string{"end"}
 	}()
 	return 0, nil
 }

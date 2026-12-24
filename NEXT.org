@@ -37,7 +37,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 | =rcpu=, =rexport=, imports that reconnect | done Linux to Linux, between two machines too (step 18); 9front untried |
 | =/srv/res= (cores, load, memory, GPUs, disks) and =rcpu -h any=, the least busy machine | done on one machine (step 26); between real ones untried; no display involved |
 | =p9desk HOST=: another machine's desktop in a window here, with our sound; =p9wm -b win= | headless only, two p9d's on one machine (step 30); tty2, two real machines and real sound untried |
-| Panels: =/wm/panel=, alpha in =shm=, =p9panel=, =panel/= (Go), warren's bar and wallpaper | done headless, CPU and GPU; tty2 untried |
+| Panels: =/wm/panel=, alpha in =shm=, =p9ui :bar= and =:wall= (=p9panel= until 2026-12-24), =panel/= (Go), warren's bar and wallpaper | done headless, CPU and GPU; tty2 untried |
 | Devices: =/srv/{dev,proc,sd}=, =/env= | done; sound, camera and microphone tested only with pretend programs |
 
 * Open
@@ -55,6 +55,8 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    the user can't tell native from Wayland (2026-12-24), and its log has no such line. The desktop's tty2 untried.
 - [ ] 1o. =step32-blur.sh= fails now and then ("as if all blurs were new", largest difference 119): 1 run in 3 or 4,
    before the sockets were general and after. Not looked into.
+- [ ] 1v. The bar and the wallpaper, =p9ui :bar= and =:wall= (=p9panel= until 2026-12-24), on tty2 (needs you): clicks and
+   the date on the bar, =p9msg do wallpaper FILE=, two monitors, another scale. Headless only, tty2 untried.
 - [ ] 1u. =step23-xfce.sh= hangs at "log out": =xfce4-session-logout --logout --fast= never returns (2026-12-24). The commit
    before (fbec372) does the same. All before it passes. Not looked into.
 - [X] 1b. warren on tty2: the user says it works (2026-12-23).
@@ -76,7 +78,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    scrolling for Plan 9 windows, workspaces that follow the fingers.
 - [ ] 1g. Drags move and resize the window itself, not an outline, on tty2 (needs you): super-button1,
    super-button3, between two monitors as well. Headless only, tty2 untried.
-- [ ] 1h. =gui/showcase/=, six programs that strain p9ui and p9panel, on a real screen (needs you): orrery, procmap,
+- [ ] 1h. =gui/showcase/=, six programs that strain p9ui, on a real screen (needs you): orrery, procmap,
    kaleido, ledwall, almanac, pulse. Headless only, tty2 untried. The orrery has
    15 to 18 pictures a second on the laptop, headless, before 5 (=doc/RESULTS.org=, "Stress on the Celeron").
 - [ ] 1i. A click beside the input region of a Wayland menu or bar (a GTK menu's shadow) is for what is below, on
@@ -282,7 +284,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step25-rude.sh= | Wayland and devdraw clients that break the rules | 11 |
 | =step26-any.sh= | =/srv/res=, =rcpu -h any=, =make -j= with it; run as step 9 | 11, without p9mountd 9 |
 | =step30-desk.sh= | =p9wm -b win=, p9desk: picture, input, keys, snarf, sound, its end; run as step 9 | 34 |
-| =step27-panel.sh= | panels, p9panel, warren's bar; the second half needs a GPU or llvmpipe | 87 |
+| =step27-panel.sh= | panels, p9ui :bar and :wall, warren's bar; the second half needs a GPU or llvmpipe | 87 |
 | =step28-menu.sh= | =p9ui :menu=, the launcher, by itself and warren's | 18 |
 | =step29-ui.sh= | p9ui: its files from the shell, scripts, windows, the power menu | 68 |
 | =step31-input.sh= | scrolling, swipes, =/wm/input=, volume keys, notifications on the screen, primary selection, drag and drop | 59 |

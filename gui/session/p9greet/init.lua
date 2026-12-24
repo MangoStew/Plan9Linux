@@ -5,5 +5,5 @@ wm.defaultstyle{ border = 0, radius = 20, anim = 0, alpha = true, blur = 2,
 	shadow = { 26, "00000090", 0, 8 }, background = "1b1916" }
 local image = os.getenv("P9GREET_WALLPAPER")
 if image ~= "" then
-	wm.spawn("p9panel -tell wallpaper -image '" .. (image or ":pines"):gsub("'", "'\\''") .. "'")
+	wm.spawn("p9ui :wall -tell wallpaper '" .. (image or ":pines"):gsub("'", "'\\''") .. "'")
 end

@@ -1,14 +1,19 @@
 package main
 
 import (
+	"bytes"
+	_ "embed"
 	"errors"
 	"fmt"
 	"image"
 	"image/color"
+	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"math"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,6 +45,7 @@ type op struct {
 	font       string
 	align      string
 	cover      bool
+	once       bool   // the image isn't kept
 	s          string // text, file or name
 	path       []seg
 }
@@ -93,7 +99,7 @@ var commands = map[string]struct {
 }{
 	"rect":  {4, "", " radius color border "},
 	"text":  {2, "the text", " color size font align width "},
-	"image": {4, "a file", " cover "},
+	"image": {4, "a file", " cover once "},
 	"line":  {4, "", " color width "},
 	"path":  {0, "the path", " at scale color width "},
 	"click": {4, "a name", ""},
@@ -139,8 +145,8 @@ func parseOp(line string) (op, error) {
 			return fail(fmt.Errorf("no option %q", name))
 		}
 		w, quoted = w[1:], quoted[1:]
-		if name == "cover" {
-			o.cover = true
+		if name == "cover" || name == "once" {
+			o.cover, o.once = o.cover || name == "cover", o.once || name == "once"
 			continue
 		}
 		n := 1
@@ -241,25 +247,23 @@ func (a *art) font(name string, size float64) (*panel.Font, error) {
 	return f, nil
 }
 
-func (a *art) image(file string, w, h int, cover bool) (*panel.Canvas, error) {
-	st, err := os.Stat(file)
-	if err != nil {
-		return nil, err
+// Fog over a forest, by Thomas Griesbeck; CC0.
+// https://commons.wikimedia.org/wiki/File:Heavy_fog_above_a_forest_(Unsplash).jpg
+//
+//go:embed pines.jpg
+var pines []byte
+
+// decode reads an image file; ":pines" is ours.
+func decode(file string) (image.Image, error) {
+	var f io.ReadSeeker = bytes.NewReader(pines)
+	if file != ":pines" {
+		o, err := os.Open(file)
+		if err != nil {
+			return nil, err
+		}
+		defer o.Close()
+		f = o
 	}
-	if !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: not a file", file)
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	k := imageKey{file, st.ModTime(), st.Size(), w, h, cover}
-	if c := a.images[k]; c != nil {
-		return c, nil
-	}
-	f, err := os.Open(file)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 	conf, _, err := image.DecodeConfig(f)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
@@ -273,6 +277,50 @@ func (a *art) image(file string, w, h int, cover bool) (*panel.Canvas, error) {
 	m, _, err := image.Decode(f)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	return m, nil
+}
+
+// once draws an image that isn't kept: a wallpaper. A photo takes a second or
+// more and 100 MB, so others can draw meanwhile, and the memory goes back.
+func once(c *panel.Canvas, file string, r image.Rectangle, cover bool) error {
+	if st, err := os.Stat(file); file != ":pines" && (err != nil || !st.Mode().IsRegular()) {
+		return fmt.Errorf("%s: not a file", file)
+	}
+	m, err := decode(file)
+	if err != nil {
+		return err
+	}
+	if cover {
+		c.Cover(m, r)
+	} else {
+		c.Image(m, r)
+	}
+	m = nil
+	debug.FreeOSMemory()
+	return nil
+}
+
+func (a *art) image(file string, w, h int, cover bool) (*panel.Canvas, error) {
+	k := imageKey{file: file, w: w, h: h, cover: cover}
+	if file != ":pines" {
+		st, err := os.Stat(file)
+		if err != nil {
+			return nil, err
+		}
+		if !st.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s: not a file", file)
+		}
+		k.at, k.size = st.ModTime(), st.Size()
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if c := a.images[k]; c != nil {
+		return c, nil
+	}
+	m, err := decode(file)
+	if err != nil {
+		return nil, err
 	}
 	c := panel.NewCanvas(w, h)
 	if cover {
@@ -393,6 +441,10 @@ func (a *art) draw(c *panel.Canvas, o *op, k float64) error {
 		w, h := int(whole(o.w*k)), int(whole(o.h*k))
 		if w <= 0 || h <= 0 {
 			return nil
+		}
+		if o.once {
+			at := image.Pt(int(whole(x)), int(whole(y)))
+			return once(c, o.s, image.Rectangle{at, at.Add(image.Pt(w, h))}, o.cover)
 		}
 		m, err := a.image(o.s, w, h, o.cover)
 		if err != nil {

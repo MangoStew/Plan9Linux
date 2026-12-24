@@ -10,6 +10,7 @@
 --	wm.on(fn)		fn(line) for each of p9wm's events
 --	wm.follow(file, fn)	fn(line) for each that comes in a file such as
 --				"notify/event"; fn() each time its server starts
+--	lines(fn)		fn(line) for each of standard input's, and fn() at its end
 --	json(text)		what it says, as a table
 --	textwidth(words, { size, font })
 --	theme			colours: bg fg dim border accent ink urgent, and font
@@ -23,6 +24,7 @@
 --	layer = "overlay"	or top, bottom, background; lock: shows only while it is locked
 --	keyboard = true		it has the keys; "click": when clicked
 --	output = "eDP-1"	the monitor
+--	input = "none"		clicks go to what is below
 --
 -- Then these, of which you write those you need. After any of them
 -- p:redraw() has it drawn again; p:close() ends it. p.w and p.h are its size, p.over
@@ -66,7 +68,8 @@ end
 --	c:circle(x, y, r, { border })
 --	c:text(x, y, words, { size, font, align = "center" or "right", width })
 --		y is its middle; it is cut to width
---	c:image(x, y, w, h, file, { cover = true })
+--	c:image(x, y, w, h, file, { cover = true, once = true })
+--		once: it isn't kept for the next picture, which will be long in coming
 --	c:line(x, y, x, y, { width })
 --	c:path(d, { at = {x, y}, scale, width })	d: as in an SVG file
 --	c:click(x, y, w, h, name)
@@ -94,7 +97,7 @@ end
 -- command. It is in Go: a picture has hundreds.
 local line = sys.line
 local rectopts, textopts = { "radius", "color", "border" }, { "color", "size", "font", "align", "width" }
-local imageopts, lineopts, pathopts = { "cover" }, { "color", "width" }, { "at", "scale", "color", "width" }
+local imageopts, lineopts, pathopts = { "cover", "once" }, { "color", "width" }, { "at", "scale", "color", "width" }
 
 function canvas:rect(x, y, w, h, o)
 	known("rect", o, "color radius border click")
@@ -124,7 +127,7 @@ function canvas:text(x, y, s, o)
 end
 
 function canvas:image(x, y, w, h, file, o)
-	known("image", o, "cover click")
+	known("image", o, "cover once click")
 	o = o or {}
 	self[#self + 1] = line("image", o, imageopts, 5, x, y, w, h, file)
 	if o.click then self:click(x, y, w, h, o.click) end
@@ -150,7 +153,7 @@ local methods = {}
 local function settings(t)
 	local l = {}
 	local function add(k, v) l[#l + 1] = k .. " " .. tostring(v) end
-	for _, k in ipairs{ "output", "layer", "anchor", "reserve" } do
+	for _, k in ipairs{ "output", "layer", "anchor", "reserve", "input" } do
 		if t[k] then add(k, t[k]) end
 	end
 	if t.size then add("size", table.concat(t.size, " ")) end
@@ -165,7 +168,7 @@ local function settings(t)
 	return table.concat(l, "\n")
 end
 
-local panelhas, windowhas = "size anchor margin reserve layer keyboard output", "title size full color"
+local panelhas, windowhas = "size anchor margin reserve layer keyboard output input", "title size full color"
 
 local function make(p, lines, kind)
 	setmetatable(p, { __index = methods })
@@ -233,6 +236,12 @@ function wm.follow(file, fn)
 	if new then sys.follow(file) end
 end
 
+local online
+function lines(fn)
+	online = fn
+	sys.lines()
+end
+
 json = sys.json
 function textwidth(s, o)
 	o = o or {}
@@ -298,6 +307,10 @@ return function(from, line)
 		t.fn()
 	elseif from == "event" then
 		for _, fn in ipairs(listeners) do fn(line) end
+	elseif from == "line" then
+		online(line)
+	elseif from == "end" then
+		online()
 	elseif from == "begin" then
 		for _, fn in ipairs(followers[line]) do fn() end
 	elseif from:sub(1, 5) == "file " then
