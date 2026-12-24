@@ -1153,3 +1153,109 @@ Side by side on the same machine, headless on its GPU, still at 800 MHz, twice e
     letters in a row reached kitty in order, in about 5 s: each new one is a new keymap for the program to read.
 - After the fixes, all steps but 18 again: all pass, but 21 (a time-out) and 30 (one check) failed once with many
   at the same time; alone 5 of 5 pass, as on the old code. 18 was not run again.
+
+** Native kitty against p9wl (2026-12-24; headless only, tty2 untried)
+
+On the slow machine (Celeron N4020 at 800 MHz, headless on its GPU, =P9WM_HZ=60=), medians in ms. The two last
+columns: the middle one of 3 rounds, each with 5 windows opened, or 25 to 40 keys.
+
+| What | native before | native now | by p9wl |
+|---+---+---+---|
+| the next window: key to its program's output | 397 | 261 | 246 |
+| typing: key to picture | 17.5 (no refresh rate) | 14.7 | 14.9 |
+| typing: key to the program | not measured so | 1.1 | 1.3 |
+| typing beside two kittys that print | 763 (no refresh rate) | 487 | 473 |
+| typing, another prints on workspace 2 | 343 (one round) | 177 | 189 |
+| 200,000 lines, s (one round) | not measured so | 0.73 | 0.70 |
+
+- So native is no longer slower, but not clearly faster either. Only typing is ahead in each round, by 0.1 to 0.5 ms.
+  A window opens about 10 ms later (behind in each round); the last two of typing vary by 100 ms from round to round.
+  The first window takes 2.6 to 2.9 s in both: kitty's own start.
+- What was slow: opening one =/wm= file costs about 11 ms there (a walk of several 9P messages), a read 1 ms; kitty
+  drew without waiting for frames; each frame was copied; a hidden kitty went on drawing.
+- What changed: the socket for keys and frames (=sock=); pacing (=p9win_pace=, kitty's "render frames"); GBM buffers that
+  p9wm shows as they are; =clone= says the window's size, and kitty opens the rest in a thread meanwhile.
+- Bugs found on the way, both with checks in step 13: a window resized while it opened kept its first size; a GPU
+  whose buffers have no modifier (AMD here) got the copy in memory.
+- A test's trap: a kitty whose window hides at once is still starting when the typing begins. Wait 2.5 s first.
+- Not tried: a real screen, two monitors, NVIDIA.
+- Tests: go test, and steps 1 to 32 but 18 (two machines): all pass, but 23 never ends here, at
+  =xfce4-session-logout= (its 25 checks before that pass); on f702292 the same. Not looked into.
+- To measure again: on that machine, =~/kfast= (not in the repo): =kq.sh= and =wq.sh= build kitty and p9wm there,
+  =P9WM_HZ=60 python3 kbench8.py ~/kfast/out 1 open= (or =lat=, =busy=, =away=, =thru=), =kclean.sh= after each.
+
+** All of a window by two sockets (2026-12-24; headless only, tty2 untried)
+
+The socket above had keys and paced frames, for kitty. Now all that a running program needs goes by two: size, focus,
+scale, mouse, keys, cursor, title, buffers in memory or on the GPU, and when they are seen. Every program with p9win has
+it, without a change: kitty, mpv, p9way, =p9wm -b win=, and SDL, whose driver used to have the file code once more.
+
+=test/winbench.c=, medians in ms; the Celeron as above (=P9WM_HZ=60=, 1366x768, GPU), the desktop without a rate, on the CPU:
+
+| What | Celeron, one socket | two | desktop, one socket | two |
+|---+---+---+---+---|
+| a new window, open, with its size | 18.9 | 11.4 | 1.04 | 0.99 |
+| ... and its focus and scale | 46.2 | 11.4 | 2.15 | 0.99 |
+| show 8 by 8 pixels in memory | 0.68 | 0.105 | 0.036 | 0.009 |
+| ... until on the screen | 16.7 (the rate) | 16.9 | 0.071 | 0.012 |
+| show all, 800x600 | 1.34 | 0.61 | 0.081 | 0.045 |
+| the program's own processor time, all of it | 113 | 44 | 12.8 | 8.1 |
+
+kitty, the Celeron, three rounds one after the other (two for the printing ones):
+
+| What | one socket | two | by p9wl |
+|---+---+---+---|
+| next window: key to its program's output | 253 245 249 | 247 245 252 | 244 246 240 |
+| ... until its program runs | 233 224 230 | 221 221 225 | 215 226 218 |
+| key to picture | 14.6 14.6 14.7 | 14.8 14.6 14.9 | 14.8 14.8 14.7 |
+| key to the program | 1.1 1.1 1.1 | 1.0 1.1 1.1 | 1.3 1.3 1.3 |
+| typing beside two that print | 490 561 | 547 397 | 467 529 |
+| typing, another prints on workspace 2 | 205 187 | 193 181 | 171 175 |
+| 200,000 lines, s | 0.73 0.73 | 0.73 0.73 | 0.70 |
+
+- So kitty as a whole hardly gains: it opens its window in a thread, beside its own 220 ms. What is left is kitty's.
+  Of key to picture about 6 ms are the test's look at the screen, and 1 the key's way to the program.
+- kitty waits 3 ms for more output before it draws (=input_delay=). With =-o input_delay=0=: 13.8 ms (one round), and
+  200,000 lines no slower. Not set: it is the user's to choose, and half-drawn screens may show.
+- How: opening one file costs about 11 ms there, so a new window opens one, =clone=, and no thread. p9wm sends state,
+  not a queue (=core_tell=): a program that sleeps through 400 moves, a key going up and a resize hears the last place,
+  no key stuck, the last size (=step13-ports.sh sock=).
+- Changed on the way, from reading =files.go=, not seen on a screen: by files =p9win_cursor= closed =cursor= at once, which
+  brings the arrow back. It now stays open. p9panel and p9ui (Go) still use the files, without the mount; not measured.
+- Tests: go test; steps 1 to 32 but 18 (two machines) and 23's end; 10 also on the GPU and with =P9NOSOCK=1=.
+  Step 32 fails now and then, on the tree before this too (NEXT.org, 1o).
+- To measure again: =~/kgen= on the slow machine, =remote.sh= and =remote2.sh=; =old/= there is the one socket.
+
+** Why kitty was faster by Wayland: large windows (2026-12-24; headless only, tty2 untried)
+
+The tables above say "level", but were measured in windows of 320x100. In large ones native was still far slower: every
+frame went through memory. Mesa (26.3.2, the Celeron's Intel GPU) gives a wrong modifier, what was on its stack, for a GBM
+buffer made without a list of modifiers, if it is large: 800 wide is right, 1000 is wrong. p9wm refused it (=gpu: can't use a
+1334x736 AR24 buffer=, in its log) and p9gl fell back to copying, 14 ms a frame. Mesa's own Wayland code gives a list, so
+p9wl never had it. Now p9gl gives one too (=gbm_surface_create_with_modifiers2=), and gets Intel's compressed buffers as
+Wayland programs do; a modifier that isn't in the list is not believed.
+
+The second cause of waiting is kitty's, by Wayland too: one thread takes the keys, reads what programs print, and draws, and
+it read all there was, up to 1 MB a window (half a second there), before the rest. =patch.sh= now gives each window 4 ms a turn.
+
+The Celeron as above (800 MHz, GPU, =P9WM_HZ=60=); ms, medians:
+
+| What | native before | native now | by p9wl, same kitty |
+|---+---+---+---|
+| 1366x768: key to the frame done by the GPU | 30.4 31.1 | 18.5 18.6 | 18.9 18.9 |
+| typing beside two that print | 452 | 73 to 79 | 84 (before the modifiers) |
+| 200,000 lines, s | 0.73, 2 pictures a second or so | 0.80 to 0.81, about 40 | 0.82 |
+| the same, 4 ms a turn but copied frames | | 1.31 | 0.82 |
+
+- The first picture row was measured in a p9wm that writes down when =glFinish= returned: looking at a screen of that size takes
+  40 to 140 ms.
+- 200,000 lines take a tenth longer than before, because they are drawn meanwhile. 8 ms a turn: as fast, but typing 100 to 105.
+- Of the 18.5 ms: 3 are kitty's =input_delay= (15.6 without), 1 the key's way to the program, 1 the see-through background; the
+  rest is kitty drawing and p9wm composing, at the clock the machine is held at (800 MHz of 2800, governor =userspace=). The same
+  by both ways, so there is no more to gain in how pictures get to p9wm.
+- The next window's 245 ms include 80 for the test's own Python; the rest is kitty's.
+- A kitty of its own for each window (no =-1=) takes 1.22 s to its program, native and by p9wl alike; 0.7 s of it is loading
+  its Python. So warren goes on with one kitty for all, started ahead.
+- The picture is the same as by p9wl, byte for byte. Step 13 has two checks more; that for a large window can only fail on such a GPU.
+- To measure again: =~/kpar= there: =P9WM_HZ=60 KV=native python3 kb.py ~/kpar/fout 1 big= (or =~/kpar/out= and =busy=, =thru=;
+  =KV=p9wl=), =kclean.sh= after each. =fbase=, =base=: before. =t/m.c= shows Mesa's wrong modifiers.

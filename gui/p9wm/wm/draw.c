@@ -170,12 +170,23 @@ draw_listen(const char *name)
 	return 0;
 }
 
+/* Once a turn of the loop, and before a frame is drawn: that may take long. */
+void
+draw_tell(void)
+{
+	Conn *c;
+
+	for(c = conns; c; c = c->next)
+		core_tell(c);
+}
+
 int
 draw_pollfds(struct pollfd *p, int max)
 {
 	Conn *c;
-	int n;
+	int i, n;
 
+	draw_tell();
 	n = 0;
 	if(lfd >= 0 && n < max){
 		p[n].fd = lfd;
@@ -184,11 +195,16 @@ draw_pollfds(struct pollfd *p, int max)
 	for(c = conns; c && n < max; c = c->next){
 		p[n].fd = c->fd;
 		p[n++].events = POLLIN | (c->olen > 0 ? POLLOUT : 0);
+		if(c->hassock && n+1 < max)
+			for(i = 0; i < 2; i++){
+				p[n].fd = c->sock[i];
+				p[n++].events = POLLIN | (c->sockfull & 1<<i ? POLLOUT : 0);
+			}
 	}
 	return n;
 }
 
-/* wm_main polls 256 files: more clients than this would never be heard. */
+/* wm_main polls 768 files, and a client may have three: more clients than this would never be heard. */
 enum { Maxconns = 240 };
 
 static void
@@ -409,7 +425,10 @@ draw_dispatch(struct pollfd *p, int n)
 			continue;
 		}
 		for(c = conns; c; c = c->next)
-			if(c->fd == p[i].fd){
+			if(c->hassock && (c->sock[0] == p[i].fd || c->sock[1] == p[i].fd)){
+				core_sock(c);
+				break;
+			}else if(c->fd == p[i].fd){
 				if((p[i].revents & POLLOUT) && writeconn(c) < 0
 				|| (p[i].revents & (POLLIN|POLLHUP|POLLERR)) && readconn(c) < 0)
 					freeconn(c);

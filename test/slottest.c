@@ -13,6 +13,7 @@ main(void)
 	P9gl *g;
 	int x, y, i;
 
+	setenv("P9GL", "blit", 1);	/* these slots are that path's */
 	if((w = p9win_open(0)) == NULL || p9win_size(w, &x, &y) < 0
 	|| (g = p9gl_open(&c, NULL, x, y)) == NULL || p9gl_current(g) < 0)
 		return 1;

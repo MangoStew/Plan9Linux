@@ -3,7 +3,7 @@
 # in windows of p9wm by their files. Needs p9mountd (see step5-wsys.sh):
 #   export P9D=/var/guix/profiles/per-user/$USER/p9/bin/p9d
 #   sg p9 -c "./dev.sh test/step13-ports.sh"		all, at the same time
-#   sg p9 -c "./dev.sh test/step13-ports.sh p9way"	one of: p9way emacs mpv kitty kittygpu
+#   sg p9 -c "./dev.sh test/step13-ports.sh p9way"	one of: p9way emacs mpv sock kitty kittygpu
 # The first run builds gui/ports/guix.scm: a few minutes.
 cd "$(dirname "$0")/.." || exit 1
 export P9MOUNTD=${P9MOUNTD:-/run/p9mountd.sock}
@@ -15,12 +15,12 @@ if [ $# != 1 ]; then
 	guix build -f gui/ports/guix.scm >/dev/null 2>&1 || echo "gui/ports/guix.scm doesn't build"
 	R=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 	trap 'rm -rf "$R"' EXIT
-	for i in p9way emacs mpv kitty kittygpu; do
+	for i in p9way emacs mpv sock kitty kittygpu; do
 		{ sh test/step13-ports.sh $i >$R/$i 2>&1; echo $? >$R/$i.status; } &
 	done
 	wait
 	bad=0
-	for i in p9way emacs mpv kitty kittygpu; do
+	for i in p9way emacs mpv sock kitty kittygpu; do
 		echo "== $i"; cat $R/$i
 		[ "$(cat $R/$i.status)" = 0 ] || bad=1
 	done
@@ -86,6 +86,29 @@ terminal() {
 }
 
 case $1 in
+sock)	# p9win's sockets (sock in shm) and a program that doesn't behave
+	. ./cc.sh; check "builds" $CC -w -o $T/socktest test/socktest.c -lpthread
+	run "sh -c '$T/socktest >>$L 2>&1'"
+	has asleep; has sockets
+	for i in shown "a second program: in use" "no slot: said at the next show" "not a memfd: refused" "nonsense: refused, and it goes on" \
+		"paced: a frame" "paced: lost" "opened and closed 20"; do
+		check "$i"                has "$i"
+	done
+	check "no wait timed out"         t "! grep -q 'timed out' $L"
+	# it sleeps now, and its socket gets full (about 280 messages): what comes
+	# then, the key going up as well, it is told when it reads again
+	c press 0x62
+	for i in $(seq 200); do c mouse $((200+i)) 200 0; c mouse $((200+i)) 210 0; done
+	c release 0x62
+	c mouse 321 234 0; echo 'resize 100 100 600 480' | $W write win/$N/ctl
+	waitfor "grep -q '^last' $L"; check "slow: its socket was full" has "it was full"
+	check "slow: the pointer's last place, and no key stuck" has "last at 217 130; no key is down"
+	check "slow: the last size"       has "size 492 372"
+	check "closed and opened again"   has "opened again"
+	echo delete | $W write win/$N/ctl
+	check "its window deleted: it hears" has gone
+	check "p9wm lives"                $W read ctl
+	;;
 p9way)	# kitty again, made to use Wayland
 	k=$(guix build -f gui/ports/guix.scm 2>/dev/null | pick | withbin kitty)
 	[ -x "$k" ] || { echo "SKIP: no kitty from gui/ports/guix.scm"; exit 0; }
@@ -191,12 +214,21 @@ kitty|kittygpu)
 		copied() { for p in $(pgrep -f 'bin/kitty.*seq 30'); do grep memfd:p9win /proc/$p/maps; done 2>/dev/null | grep -q .; }
 		run "$still 2>>$T/err"; a=$(shot)
 		check "no copy in memory"         t "! copied"
+		# Mesa on Intel says a wrong modifier for a large one, if it isn't told which there are
+		echo 'resize 0 0 1400 760' | $W write win/$N/ctl; sleep 1
+		check "nor for a large window"    t "waitfor '[ \$(px 790 590) = 332211 ]' && ! copied"
 		echo delete | $W write win/$N/ctl; gone
 		run "env P9GL=readback $still 2>>$T/err"; b=$(shot)
 		check "read back: a copy in memory" copied
 		check "the same picture both ways"  [ "$a" = "$b" ]
 		echo delete | $W write win/$N/ctl; gone
 	fi
+	# kitty reads a few ms of it at a time (patch.sh): no letter or escape sequence may break
+	awk 'BEGIN { for(i = 0; i < 12000; i++) printf "\033[%dm\033]2;t%d\033\\%d é→日本 \033[1;38;2;%d;99;200mx\033[0m%s\r\n", 31+i%7, i, i, i%256, substr("abcdefghijklmnopqrstuvwxyz", 1, i%27) }' >$T/much
+	split -b 1009 -a 4 $T/much $T/part.
+	pic() { run "$K -o cursor_blink_interval=0 sh -c '$1; echo; echo all >>$L; exec sleep 60' 2>>$T/err"; has all; sleep 1; $W read win/$N/window | cksum; echo delete | $W write win/$N/ctl; gone; }
+	a=$(pic "cat $T/much") b=$(pic "for i in $T/part.*; do cat \$i; done")
+	check "much at once: as piece by piece" [ "$a" = "$b" ]
 	run "$K sleep 60 2>>$T/err"
 	waitfor '[ $(px 400 300) = 332211 ] || [ $(px 400 300) = 112233 ]'
 	c press 0xF017; c press 0xF016; k 0x6E; c release 0xF016; c release 0xF017
@@ -251,6 +283,11 @@ kitty|kittygpu)
 		check "not asked for: opaque"     near 690 490 51 34 17
 		echo delete | $W write win/$N/ctl; gone
 	fi
+	: >$L; run "env P9NOSOCK=1 $K sh $PWD/test/ports-probe.sh $L 2>>$T/err"; has size
+	c key abc
+	check "without its socket: keys by kbd" has 'abc'
+	check "and pictures by shm"       waitfor '[ $(px 690 490) = 332211 ]'
+	echo delete | $W write win/$N/ctl; gone
 	# as warren starts it: with no window to be in; and closing doesn't ask
 	{ echo '#!/bin/sh'; echo "cd $PWD; exec env HOME=$T/home XDG_CONFIG_HOME=$T/home $k --config NONE -o background=#112233 sh -c 'echo wsysid \$wsysid >>$L; exec sleep 987' 2>>$T/err"; } >$T/spawned; chmod +x $T/spawned
 	: >$L; c rune 0xA 8
@@ -258,6 +295,11 @@ kitty|kittygpu)
 	N=$($W ls win | sort -n | tail -1)
 	check "draws, without Wayland"    waitfor "$W read win/\$N/window | tail -c 4 | od -An -tx1 | grep -q '33 22 11\|11 22 33' && ! $W read win/$N/label | grep -q p9wl"
 	check "Plan 9 programs in it get their own" has "/new"
+	last4() { $W read win/$N/window | tail -c 4 | od -An -tx1; }
+	for i in '100 100 420 380' '60 60 640 520'; do
+		echo "resize $i" | $W write win/$N/ctl
+		check "resized to $i: draws all of it" waitfor "last4 | grep -q '33 22 11\|11 22 33'"
+	done
 	echo delete | $W write win/$N/ctl
 	check "closes without asking"     waitfor "[ \$(wins) = 0 ] && ! pgrep -f 'sleep 987'"
 	;;

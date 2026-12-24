@@ -53,7 +53,7 @@ with the program and gives its exit status. p9wm needs no =-wl=.
 |---+---+---|
 | =wl_display_connect= | are there =/wm/shm=, =mouse=, =kbd=, =wctl=, =winid=? A program that =wm.spawn= started has only =/wm/clone=, for new windows | =p9win_here=, =p9win_new= |
 | =xdg_toplevel=, the first | the window you were started in: it exists already | =p9win_open(0)= |
-| =xdg_toplevel=, others | open =clone=, read N; the files are in =win/N/=; close it: gone | =p9win_open(1)= |
+| =xdg_toplevel=, others | open =clone=, read N (opened for writing too: N, width, height); the files are in =win/N/=; close it: gone | =p9win_open(1)= |
 | =configure=, its size | an =r= record in =mouse=; then the size from =wctl=, or =shm= | =P9resize=, =p9win_size= |
 | =set_title= | write =label= | =p9win_title= |
 | =set_fullscreen= | =full 1= to =wctl= | =p9win_full= |
@@ -62,7 +62,7 @@ with the program and gives its exit status. p9wm needs no =-wl=.
 | =wl_shm= pool and buffer | a memfd sealed with F_SEAL_SHRINK; =buf PID FD w h stride= to =shm= | =p9win_pixels= |
 | =damage= + =commit= | =show x0 y0 x1 y1= to =shm= | =p9win_show= |
 | =wl_buffer.release= | the write returned: draw again | same |
-| frame callback | read =shm= after a =show= | =p9win_vsync= |
+| frame callback | read =shm= after a =show=; or =sN= on the socket | =p9win_vsync=; =p9win_pace=, then =P9frame= |
 | idle inhibitor | =awake 1= (or 0) to =shm=; it ends when =shm= is closed | =p9win_awake= |
 | scale | =/wm/scale=: a line a monitor, name and number; sizes stay pixels | =p9win_scale=, =P9scale= |
 | alpha in the pixels | =alpha 1= to =shm=, before the first =show= | =p9win_alpha= |
@@ -106,6 +106,16 @@ Copy =gui/ports/p9win.[ch]= into the program (libc and pthreads, MIT). For
 OpenGL add =p9gl.[ch]=: contexts drawn off screen by the GPU, and a "swap
 buffers" that gives p9wm the frame where it is, in GPU memory. Where p9wm has
 no GPU or is another machine, it reads the frame back (=P9GL=readback=: always).
+With libgbm it draws in the very buffers that p9wm shows; =P9GL=blit= is the older
+way, a copy on the GPU for each frame.
+
+p9win also gives p9wm two sockets (=sock PID FD FD= to =shm=, or to =clone= for a new
+window; =gui/p9wm/files.go= has the messages): events by one, pictures by the other, without
+9P, the kernel's mount or threads. It does so by itself, nothing has to be called; a program
+that has an event loop does better with =p9win_pace= than with =p9win_vsync=, which waits.
+One thread may show pictures while another takes events. =P9NOSOCK=1= does without the sockets.
+An older p9wm, or one on another machine, has none: the files do the same, slower.
+=test/winbench.c= measures both.
 
 * What is different, and bites
 
@@ -160,6 +170,8 @@ stops if it doesn't find them (=gui/ports/patch-lib.sh=), and the rest in new fi
 - p9gl: frames stay on the GPU only if p9wm draws on it too (=-gpu=), and may
   open our descriptors: with Yama's =ptrace_scope= 1 or more they are read back.
   It relies on the kernel's implicit sync: right for AMD and Intel, not NVIDIA.
+- GBM buffers: make them with a list of modifiers. Without, Mesa on Intel gives a wrong one for large buffers, and p9wm
+  can't show those ("can't use a ... buffer" in its log): then every frame is copied.
 - Cursors become 16 by 16 in black and white.
 
 * XFCE on p9wm

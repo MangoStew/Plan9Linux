@@ -66,6 +66,22 @@ import (
 //	         are DRM's), "show SLOT" shows it whole. Draw in another one next;
 //	         with 3, and a read after each show, never in one on the screen.
 //	         An error means: use buf.
+//	         "sock PID FD FD": two SOCK_SEQPACKET sockets of process PID's,
+//	         instead of kbd, mouse, event and scale, which then say nothing
+//	         (kbd is in use), and without 9P or a mount between. Each message
+//	         ends with a zero byte. By the first p9wm sends what kbd would
+//	         have said, "mX Y BUTTONS MSEC", and at once and when it changes
+//	         "zWIDTH HEIGHT", "f0" or "f1" (whose the keyboard is), "dSCALE";
+//	         the program "label TEXT", "cursor" alone (the arrow) or with
+//	         cursor's 72 bytes in hex, "warp X Y", "alpha 0|1", "awake 0|1".
+//	         By the second the program sends pictures, and the first of
+//	         these messages is number 1: "buf WIDTH HEIGHT STRIDE" and
+//	         "dmabuf SLOT width height format modifier N offset stride ...",
+//	         with the descriptors as SCM_RIGHTS, "show ..." as here, "drop"
+//	         (the buffers), "sync". p9wm answers "rN", number N is done, to
+//	         all but "show SLOT"; "eN", it failed; "sN", that show is on the
+//	         screen (for a hidden window, once it shows). Until shm is closed,
+//	         or a socket is. clone takes this too, for the window it made
 //	         "awake 1": a film is on, so the screen isn't to lock; until
 //	         "awake 0", or it is closed
 //	         "alpha 1": the pixels are a8r8g8b8, premultiplied, and what is
@@ -925,6 +941,7 @@ func openShm(s *session, _ uint8) (*devHandle, error) {
 	// with s.mu held:
 	var last, told uint32 // our last show; the last one a read told of
 	first := true
+	kbd := false // it has the keyboard, by its sockets
 	var awake atomic.Bool
 	h := &devHandle{}
 	command := func(line string) error {
@@ -969,6 +986,33 @@ func openShm(s *session, _ uint8) (*devHandle, error) {
 			s.shmOwner = h
 			s.mu.Unlock()
 			return nil
+		case f[0] == "sock" && len(f) == 4:
+			ev, err := openSock(f[1], f[2])
+			if err != nil {
+				return err
+			}
+			defer ev.Close()
+			pic, err := openSock(f[1], f[3])
+			if err != nil {
+				return err
+			}
+			defer pic.Close()
+			s.mu.Lock()
+			busy := s.kbdopen && !kbd
+			if !busy {
+				kbd, s.kbdopen = true, true
+			}
+			s.mu.Unlock()
+			if busy {
+				return errInUse
+			}
+			if _, err = req(fmt.Sprintf("sock %d %d", ev.Fd(), pic.Fd())); err != nil {
+				return err
+			}
+			s.mu.Lock()
+			s.shmOwner = h
+			s.mu.Unlock()
+			return nil
 		case f[0] == "awake" && len(f) == 2: // a film: until 0, or h closes
 			awake.Store(f[1] != "0")
 			_, err := req("awake " + f[1])
@@ -988,7 +1032,7 @@ func openShm(s *session, _ uint8) (*devHandle, error) {
 			s.mu.Unlock()
 			return nil
 		}
-		return errors.New("bad shm message (want: buf pid fd width height stride, show [minx miny maxx maxy], dmabuf slot pid ..., show slot, awake 0|1, or alpha 0|1)")
+		return errors.New("bad shm message (want: buf pid fd width height stride, show [minx miny maxx maxy], dmabuf slot pid ..., show slot, sock pid fd fd, awake 0|1, or alpha 0|1)")
 	}
 	*h = devHandle{
 		write: func(p []byte) error {
@@ -1040,6 +1084,11 @@ func openShm(s *session, _ uint8) (*devHandle, error) {
 			if mine {
 				req("drop")
 			}
+			s.mu.Lock()
+			if kbd {
+				s.kbdopen = false
+			}
+			s.mu.Unlock()
 			if awake.Load() {
 				req("awake 0")
 			}
@@ -1062,16 +1111,21 @@ func openMemfd(pid, fd string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
 }
 
-// openDmabuf takes another process's dmabuf. They can't be opened through
-// /proc; the kernel lets us have a descriptor of a process we could debug:
-// our own user's, unless Yama forbids it (then only of our descendants).
-func openDmabuf(pid, fd string) (*os.File, error) {
+// openDmabuf takes another process's dmabuf, openSock its socket.
+func openDmabuf(pid, fd string) (*os.File, error) { return takeFile(pid, fd, "/dmabuf:", "dmabuf") }
+func openSock(pid, fd string) (*os.File, error)   { return takeFile(pid, fd, "socket:[", "socket") }
+
+// takeFile takes a descriptor that /proc shows as prefix... These can't be
+// opened through /proc; the kernel lets us have a descriptor of a process we
+// could debug: our own user's, unless Yama forbids it (then only of our
+// descendants).
+func takeFile(pid, fd, prefix, what string) (*os.File, error) {
 	const sysPidfdOpen, sysPidfdGetfd = 434, 438 // on every architecture but alpha
 	p, _ := strconv.Atoi(pid)
 	n, _ := strconv.Atoi(fd)
 	l, err := os.Readlink("/proc/" + strconv.Itoa(p) + "/fd/" + strconv.Itoa(n))
-	if err != nil || !strings.HasPrefix(l, "/dmabuf:") {
-		return nil, errors.New("no such dmabuf on this machine")
+	if err != nil || !strings.HasPrefix(l, prefix) {
+		return nil, errors.New("no such " + what + " on this machine")
 	}
 	pfd, _, e := syscall.Syscall(sysPidfdOpen, uintptr(p), 0, 0)
 	if e != 0 {
@@ -1082,11 +1136,11 @@ func openDmabuf(pid, fd string) (*os.File, error) {
 	if e != 0 {
 		return nil, fmt.Errorf("pidfd_getfd: %w", e)
 	}
-	f := os.NewFile(b, "dmabuf")
+	f := os.NewFile(b, what)
 	// it may be another file by now
-	if l, err = os.Readlink("/proc/self/fd/" + strconv.Itoa(int(b))); err != nil || !strings.HasPrefix(l, "/dmabuf:") {
+	if l, err = os.Readlink("/proc/self/fd/" + strconv.Itoa(int(b))); err != nil || !strings.HasPrefix(l, prefix) {
 		f.Close()
-		return nil, errors.New("not a dmabuf")
+		return nil, errors.New("not a " + what)
 	}
 	return f, nil
 }

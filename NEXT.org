@@ -22,6 +22,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 | =/wm/shm= (pictures in shared memory), SDL 3 and SDL 2 programs on it (=gui/ports/sdl/=), OpenGL without a copy in memory (read-back without a GPU) | done headless; tty2 untried |
 | GPU: compositing with GLES into scanout buffers, p9wl dmabufs without a copy, explicit sync, fullscreen buffers straight to the display; falls back to the CPU (=-gpu auto/on/off=) | done headless, and on the KMS code with faked commits (steps 11, 12); tty2 untried |
 | Wayland programs on =/wm= files: guide (=doc/PORTING.org=), mpv and kitty ports, =p9way= for the rest (emacs), =/wm/clone= | done headless; tty2 untried |
+| Two sockets beside the files (=sock= in =shm= and =clone=) for every program with p9win: kitty, mpv, SDL, p9way, =p9wm -b win=; frames drawn in p9wm's buffers (doc/RESULTS.org, "All of a window by two sockets") | opening and showing take 2 to 6 times less than with one socket on the slow machine; kitty is level with p9wl, in large windows too since frames there aren't copied any more (doc/RESULTS.org, "Why kitty was faster by Wayland"); headless only, tty2 untried |
 | Effects (=wm.style=), the warren window manager, =p9msg= | done headless (=test/step15-warren.sh=); tty2 untried |
 | Services: other programs' trees as =/wm/NAME= (=gui/p9wm/services.go=, =wmsrv/=): =p9settings= (colours, wallpaper), =p9notify= (=/wm/notify=); warren follows the settings, and starts p9session and p9settings under p9run | done headless (=test/step19-services.sh=, =step20-notify.sh=); settings on a kernel mount too; tty2 has run p9settings, looks unconfirmed; p9notify untried there |
 | Screen lock in p9wm's core, password by PAM (=gui/session/p9auth/p9auth.c=, =gui/p9wm/lock.go=); =p9session= (=/wm/session=): lock, log out, keeps programs running; =p9run= restarts a p9wm that dies locked | the user says the lock works on a laptop's own screen (2026-12-23); glenda's tty2 untried; a right password through the real =login= service untried |
@@ -41,6 +42,14 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    2026-12-23. super-return
    kitty, super-p p9menu (type =9term= or =acme= for Plan 9 ones), super-j/k focus, super-1..9 workspaces,
    super-t/w/m/f layouts, super-shift-q quit; button 3 on the background: a menu.
+- [ ] 1n. The sockets of p9win, on tty2 (needs you): in kitty type, scroll, mark, resize by a drag, change the
+   monitor's scale; a game with mouse-look (SDL); mpv, fullscreen too; close a window while it prints. Headless only.
+- [ ] 1p. kitty's few ms a turn and p9gl's modifiers, on a real screen (needs you): the slow machine's session runs
+   them since 2026-12-24 (=~/Plan9Linux/out/start=, which its =.bash_profile= starts; the build before is =out.old=, and
+   =/usr/local/bin= is still of 2026-12-23). A large kitty: type, scroll, =seq 200000=, type in one while two
+   others print; then p9wm.log must not say "can't use a ... buffer". Headless only.
+- [ ] 1o. =step32-blur.sh= fails now and then ("as if all blurs were new", largest difference 119): 1 run in 3 or 4,
+   before the sockets were general and after. Not looked into.
 - [X] 1b. warren on tty2: the user says it works (2026-12-23).
 - [ ] 1f. warren with p9session and p9settings, on tty2 (needs you): =p9msg -w settings/colors accent=5891d5=,
    the lock after 10 idle minutes. They were the rice's until 2026-12-23. Headless only, tty2 untried.
@@ -217,7 +226,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 - Tests: =go test ./...=, and the scripts below: headless, and independent
   (run them in parallel, but not 9 with 16: the ports may clash). They drive
   p9wm through =/wm/ctl= (=mouse x y b [mods]=, =key text=, =rune N mods=,
-  =press N=, =release N=, =dump file.ppm=, =redraw=). =P9WM_GPU=on= runs any of
+  =press N=, =release N=, =dump file.ppm=, =redraw=). =P9WM_HZ=60= gives the headless screen a refresh rate. =P9WM_GPU=on= runs any of
   them on the GPU, =P9WL_ASAN=1= 7 and 11 with the sanitizers.
 - By Claude: =.mcp.json= runs =bin/p9mcp= (build first): tools start,
   attach, screenshot, key, type, mouse, windows, ctl, read, log, stop.
@@ -238,7 +247,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step10-sdl.sh= | SDL, OpenGL, chocolate-doom; run as step 5 | 33, on the GPU 35 |
 | =step11-gpu.sh= | GPU against CPU pixels with =ctl gpucheck=, OpenGL clients, viewports, explicit sync, input regions | 50 |
 | =step12-kms.sh= | kms.c with a faked seat and commits | 85 |
-| =step13-ports.sh= | kitty by p9way, emacs, mpv, kitty by window files, on the GPU too; run as step 5 | 103 |
+| =step13-ports.sh= | kitty by p9way, emacs, mpv, kitty by window files, on the GPU too; p9win's sockets and a rude program (=sock=); run as step 5 | 131 |
 | =step14-views.sh= | wsyswin: a program sees only its own windows; run as step 5 |  |
 | =step15-warren.sh= | warren and the effects; needs a GPU or llvmpipe | 55 |
 | =step16-remote.sh= | rcpu, rexport, reconnecting, devices, =/env=; run as step 9 | 38 |

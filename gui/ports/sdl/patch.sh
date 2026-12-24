@@ -35,4 +35,4 @@ else
   endif()'
 fi
 mkdir -p src/video/plan9
-cp "$here/SDL_plan9video.c" src/video/plan9/
+cp "$here/SDL_plan9video.c" "$here/../p9win.c" "$here/../p9win.h" src/video/plan9/

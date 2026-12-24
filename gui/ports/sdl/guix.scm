@@ -7,7 +7,14 @@
              (guix utils)
              (gnu packages sdl))
 
-(define %sdl-dir (dirname (current-filename)))
+(define %ports-dir (dirname (dirname (current-filename))))
+(define %driver
+  (local-file %ports-dir "plan9-sdl"
+              #:recursive? #t
+              #:select?
+              (lambda (file stat)
+                (member (string-drop file (+ 1 (string-length %ports-dir)))
+                        '("p9win.c" "p9win.h" "sdl" "sdl/patch.sh" "sdl/SDL_plan9video.c")))))
 
 (define sdl3-plan9
   (package
@@ -19,10 +26,7 @@
         #~(modify-phases #$phases
             (add-after 'unpack 'plan9-driver
               (lambda _
-                (invoke "sh" #$(file-append (local-file %sdl-dir "plan9-sdl" #:recursive? #t
-                                                        #:select? (lambda (file stat)
-                                                                    (not (string-suffix? ".scm" file))))
-                                            "/patch.sh")
+                (invoke "sh" #$(file-append %driver "/sdl/patch.sh")
                         ".")))))))))
 
 (define sdl2-plan9

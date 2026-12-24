@@ -6,16 +6,26 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#include <sys/epoll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 #include "p9win.h"
 
 /*
- * The kernel's 9P client (v9fs) shapes this file:
+ * There are two ways to p9wm. The short one is a pair of sockets that it is given
+ * once, at shm or clone ("sock"; p9wm's files.go has the messages): by one come
+ * events, by the other go pictures. Then nothing here is a thread, or a 9P message,
+ * but for what is rare. Pictures have a socket of their own so that who waits for
+ * one takes no event away, and may be another thread.
+ *
+ * The long one is the files alone, for a p9wm on another machine or an older one.
+ * The kernel's 9P client (v9fs) shapes that:
  * - poll says a 9P file is always ready, so each blocking file (mouse, kbd,
  *   event) has a thread that reads it and writes P9events into a pipe,
  *   whole ones: they are smaller than PIPE_BUF.
@@ -29,12 +39,19 @@
  */
 enum { Shmrec = 36, Mouserec = 49, Nkeys = 32 };
 
+/* What kbd said so far. */
+typedef struct Kbd Kbd;
+struct Kbd {
+	uint32_t old[Nkeys];	/* keys down */
+	int nold, mods, fresh;
+};
+
 struct P9win {
-	char dir[256];
+	char dir[256];		/* where its files are, by dfd if that can be */
+	int dfd;		/* the directory, open: its path is walked once */
 	const char *ctl;	/* its control file's name */
 	int id;
 	int clone;		/* open while the window should exist; -1: ours */
-	int ev;			/* the pipe's end we read */
 	int shm;
 	int memfd;
 	uint32_t *pix;
@@ -42,11 +59,33 @@ struct P9win {
 	int remote;		/* p9wm can't see our memory: write images */
 	int full, before[4];
 	int focused, tellfocus;
+	/* by files: */
+	int ev;			/* the pipe's end we read */
+	int cursor;		/* open: closing it brings the arrow back */
+	/* by sockets, if sock >= 0: */
+	int sock;		/* events, */
+	int pics;		/* and pictures */
+	int poll;		/* an epoll of sock and, if paced, pics */
+	int gone;
+	int nw, nh;		/* the size as p9wm said last, */
+	int toldw, toldh;	/* and as the program knows it; 0: it doesn't */
+	Kbd kbd;
+	P9event q[2*Nkeys];	/* read, not yet given */
+	int nq, qi;
+	int paced;		/* P9frame says when a picture is there */
+	int waiting;		/* the last show's hasn't been given yet */
+	uint32_t sent;		/* how many messages went by pics, */
+	uint32_t show;		/* which was the last show, */
+	uint32_t shown, done, bad;	/* and which p9wm named last */
+	uint32_t badtold;	/* the program knows of that one */
 };
 
 typedef struct Reader Reader;
 struct Reader {
 	int fd, out, id;
+	char dir[256];
+	int dfd;
+	const char *ctl;
 };
 
 static P9win *own;
@@ -67,6 +106,25 @@ openin(const char *dir, const char *name, int mode)
 
 	snprintf(path, sizeof path, "%s/%s", dir, name);
 	return open(path, mode|O_CLOEXEC);
+}
+
+/* Each part of a path is a message or two to p9wm at every opening, so name
+ * the directory dir by a descriptor from now on. -1: it stays as it is. */
+static int
+shorten(char *dir, size_t n)
+{
+	char s[64];
+	int fd;
+
+	if((fd = open(dir, O_PATH|O_DIRECTORY|O_CLOEXEC)) < 0)
+		return -1;
+	snprintf(s, sizeof s, "/proc/self/fd/%d", fd);
+	if(access(s, F_OK) < 0){
+		close(fd);
+		return -1;
+	}
+	snprintf(dir, n, "%s", s);
+	return fd;
 }
 
 static int
@@ -214,7 +272,10 @@ give(Reader *r, P9event *e)
 static void*
 done(Reader *r)
 {
-	close(r->fd);
+	if(r->fd >= 0)
+		close(r->fd);
+	if(r->dfd >= 0)
+		close(r->dfd);
 	close(r->out);
 	free(r);
 	return NULL;
@@ -230,7 +291,8 @@ mousethread(void *a)
 	unsigned ms;
 
 	r = a;
-	while(readsome(r->fd, b, Mouserec) == Mouserec){
+	r->fd = openin(r->dir, "mouse", O_RDONLY);
+	while(r->fd >= 0 && readsome(r->fd, b, Mouserec) == Mouserec){
 		if(sscanf(b+1, "%d %d %d %u", &x, &y, &bt, &ms) != 4)
 			continue;
 		if(b[0] == 'r'){
@@ -276,58 +338,67 @@ has(const uint32_t *k, int n, uint32_t r)
 	return 0;
 }
 
+/* The events of one of kbd's messages, at most 2*Nkeys. */
+static int
+kbdmsg(Kbd *k, const char *m, P9event *e)
+{
+	const char *s;
+	uint32_t now[Nkeys], c;
+	int i, n, ne;
+
+	s = m+1;
+	ne = 0;
+	if(*m == 'c'){
+		memset(e, 0, sizeof *e);
+		e->type = P9text;
+		e->rune = rune(&s);
+		e->mods = k->mods;
+		e->repeat = k->nold > 0 && !k->fresh;
+		k->fresh = 0;
+		return e->rune != 0;
+	}
+	if(*m != 'k' && *m != 'K')
+		return 0;
+	k->mods = n = 0;
+	while(n < Nkeys && (c = rune(&s)) != 0){
+		now[n++] = c;
+		k->mods |= modof(c);
+	}
+	for(i = 0; i < k->nold + n; i++){
+		c = i < k->nold ? k->old[i] : now[i-k->nold];
+		if(i < k->nold ? has(now, n, c) : has(k->old, k->nold, c))
+			continue;
+		memset(&e[ne], 0, sizeof e[ne]);
+		e[ne].type = P9key;
+		e[ne].mods = k->mods;
+		e[ne].rune = c;
+		e[ne++].down = i >= k->nold;
+		if(i >= k->nold)
+			k->fresh = 1;
+	}
+	memcpy(k->old, now, n*sizeof now[0]);
+	k->nold = n;
+	return ne;
+}
+
 static void*
 kbdthread(void *a)
 {
 	Reader *r;
-	P9event e;
+	Kbd kbd;
+	P9event e[2*Nkeys];
 	char b[1024], *m;
-	const char *s;
-	uint32_t old[Nkeys], now[Nkeys], c;
-	int i, n, nold, mods, fresh;
+	int i, n;
 	ssize_t k;
 
 	r = a;
-	nold = mods = fresh = 0;
+	memset(&kbd, 0, sizeof kbd);
 	while((k = readsome(r->fd, b, sizeof b - 1)) > 0)
 		for(m = b; m < b+k; m += strlen(m)+1){
-			s = m+1;
-			memset(&e, 0, sizeof e);
-			if(*m == 'c'){
-				e.type = P9text;
-				e.rune = rune(&s);
-				e.mods = mods;
-				e.repeat = nold > 0 && !fresh;
-				fresh = 0;
-				if(e.rune && give(r, &e) < 0)
-					return done(r);
-				continue;
-			}
-			if(*m != 'k' && *m != 'K')
-				continue;
-			mods = n = 0;
-			while(n < Nkeys && (c = rune(&s)) != 0){
-				now[n++] = c;
-				mods |= modof(c);
-			}
-			e.type = P9key;
-			e.mods = mods;
-			for(i = 0; i < nold; i++)
-				if(!has(now, n, old[i])){
-					e.rune = old[i];
-					if(give(r, &e) < 0)
-						return done(r);
-				}
-			e.down = 1;
+			n = kbdmsg(&kbd, m, e);
 			for(i = 0; i < n; i++)
-				if(!has(old, nold, now[i])){
-					e.rune = now[i];
-					fresh = 1;
-					if(give(r, &e) < 0)
-						return done(r);
-				}
-			memcpy(old, now, sizeof old);
-			nold = n;
+				if(give(r, &e[i]) < 0)
+					return done(r);
 		}
 	return done(r);
 }
@@ -347,20 +418,58 @@ monof(int (*o)[4], int n, const int *r)
 }
 
 /* /wm/event says whose the keyboard is, and when a window or a monitor changes. */
+/* scale has a line for each monitor in outputs, in the same order. */
+static double
+scaleof(int i)
+{
+	double k;
+	char *s, *l;
+
+	if((s = get(wmdir(), "scale")) == NULL)
+		return 1;
+	for(l = s; l && i > 0; i--)
+		if((l = strchr(l, '\n')) != NULL)
+			l++;
+	if(l == NULL || sscanf(l, "%*s %lf", &k) != 1 || !(k >= 0.5 && k <= 4))
+		k = 1;
+	free(s);
+	return k;
+}
+
 static void*
 eventthread(void *a)
 {
 	Reader *r;
 	P9event e;
 	char b[8192], *l, *nl;
-	int n, id, was, o[8][4], no, g[4], mon, m;
+	int n, id, was, o[8][4], no, g[4], at[4], placed, mon, m;
 	ssize_t k;
 	struct pollfd p;
 
 	r = a;
 	n = 0;
 	was = mon = -1;
-	no = p9win_outputs(o, 8);
+	placed = 0;
+	r->fd = openin(wmdir(), "event", O_RDONLY);
+	if((l = get(r->dir, r->ctl)) != NULL){	/* after the opening: no change is lost */
+		memset(&e, 0, sizeof e);
+		e.type = P9focus;
+		e.down = was = strstr(l, "notcurrent") == NULL;
+		placed = sscanf(l, "%d %d %d %d", &at[0], &at[1], &at[2], &at[3]) == 4;
+		free(l);
+		if(give(r, &e) < 0)
+			return done(r);
+		no = p9win_outputs(o, 8);
+		mon = placed ? monof(o, no, at) : 0;
+		memset(&e, 0, sizeof e);
+		e.type = P9scale;
+		e.scale = scaleof(mon);
+		if(give(r, &e) < 0)
+			return done(r);
+	}else
+		no = p9win_outputs(o, 8);
+	if(r->fd < 0)
+		return done(r);
 	while((k = readsome(r->fd, b+n, sizeof b - n - 1)) > 0){
 		/* this file goes on without the window: is anyone reading us? */
 		p.fd = r->out;
@@ -373,13 +482,19 @@ eventthread(void *a)
 			memset(&e, 0, sizeof e);
 			if(strncmp(l, "output ", 7) == 0){
 				no = p9win_outputs(o, 8);
-				mon = -1;
+				mon = placed ? monof(o, no, at) : 0;
 				e.type = P9scale;
+				e.scale = scaleof(mon);
 			}else if(sscanf(l, "geom %d %d %d %d %d", &id, &g[0], &g[1], &g[2], &g[3]) == 5){
-				if(id != r->id || (m = monof(o, no, g)) == mon)
+				if(id != r->id)
+					continue;
+				memcpy(at, g, sizeof at);
+				placed = 1;
+				if((m = monof(o, no, g)) == mon)
 					continue;
 				mon = m;
 				e.type = P9scale;
+				e.scale = scaleof(mon);
 			}else{
 				if(sscanf(l, "focus %d", &id) != 1 || (id == r->id) == was)
 					continue;
@@ -398,24 +513,29 @@ eventthread(void *a)
 	return done(r);
 }
 
+/* fd -1: f opens its file, while the program goes on. */
 static int
-reader(void *(*f)(void*), int fd, int out, int id)
+reader(void *(*f)(void*), int fd, int out, P9win *w)
 {
 	Reader *r;
 	pthread_t t;
 	sigset_t all, was;
 	int bad;
 
-	if(fd < 0)
-		return -1;
 	r = malloc(sizeof *r);
 	if(r == NULL || (r->out = fcntl(out, F_DUPFD_CLOEXEC, 0)) < 0){
 		free(r);
-		close(fd);
+		if(fd >= 0)
+			close(fd);
 		return -1;
 	}
 	r->fd = fd;
-	r->id = id;
+	r->id = w->id;
+	r->ctl = w->ctl;
+	memcpy(r->dir, w->dir, sizeof r->dir);
+	r->dfd = -1;
+	if(w->dfd >= 0 && (r->dfd = fcntl(w->dfd, F_DUPFD_CLOEXEC, 0)) >= 0)	/* w may go first */
+		snprintf(r->dir, sizeof r->dir, "/proc/self/fd/%d", r->dfd);
 	sigfillset(&all);	/* signals are the program's */
 	pthread_sigmask(SIG_SETMASK, &all, &was);
 	bad = pthread_create(&t, NULL, f, r);
@@ -463,16 +583,262 @@ openshm(P9win *w)
 	if((w->shm = openin(w->dir, "shm", O_RDWR)) < 0)	/* another machine's window has none */
 		return errno == ENOENT ? 0 : -1;
 	/* the first read returns at once; those after p9win_show wait */
-	return readsome(w->shm, b, Shmrec) > 0 ? 0 : -1;
+	if(readsome(w->shm, b, Shmrec) <= 0)
+		return -1;
+	if(sscanf(b, "%d %d", &w->nw, &w->nh) != 2)
+		w->nw = 0;
+	return 0;
 }
 
-P9win*
-p9win_open(int another)
+static int
+watch(P9win *w, int op, int fd)
+{
+	struct epoll_event e;
+
+	memset(&e, 0, sizeof e);
+	e.events = EPOLLIN;
+	return epoll_ctl(w->poll, op, fd, &e);
+}
+
+static void
+unsock(P9win *w)
+{
+	if(w->poll >= 0)
+		close(w->poll);
+	if(w->sock >= 0)
+		close(w->sock);
+	if(w->pics >= 0)
+		close(w->pics);
+	w->poll = w->sock = w->pics = -1;
+}
+
+/* Give p9wm sockets by fd, shm or clone. */
+static int
+mksock(P9win *w, int fd)
+{
+	char b[64];
+	int s[2], t[2], ok;
+
+	if(fd < 0 || getenv("P9NOSOCK") != NULL || getenv("P9NOSHM") != NULL)
+		return -1;
+	if(socketpair(AF_UNIX, SOCK_SEQPACKET|SOCK_CLOEXEC, 0, s) < 0)
+		return -1;
+	if(socketpair(AF_UNIX, SOCK_SEQPACKET|SOCK_CLOEXEC, 0, t) < 0){
+		close(s[0]);
+		close(s[1]);
+		return -1;
+	}
+	w->sock = s[0];
+	w->pics = t[0];
+	w->poll = epoll_create1(EPOLL_CLOEXEC);
+	ok = w->poll >= 0 && watch(w, EPOLL_CTL_ADD, w->sock) == 0
+		&& writeall(fd, b, snprintf(b, sizeof b, "sock %d %d %d", (int)getpid(), s[1], t[1])) == 0;
+	close(s[1]);	/* p9wm has its own */
+	close(t[1]);
+	if(!ok)
+		unsock(w);
+	return ok ? 0 : -1;
+}
+
+/* Send p9wm a message, with nfd descriptors. */
+static int
+tell(int sock, const char *b, size_t n, const int *fd, int nfd)
+{
+	union { struct cmsghdr h; char b[CMSG_SPACE(4*sizeof(int))]; } ctl;
+	struct msghdr m;
+	struct iovec v;
+	ssize_t k;
+
+	if(sock < 0){
+		errno = EINVAL;
+		return -1;
+	}
+	v.iov_base = (void*)b;
+	v.iov_len = n;
+	memset(&m, 0, sizeof m);
+	m.msg_iov = &v;
+	m.msg_iovlen = 1;
+	if(nfd > 0){
+		memset(&ctl, 0, sizeof ctl);
+		m.msg_control = &ctl;
+		m.msg_controllen = CMSG_SPACE(nfd*sizeof(int));
+		ctl.h.cmsg_level = SOL_SOCKET;
+		ctl.h.cmsg_type = SCM_RIGHTS;
+		ctl.h.cmsg_len = CMSG_LEN(nfd*sizeof(int));
+		memcpy(CMSG_DATA(&ctl.h), fd, nfd*sizeof(int));
+	}
+	do
+		k = sendmsg(sock, &m, MSG_NOSIGNAL);
+	while(k < 0 && errno == EINTR);
+	return k == (ssize_t)n ? 0 : -1;
+}
+
+/* A message about pictures; it becomes number w->sent. */
+static int
+picture(P9win *w, const char *b, size_t n, const int *fd, int nfd)
+{
+	if(tell(w->pics, b, n, fd, nfd) < 0)
+		return -1;
+	w->sent++;
+	return 0;
+}
+
+/* a is b, or came after it. */
+static int
+since(uint32_t a, uint32_t b)
+{
+	return (int32_t)(a-b) >= 0;
+}
+
+/* Read one of p9wm's answers, waiting ms for it (-1: as long as it takes).
+ * 1: did; 0: there is none; -1: nor will there be. */
+static int
+answer(P9win *w, int ms)
+{
+	struct pollfd p;
+	char m[64];
+	uint32_t n;
+	ssize_t k;
+
+	for(;;){
+		k = recv(w->pics, m, sizeof m - 1, MSG_DONTWAIT);
+		if(k > 0)
+			break;
+		if(k == 0 || (errno != EAGAIN && errno != EINTR)){
+			errno = EPIPE;
+			return -1;
+		}
+		if(errno == EINTR)
+			continue;
+		if(ms == 0)
+			return 0;
+		p.fd = w->pics;
+		p.events = POLLIN;
+		if(poll(&p, 1, ms) == 0)
+			return 0;
+	}
+	m[k] = 0;
+	n = strtoul(m+1, NULL, 10);
+	switch(m[0]){
+	case 'r':
+		w->done = n;
+		break;
+	case 's':
+		w->shown = n;
+		break;
+	case 'e':
+		w->bad = n;
+		break;
+	}
+	return 1;
+}
+
+/* Wait until p9wm has done our last message. */
+static int
+await(P9win *w)
+{
+	/* no more is read than that: a P9frame may be next, and is polled for */
+	while(!since(w->done, w->sent) && w->bad != w->sent)
+		if(answer(w, -1) < 0)
+			return -1;
+	w->badtold = w->bad;
+	if(w->bad == w->sent){
+		errno = EIO;
+		return -1;
+	}
+	return 0;
+}
+
+/* Send a show; it is the one that p9win_vsync or a P9frame is about. */
+static int
+sendshow(P9win *w, const char *b, size_t n)
+{
+	if(!w->paced)
+		while(answer(w, 0) > 0)		/* nobody else reads them */
+			;
+	if(picture(w, b, n, NULL, 0) < 0)
+		return -1;
+	w->show = w->sent;
+	w->waiting = 1;
+	return 0;
+}
+
+static void
+put1(P9win *w, int type)
+{
+	memset(&w->q[w->nq], 0, sizeof w->q[0]);
+	w->q[w->nq++].type = type;
+}
+
+/* Read p9wm's next message that says something into q, which is empty. */
+static void
+readsock(P9win *w)
+{
+	char m[256];
+	P9event *e;
+	ssize_t n;
+
+	w->nq = w->qi = 0;
+	while(w->nq == 0 && !w->gone){
+		n = recv(w->sock, m, sizeof m - 1, MSG_DONTWAIT);
+		if(n < 0 && errno == EINTR)
+			continue;
+		if(n < 0 && errno == EAGAIN)
+			break;
+		if(n <= 0){	/* they stay open: another thread may be at pics */
+			w->gone = 1;
+			watch(w, EPOLL_CTL_DEL, w->sock);
+			if(w->paced)
+				watch(w, EPOLL_CTL_DEL, w->pics);
+			w->paced = 0;
+			put1(w, P9gone);
+			return;
+		}
+		m[n] = 0;
+		e = w->q;
+		switch(m[0]){
+		case 'm':
+			put1(w, P9mouse);
+			if(sscanf(m+1, "%d %d %d %u", &e->x, &e->y, &e->buttons, &e->msec) != 4)
+				w->nq = 0;
+			break;
+		case 'z':
+			if(sscanf(m+1, "%d %d", &w->nw, &w->nh) == 2
+			&& w->toldw > 0 && (w->nw != w->toldw || w->nh != w->toldh))
+				put1(w, P9resize);
+			break;
+		case 'f':
+			put1(w, P9focus);
+			e->down = w->focused = m[1] == '1';
+			break;
+		case 'd':
+			put1(w, P9scale);
+			e->scale = strtod(m+1, NULL);
+			break;
+		default:
+			w->nq = kbdmsg(&w->kbd, m, w->q);
+		}
+	}
+	while(w->nq == 0 && w->paced){
+		if(w->bad != w->badtold){
+			w->badtold = w->bad;
+			w->waiting = 0;
+			put1(w, P9lost);
+		}else if(w->waiting && since(w->shown, w->show)){
+			w->waiting = 0;
+			put1(w, P9frame);
+		}else if(answer(w, 0) <= 0)
+			break;
+	}
+}
+
+static P9win*
+winopen(int another, void (*sized)(void*, int, int), void *arg)
 {
 	P9win *w;
 	P9event e;
-	char *s, b[32];
-	int p[2], kbd, err;
+	char *s, b[40];
+	int p[2], kbd, err, x, y;
 
 	if(!another && own){
 		own->tellfocus = 0;
@@ -485,42 +851,64 @@ p9win_open(int another)
 	}
 	if((w = calloc(1, sizeof *w)) == NULL)
 		return NULL;
-	w->clone = w->shm = w->memfd = w->ev = -1;
-	p[1] = -1;
+	w->clone = w->shm = w->memfd = w->ev = w->dfd = w->cursor = -1;
+	w->poll = w->sock = w->pics = -1;
+	p[0] = p[1] = -1;
+	x = y = 0;
 	if(another){
-		if((w->clone = openin(wmdir(), "clone", O_RDONLY)) < 0
-		|| readsome(w->clone, b, 12) <= 0)
+		/* for writing too: then it says the size, if p9wm isn't an older one */
+		if((w->clone = openin(wmdir(), "clone", O_RDWR)) < 0)
+			w->clone = openin(wmdir(), "clone", O_RDONLY);
+		if(w->clone < 0 || readsome(w->clone, b, 36) <= 0)
 			goto bad;
-		w->id = atoi(b);
+		sscanf(b, "%d %d %d", &w->id, &x, &y);
+		if(sized && x > 0 && y > 0){
+			sized(arg, x, y);
+			w->toldw = x;
+			w->toldh = y;
+		}
 		snprintf(w->dir, sizeof w->dir, "%s/win/%d", wmdir(), w->id);
 		w->ctl = "ctl";
+		if(mksock(w, w->clone) == 0)
+			return w;
 	}else{
 		snprintf(w->dir, sizeof w->dir, "%s", wmdir());
 		w->ctl = "wctl";
+		if((w->shm = openin(w->dir, "shm", O_RDWR)) >= 0){
+			if(mksock(w, w->shm) == 0)
+				return own = w;
+			close(w->shm);
+			w->shm = -1;
+		}
 		if((s = get(w->dir, "winid")) == NULL)
 			goto bad;
 		w->id = atoi(s);
 		free(s);
 	}
-	if(pipe2(p, O_CLOEXEC) < 0)
+	w->dfd = shorten(w->dir, sizeof w->dir);
+	/* one program at a time has kbd */
+	if((kbd = openin(w->dir, "kbd", O_RDONLY)) < 0)
 		goto bad;
+	if(pipe2(p, O_CLOEXEC) < 0){
+		close(kbd);
+		goto bad;
+	}
 	w->ev = p[0];
 	fcntl(p[0], F_SETFL, O_NONBLOCK);
-	if((kbd = openin(w->dir, "kbd", O_RDONLY)) < 0)	/* one program at a time has it */
-		goto bad;
 	/* from here on the window's files are ours, and cover a terminal */
-	if(reader(kbdthread, kbd, p[1], w->id) < 0
-	|| reader(mousethread, openin(w->dir, "mouse", O_RDONLY), p[1], w->id) < 0
-	|| openshm(w) < 0)
+	if(reader(kbdthread, kbd, p[1], w) < 0 || openshm(w) < 0)
 		goto bad;
-	reader(eventthread, openin(wmdir(), "event", O_RDONLY), p[1], w->id);
-	if((s = get(w->dir, w->ctl)) != NULL){
-		memset(&e, 0, sizeof e);
-		e.type = P9focus;
-		e.down = strstr(s, "notcurrent") == NULL;
-		free(s);
-		if(write(p[1], &e, sizeof e) < 0)
-			goto bad;
+	/* last, as they can wait: p9wm keeps a change of size for mouse */
+	if(reader(mousethread, -1, p[1], w) < 0 || reader(eventthread, -1, p[1], w) < 0)
+		goto bad;
+	if(w->toldw > 0){		/* it won't ask */
+		if(w->nw > 0 && (w->nw != w->toldw || w->nh != w->toldh)){
+			memset(&e, 0, sizeof e);
+			e.type = P9resize;
+			if(write(p[1], &e, sizeof e) < 0)
+				goto bad;
+		}
+		w->nw = 0;
 	}
 	close(p[1]);
 	if(!another)
@@ -536,9 +924,23 @@ bad:
 		close(w->shm);
 	if(w->clone >= 0)
 		close(w->clone);
+	if(w->dfd >= 0)
+		close(w->dfd);
 	free(w);
 	errno = err;
 	return NULL;
+}
+
+P9win*
+p9win_open(int another)
+{
+	return winopen(another, NULL, NULL);
+}
+
+P9win*
+p9win_opensized(void (*sized)(void*, int, int), void *arg)
+{
+	return winopen(1, sized, arg);
 }
 
 static void
@@ -552,6 +954,15 @@ freepix(P9win *w)
 	w->memfd = -1;
 }
 
+/* Not to be paced any more. */
+static void
+unpace(P9win *w)
+{
+	if(w->paced)
+		watch(w, EPOLL_CTL_DEL, w->pics);
+	w->paced = w->waiting = 0;
+}
+
 void
 p9win_close(P9win *w)
 {
@@ -560,22 +971,35 @@ p9win_close(P9win *w)
 	if(w->full)
 		p9win_full(w, 0);
 	freepix(w);
-	if(w->shm >= 0)
-		close(w->shm);
-	w->shm = -1;
-	if(w == own){
+	if(w == own){		/* we keep it, and what is under it stays covered */
 		p9win_arrow(w);
+		if(w->sock >= 0){
+			unpace(w);
+			p9win_awake(w, 0);
+			picture(w, "drop", 4, NULL, 0);
+		}else if(w->shm >= 0){
+			close(w->shm);
+			w->shm = -1;
+		}
 		return;
 	}
-	close(w->ev);
+	if(w->shm >= 0)
+		close(w->shm);
+	if(w->cursor >= 0)
+		close(w->cursor);
+	if(w->ev >= 0)
+		close(w->ev);
+	if(w->dfd >= 0)
+		close(w->dfd);
 	close(w->clone);	/* the window goes, and its mouse and kbd hang up; see eventthread */
+	unsock(w);		/* after it: p9wm needn't draw what is left */
 	free(w);
 }
 
 int
 p9win_fd(P9win *w)
 {
-	return w->ev;
+	return w->sock >= 0 ? w->poll : w->ev;
 }
 
 int
@@ -590,6 +1014,14 @@ p9win_event(P9win *w, P9event *e)
 		e->down = w->focused;
 		return 1;
 	}
+	if(w->sock >= 0){
+		if(w->qi == w->nq)
+			readsock(w);
+		if(w->qi == w->nq)
+			return 0;
+		*e = w->q[w->qi++];
+		return 1;
+	}
 	do
 		n = read(w->ev, e, sizeof *e);
 	while(n < 0 && errno == EINTR);
@@ -600,14 +1032,15 @@ p9win_event(P9win *w, P9event *e)
 	return 1;
 }
 
-int
-p9win_size(P9win *w, int *wid, int *hgt)
+/* The size by the files: as it is now, whatever events are still to come. */
+static int
+sizenow(P9win *w, int *wid, int *hgt)
 {
 	char b[61];
 	int fd, r[4];
 	ssize_t n;
 
-	if(w->shm < 0){		/* the header of its picture says it too */
+	if(w->shm < 0 && w->sock < 0){	/* the header of its picture says it too */
 		if((fd = openin(w->dir, "window", O_RDONLY)) < 0)
 			return -1;
 		n = readsome(fd, b, 60);
@@ -630,6 +1063,21 @@ p9win_size(P9win *w, int *wid, int *hgt)
 		return -1;
 	}
 	return 0;
+}
+
+int
+p9win_size(P9win *w, int *wid, int *hgt)
+{
+	if(w->sock >= 0 && w->nw == 0 && w->qi == w->nq)
+		readsock(w);	/* it is the first message, and here since the opening */
+	if(w->nw > 0 && w->nh > 0){	/* a change since then is a P9resize, and another call */
+		*wid = w->toldw = w->nw;
+		*hgt = w->toldh = w->nh;
+		if(w->sock < 0)
+			w->nw = 0;
+		return 0;
+	}
+	return sizenow(w, wid, hgt);
 }
 
 static int
@@ -659,7 +1107,7 @@ p9win_ask(P9win *w, int wid, int hgt)
 {
 	int r[4], cw, ch;
 
-	if(w->full || wid <= 0 || hgt <= 0 || rect(w, r) < 0 || p9win_size(w, &cw, &ch) < 0)
+	if(w->full || wid <= 0 || hgt <= 0 || rect(w, r) < 0 || sizenow(w, &cw, &ch) < 0)
 		return;
 	if(cw != wid || ch != hgt)	/* the border keeps its width */
 		resize(w, r[0], r[1], r[2]+wid-cw, r[3]+hgt-ch);
@@ -696,6 +1144,11 @@ p9win_pixels(P9win *w, int wid, int hgt, int *stride)
 	w->w = wid;
 	w->h = hgt;
 	w->stride = *stride = st;
+	if(w->sock >= 0){
+		w->remote = picture(w, b, snprintf(b, sizeof b, "buf %d %d %d", wid, hgt, st), &fd, 1) < 0
+			|| await(w) < 0;
+		return w->pix;
+	}
 	snprintf(b, sizeof b, "buf %d %d %d %d %d", (int)getpid(), fd, wid, hgt, st);
 	w->remote = getenv("P9NOSHM") != NULL || w->shm < 0 || writeall(w->shm, b, strlen(b)) < 0;	/* $P9NOSHM: to test this */
 	return w->pix;
@@ -719,8 +1172,10 @@ p9win_show(P9win *w, int x0, int y0, int x1, int y1)
 	if(x1 <= x0 || y1 <= y0)
 		return 0;
 	if(!w->remote){
-		snprintf(b, sizeof b, "show %d %d %d %d", x0, y0, x1, y1);
-		return writeall(w->shm, b, strlen(b));
+		n = snprintf(b, sizeof b, "show %d %d %d %d", x0, y0, x1, y1);
+		if(w->sock >= 0)
+			return sendshow(w, b, n) < 0 || await(w) < 0 ? -1 : 0;
+		return writeall(w->shm, b, n);
 	}
 	/* an image(6): five 12-byte fields, then the rows */
 	n = (size_t)4*(x1-x0);
@@ -732,6 +1187,8 @@ p9win_show(P9win *w, int x0, int y0, int x1, int y1)
 		memcpy(q, (char*)w->pix + (size_t)y*w->stride + 4*x0, n);
 	r = put(w->dir, "window", m, q-m);
 	free(m);
+	if(r == 0 && w->sock >= 0)
+		sendshow(w, "sync", 4);		/* a P9frame is due */
 	return r;
 }
 
@@ -742,9 +1199,20 @@ p9win_dmabuf(P9win *w, int slot, int wid, int hgt, uint32_t format, uint64_t mod
 	char b[512];
 	int i, k;
 
-	if(getenv("P9NOSHM") != NULL || w->shm < 0 || n < 1 || n > 4){
+	if(n < 1 || n > 4 || (w->sock < 0 && (w->shm < 0 || getenv("P9NOSHM") != NULL))){
 		errno = EINVAL;
 		return -1;
+	}
+	if(w->sock >= 0){
+		k = snprintf(b, sizeof b, "dmabuf %d %d %d %u %llu %d", slot, wid, hgt, format, (unsigned long long)modifier, n);
+		for(i = 0; i < n; i++)
+			k += snprintf(b+k, sizeof b - k, " %d %d", off[i], stride[i]);
+		/* paced, a P9lost will say if it fails */
+		if(picture(w, b, k, fd, n) < 0 || (!w->paced && await(w) < 0))
+			return -1;
+		freepix(w);	/* p9win_pixels begins anew */
+		w->remote = 0;
+		return 0;
 	}
 	k = snprintf(b, sizeof b, "dmabuf %d %d %d %d %u %llu %d", slot, (int)getpid(), wid, hgt,
 		format, (unsigned long long)modifier, n);
@@ -761,24 +1229,74 @@ int
 p9win_showbuf(P9win *w, int slot)
 {
 	char b[32];
+	int n;
 
-	return writeall(w->shm, b, snprintf(b, sizeof b, "show %d", slot));
+	n = snprintf(b, sizeof b, "show %d", slot);
+	if(w->sock < 0)
+		return writeall(w->shm, b, n);
+	if(sendshow(w, b, n) < 0)
+		return -1;
+	if(!w->paced && w->bad != w->badtold){	/* one before: this one won't do better */
+		w->badtold = w->bad;
+		errno = EIO;
+		return -1;
+	}
+	return 0;
+}
+
+int
+p9win_pace(P9win *w)
+{
+	if(w->sock < 0 || w->gone || (!w->paced && watch(w, EPOLL_CTL_ADD, w->pics) < 0))
+		return -1;
+	w->paced = 1;
+	return 0;
+}
+
+static long
+msec(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec*1000L + t.tv_nsec/1000000;
 }
 
 int
 p9win_vsync(P9win *w)
 {
 	char b[Shmrec+1];
+	long end, left;
 
 	if(w->remote)
 		return 0;	/* the write took as long as it took */
-	return readsome(w->shm, b, Shmrec) > 0 ? 0 : -1;
+	if(w->sock < 0)
+		return readsome(w->shm, b, Shmrec) > 0 ? 0 : -1;
+	end = msec() + 100;
+	while(!since(w->shown, w->show) && w->bad == w->badtold && (left = end - msec()) > 0)
+		if(answer(w, left) < 0)
+			return -1;
+	w->waiting = 0;
+	return 0;	/* if it failed, the next p9win_showbuf says so */
+}
+
+/* Tell p9wm s by the socket; -1: use the file. */
+static int
+line(P9win *w, const char *what, const char *s, size_t n)
+{
+	char b[1000], *p;
+
+	if(strlen(what) + n > sizeof b)
+		return -1;
+	p = stpcpy(b, what);
+	memcpy(p, s, n);
+	return tell(w->sock, b, p-b+n, NULL, 0);
 }
 
 void
 p9win_title(P9win *w, const char *s)
 {
-	if(s && *s)
+	if(s && *s && line(w, "label ", s, strlen(s)) < 0)
 		put(w->dir, "label", s, strlen(s));
 }
 
@@ -800,7 +1318,7 @@ p9win_full(P9win *w, int on)
 		resize(w, w->before[0], w->before[1], w->before[2], w->before[3]);
 		return;
 	}
-	if(rect(w, r) < 0 || p9win_size(w, &cw, &ch) < 0 || (n = p9win_outputs(o, 8)) <= 0)
+	if(rect(w, r) < 0 || sizenow(w, &cw, &ch) < 0 || (n = p9win_outputs(o, 8)) <= 0)
 		return;
 	i = monof(o, n, r);
 	bw = (r[2]-r[0] - cw)/2;
@@ -814,6 +1332,8 @@ p9win_full(P9win *w, int on)
 void
 p9win_alpha(P9win *w, int on)
 {
+	if(line(w, "alpha ", on ? "1" : "0", 1) == 0)
+		return;
 	if(w->shm >= 0)		/* an older p9wm refuses it */
 		writeall(w->shm, on ? "alpha 1" : "alpha 0", 7);
 }
@@ -821,29 +1341,17 @@ p9win_alpha(P9win *w, int on)
 double
 p9win_scale(P9win *w)
 {
-	int o[8][4], r[4], i, n;
-	double k;
-	char *s, *l;
+	int o[8][4], r[4], n;
 
-	/* scale has a line for each in outputs, in the same order */
-	i = 0;
 	if(w && (n = p9win_outputs(o, 8)) > 1 && rect(w, r) == 0)
-		i = monof(o, n, r);
-	if((s = get(wmdir(), "scale")) == NULL)
-		return 1;
-	for(l = s; l && i > 0; i--)
-		if((l = strchr(l, '\n')) != NULL)
-			l++;
-	if(l == NULL || sscanf(l, "%*s %lf", &k) != 1 || !(k >= 0.5 && k <= 4))
-		k = 1;
-	free(s);
-	return k;
+		return scaleof(monof(o, n, r));
+	return scaleof(0);
 }
 
 void
 p9win_awake(P9win *w, int on)
 {
-	if(w->shm >= 0)		/* an older p9wm refuses it */
+	if(line(w, "awake ", on ? "1" : "0", 1) < 0 && w->shm >= 0)	/* an older p9wm refuses it */
 		writeall(w->shm, on ? "awake 1" : "awake 0", 7);
 }
 
@@ -872,13 +1380,38 @@ p9win_warp(P9win *w, int x, int y)
 	char b[64];
 
 	snprintf(b, sizeof b, "m %d %d", x, y);
+	if(line(w, "warp", b+1, strlen(b+1)) == 0)
+		return;
 	put(w->dir, "mouse", b, strlen(b));	/* its own open: see the top */
+}
+
+/* c: cursor's 72 bytes; NULL: the arrow. */
+void
+p9win_setcursor(P9win *w, const uint8_t *c)
+{
+	char hex[2*72+1];
+	int i;
+
+	for(i = 0; c && i < 72; i++)
+		sprintf(hex+2*i, "%02x", c[i]);
+	if((c ? line(w, "cursor ", hex, 2*72) : line(w, "cursor", "", 0)) == 0)
+		return;
+	if(w->cursor < 0 && c)
+		w->cursor = openin(w->dir, "cursor", O_WRONLY);
+	if(w->cursor < 0)
+		return;
+	if(c)
+		writeall(w->cursor, c, 72);
+	else{
+		close(w->cursor);
+		w->cursor = -1;
+	}
 }
 
 void
 p9win_arrow(P9win *w)
 {
-	put(w->dir, "cursor", "arrow", 5);
+	p9win_setcursor(w, NULL);
 }
 
 void
@@ -913,7 +1446,7 @@ p9win_cursor(P9win *w, const uint32_t *argb, int wid, int hgt, int hx, int hy)
 					c[40 + 2*y + x/8] |= 0x80 >> x%8;
 			}
 	}
-	put(w->dir, "cursor", c, sizeof c);
+	p9win_setcursor(w, c);
 }
 
 /* ---- not of one window ---- */

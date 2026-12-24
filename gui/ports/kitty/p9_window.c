@@ -16,9 +16,13 @@
 #include "p9gl.h"
 
 #include <errno.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+
+static bool endopen(_GLFWwindow *w);
 
 /* ---- input ---- */
 
@@ -133,9 +137,7 @@ static void onmouse(_GLFWwindow *w, const P9event *e) {
     }
 }
 
-static void getsize(_GLFWwindow *w) {
-    int x, y;
-    if (!w->p9.win || p9win_size(w->p9.win, &x, &y) < 0) return;
+static void setsize(_GLFWwindow *w, int x, int y) {
     if (x == w->p9.width && y == w->p9.height) return;
     w->p9.width = x;
     w->p9.height = y;
@@ -143,9 +145,13 @@ static void getsize(_GLFWwindow *w) {
     w->p9.resized = true;
 }
 
-static void getscale(_GLFWwindow *w) {
-    if (!w->p9.win) return;
-    const float k = (float)p9win_scale(w->p9.win);
+static void getsize(_GLFWwindow *w) {
+    int x, y;
+    if (w->p9.win && p9win_size(w->p9.win, &x, &y) == 0) setsize(w, x, y);
+}
+
+static void setscale(_GLFWwindow *w, float k) {
+    _glfw.p9.scale = k;
     if (k == w->p9.scale) return;
     w->p9.scale = k;
     w->p9.rescaled = true;
@@ -165,6 +171,14 @@ static void tellsizes(void) {
     }
 }
 
+// What was shown is on the screen, or won't be.
+static void frame(_GLFWwindow *w) {
+    void (*f)(unsigned long long) = w->p9.onframe;
+    w->p9.unshown = false;
+    w->p9.onframe = NULL;
+    if (f) f(w->p9.onframeid);
+}
+
 static void onevents(int fd UNUSED, int events UNUSED, void *data) {
     const GLFWid id = (GLFWid)(uintptr_t)data;
     P9event e;
@@ -177,7 +191,14 @@ static void onevents(int fd UNUSED, int events UNUSED, void *data) {
             case P9key: onkey(w, &e); break;
             case P9text: ontext(w, &e); break;
             case P9resize: getsize(w); break;
-            case P9scale: getscale(w); break;
+            case P9scale: setscale(w, (float)e.scale); break;
+            case P9frame: frame(w); break;
+            case P9lost:
+                w->p9.paced = p9win_pace(w->p9.win) == 0;
+                if (w->p9.paced && w->p9.gl) p9gl_nogpu(w->p9.gl);   // p9wm can't use our buffers any more
+                frame(w);
+                _glfwInputWindowDamage(w);
+                break;
             case P9focus:
                 if (w->p9.waiting) sendkey(w, GLFW_PRESS, NULL);
                 _glfwInputWindowFocus(w, e.down);
@@ -192,7 +213,11 @@ static void onevents(int fd UNUSED, int events UNUSED, void *data) {
 }
 
 static void handle(monotonic_t timeout) {
-    for (_GLFWwindow *w = _glfw.windowListHead; w; w = w->next) if (w->p9.resized || w->p9.rescaled) timeout = 0;
+    for (_GLFWwindow *w = _glfw.windowListHead; w; w = w->next) {
+        w->p9.made = false;
+        if (w->p9.opening) endopen(w);
+        if (w->p9.resized || w->p9.rescaled) timeout = 0;
+    }
     pollForEvents(&_glfw.p9.eventLoopData, timeout, NULL);
     tellsizes();
     glfw_dbus_session_bus_dispatch();
@@ -215,7 +240,19 @@ static void makecurrent(_GLFWwindow *w) {
 }
 
 static void swap(_GLFWwindow *w) {
-    if (w->p9.win && !w->p9.hidden) p9gl_show(w->p9.gl, w->p9.win, _glfw.p9.interval);
+    // kitty's first swap has nothing to see, and p9wm shows no window before its first picture
+    if (w->p9.opening && w->p9.made) return;
+    if (!endopen(w) || w->p9.hidden) return;
+    // paced, kitty goes on with its other windows, and draws in this one when it has been seen
+    if (p9gl_show(w->p9.gl, w->p9.win, _glfw.p9.interval && !w->p9.paced) == 0) w->p9.unshown = w->p9.paced;
+}
+
+// kitty's name for it; no Wayland here. A window that waits for nothing may draw now.
+GLFWAPI void glfwRequestWaylandFrameEvent(GLFWwindow *handle, unsigned long long id, void (*callback)(unsigned long long id)) {
+    _GLFWwindow *w = (_GLFWwindow *)handle;
+    w->p9.onframe = callback;
+    w->p9.onframeid = id;
+    if (!w->p9.unshown) frame(w);
 }
 
 static void swapinterval(int n) { _glfw.p9.interval = n; }
@@ -229,6 +266,104 @@ static void destroycontext(_GLFWwindow *w) {
 
 /* ---- windows ---- */
 
+// A window opens in a thread, while kitty makes the OpenGL context and its tabs.
+struct Opening {
+    pthread_t thread;
+    pthread_mutex_t lock;
+    pthread_cond_t cond;
+    bool running, another, transparent, sized;
+    int x, y;
+    P9win *win;
+    int err;
+};
+
+static void sized(void *a, int x, int y) {
+    Opening *o = a;
+    pthread_mutex_lock(&o->lock);
+    o->x = x;
+    o->y = y;
+    o->sized = true;
+    pthread_cond_signal(&o->cond);
+    pthread_mutex_unlock(&o->lock);
+}
+
+static void *openwin(void *a) {
+    Opening *o = a;
+    o->win = o->another || !p9win_here() ? p9win_opensized(sized, o) : p9win_open(0);
+    o->err = errno;
+    if (o->win) p9win_alpha(o->win, o->transparent);
+    sized(o, o->x, o->y);
+    return NULL;
+}
+
+static bool startopen(_GLFWwindow *w) {
+    sigset_t all, was;
+    Opening *o = calloc(1, sizeof(*o));
+    if (!o) return false;
+    o->another = _glfw.p9.ownused;
+    o->transparent = w->p9.transparent;
+    _glfw.p9.ownused = true;    // for good: who started us is under it
+    pthread_mutex_init(&o->lock, NULL);
+    pthread_cond_init(&o->cond, NULL);
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &was);
+    o->running = pthread_create(&o->thread, NULL, openwin, o) == 0;
+    pthread_sigmask(SIG_SETMASK, &was, NULL);
+    if (!o->running) openwin(o);
+    w->p9.opening = o;
+    return true;
+}
+
+// It is open, and what was asked of it meanwhile is done.
+static bool endopen(_GLFWwindow *w) {
+    Opening *o = w->p9.opening;
+    if (!o) return w->p9.win != NULL;
+    if (o->running) pthread_join(o->thread, NULL);
+    w->p9.opening = NULL;
+    w->p9.win = o->win;
+    const int err = o->err;
+    pthread_mutex_destroy(&o->lock);
+    pthread_cond_destroy(&o->cond);
+    free(o);
+    if (!w->p9.win) {
+        _glfwInputError(GLFW_PLATFORM_ERROR, "p9: no window: %s", strerror(err));
+        return false;
+    }
+    w->p9.paced = p9win_pace(w->p9.win) == 0;
+    w->p9.watch = addWatch(&_glfw.p9.eventLoopData, "p9win", p9win_fd(w->p9.win), POLLIN, 1, onevents, (void *)(uintptr_t)w->id);
+    if (w->p9.title) p9win_title(w->p9.win, w->p9.title);
+    free(w->p9.title);
+    w->p9.title = NULL;
+    if (w->p9.cursorset) _glfwPlatformSetCursor(w, w->cursor);
+    if (w->p9.hidden) p9win_hide(w->p9.win, 1);
+    return true;
+}
+
+// The size, as soon as it is known: kitty lays out its tabs for it.
+static bool waitsize(_GLFWwindow *w) {
+    Opening *o = w->p9.opening;
+    pthread_mutex_lock(&o->lock);
+    while (!o->sized) pthread_cond_wait(&o->cond, &o->lock);
+    const int x = o->x, y = o->y;
+    pthread_mutex_unlock(&o->lock);
+    if (x > 0 && y > 0) {
+        setsize(w, x, y);
+        return true;
+    }
+    if (!endopen(w)) return false;
+    getsize(w);
+    return true;
+}
+
+void _glfwPlatformShowWindow(_GLFWwindow *w, bool move_to_active_screen UNUSED) {
+    if (w->p9.win || w->p9.opening) {
+        if (w->p9.hidden && endopen(w)) p9win_hide(w->p9.win, 0);
+        w->p9.hidden = false;
+        return;
+    }
+    if (startopen(w) && endopen(w)) getsize(w);
+}
+
 int _glfwPlatformCreateWindow(_GLFWwindow *w, const _GLFWwndconfig *wnd, const _GLFWctxconfig *ctx, const _GLFWfbconfig *fb, const GLFWLayerShellConfig *lsc) {
     if (lsc) {
         _glfwInputError(GLFW_FEATURE_UNAVAILABLE, "p9: no panels");
@@ -237,7 +372,8 @@ int _glfwPlatformCreateWindow(_GLFWwindow *w, const _GLFWwndconfig *wnd, const _
     w->p9.width = wnd->width;
     w->p9.height = wnd->height;
     w->p9.transparent = fb->transparent;
-    w->p9.scale = (float)p9win_scale(NULL);     // until it is on a monitor
+    if (wnd->visible && !startopen(w)) return false;
+    _glfwPlatformGetWindowContentScale(NULL, &w->p9.scale, NULL);   // until it is on a monitor
     if (ctx->client != GLFW_NO_API) {
         const P9glconf c = {
             .es = ctx->client == GLFW_OPENGL_ES_API, .major = ctx->major, .minor = ctx->minor,
@@ -255,11 +391,16 @@ int _glfwPlatformCreateWindow(_GLFWwindow *w, const _GLFWwndconfig *wnd, const _
         w->context.getProcAddress = getproc;
         w->context.destroy = destroycontext;
     }
-    if (wnd->visible) _glfwPlatformShowWindow(w, false);
+    if (wnd->visible) {
+        if (!waitsize(w)) return false;
+        w->p9.resized = false;  // kitty asks for the size next
+        w->p9.made = true;
+    }
     return true;
 }
 
 void _glfwPlatformDestroyWindow(_GLFWwindow *w) {
+    if (w->p9.opening) endopen(w);
     if (w->context.destroy) w->context.destroy(w);
     if (!w->p9.win) return;
     removeWatch(&_glfw.p9.eventLoopData, w->p9.watch);
@@ -267,31 +408,19 @@ void _glfwPlatformDestroyWindow(_GLFWwindow *w) {
     w->p9.win = NULL;
 }
 
-void _glfwPlatformShowWindow(_GLFWwindow *w, bool move_to_active_screen UNUSED) {
-    if (w->p9.win) {
-        w->p9.hidden = false;
-        p9win_hide(w->p9.win, 0);
-        return;
-    }
-    w->p9.win = p9win_open(_glfw.p9.ownused || !p9win_here());
-    if (!w->p9.win) {
-        _glfwInputError(GLFW_PLATFORM_ERROR, "p9: no window: %s", strerror(errno));
-        return;
-    }
-    _glfw.p9.ownused = true;    // for good: who started us is under it
-    w->p9.watch = addWatch(&_glfw.p9.eventLoopData, "p9win", p9win_fd(w->p9.win), POLLIN, 1, onevents, (void *)(uintptr_t)w->id);
-    p9win_alpha(w->p9.win, w->p9.transparent);
-    getsize(w);
-    getscale(w);
-}
-
 void _glfwPlatformHideWindow(_GLFWwindow *w) {
-    if (!w->p9.win) return;
+    if (!endopen(w)) return;
     w->p9.hidden = true;
     p9win_hide(w->p9.win, 1);
 }
 
-void _glfwPlatformSetWindowTitle(_GLFWwindow *w, const char *title) { if (w->p9.win) p9win_title(w->p9.win, title); }
+void _glfwPlatformSetWindowTitle(_GLFWwindow *w, const char *title) {
+    if (w->p9.win) p9win_title(w->p9.win, title);
+    else if (w->p9.opening) {
+        free(w->p9.title);
+        w->p9.title = title ? strdup(title) : NULL;
+    }
+}
 
 void _glfwPlatformGetWindowSize(_GLFWwindow *w, int *x, int *y) {
     if (x) *x = w->p9.width;
@@ -318,9 +447,10 @@ bool _glfwPlatformToggleFullscreen(_GLFWwindow *w, unsigned int flags UNUSED) {
 }
 
 bool _glfwPlatformIsFullscreen(_GLFWwindow *w, unsigned int flags UNUSED) { return w->p9.full; }
-void _glfwPlatformFocusWindow(_GLFWwindow *w) { if (w->p9.win) p9win_raise(w->p9.win); }
+// GLFW and kitty ask for it several times for each new window; p9wm has its own idea of those.
+void _glfwPlatformFocusWindow(_GLFWwindow *w) { if (w->p9.win && !w->p9.made) p9win_raise(w->p9.win); }
 int _glfwPlatformWindowFocused(_GLFWwindow *w) { return _glfw.focusedWindowId == w->id; }
-int _glfwPlatformWindowVisible(_GLFWwindow *w) { return w->p9.win && !w->p9.hidden; }
+int _glfwPlatformWindowVisible(_GLFWwindow *w) { return (w->p9.win || w->p9.opening) && !w->p9.hidden; }
 int _glfwPlatformWindowIconified(_GLFWwindow *w) { return w->p9.hidden; }
 int _glfwPlatformWindowHovered(_GLFWwindow *w) { return w->p9.entered; }
 void _glfwPlatformIconifyWindow(_GLFWwindow *w) { _glfwPlatformHideWindow(w); }
@@ -339,7 +469,9 @@ void _glfwPlatformGetWindowFrameSize(_GLFWwindow *w UNUSED, int *l, int *t, int 
 }
 
 void _glfwPlatformGetWindowContentScale(_GLFWwindow *w, float *x, float *y) {
-    const float k = w ? w->p9.scale : (float)p9win_scale(NULL);
+    // without a window, as the last one had it: a P9scale comes for each new one
+    if (!w && _glfw.p9.scale <= 0) _glfw.p9.scale = (float)p9win_scale(NULL);
+    const float k = w ? w->p9.scale : _glfw.p9.scale;
     if (x) *x = k;
     if (y) *y = k;
 }
@@ -442,6 +574,7 @@ int _glfwPlatformCreateStandardCursor(_GLFWcursor *c, GLFWCursorShape shape) {
 void _glfwPlatformDestroyCursor(_GLFWcursor *c) { free(c->p9.argb); c->p9.argb = NULL; }
 
 void _glfwPlatformSetCursor(_GLFWwindow *w, _GLFWcursor *c) {
+    w->p9.cursorset = true;
     if (!w->p9.win) return;
     if (w->cursorMode != GLFW_CURSOR_NORMAL) p9win_cursor(w->p9.win, NULL, 0, 0, 0, 0);
     else if (c && c->p9.argb) p9win_cursor(w->p9.win, c->p9.argb, c->p9.w, c->p9.h, c->p9.x, c->p9.y);

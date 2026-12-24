@@ -224,7 +224,7 @@ func (v *viewConn) tree(id int, shm bool) *rootDir {
 				return err
 			}},
 		&eventFile{path: srv9p.NewPath(), filter: v.event},
-		cloneFile(func() (int, error) { return v.newWindow("new") }),
+		cloneFile(shm, func() (int, error) { return v.newWindow("new") }),
 		&viewWins{winsDir{path: srv9p.NewPath()}, v, shm, false},
 		&viewWins{winsDir{path: srv9p.NewPath()}, v, shm, true},
 	}

@@ -1,14 +1,12 @@
 /*
- * SDL 3 video driver for p9wm windows, part of Plan9Linux. It uses only the
- * window's files ($WM, normally /wm; gui/p9wm/files.go describes them):
- *
- *	shm	pictures in shared memory, and the pace of the screen
- *	window	pictures as writes, when p9wm is on another machine
- *	mouse, kbd, cursor, label, wctl, outputs, snarf
+ * SDL 3 video driver for p9wm windows, part of Plan9Linux. Events, pictures,
+ * their pace and the cursor go by p9win.c (../p9win.h), as for the other ports;
+ * what is rare, by the window's files here ($WM, normally /wm; gui/p9wm/files.go
+ * describes them): wctl, outputs, snarf.
  *
  * OpenGL draws off screen (EGL). The finished frame is copied, on the GPU,
- * to a buffer p9wm reads there too (shm's "dmabuf"); if p9wm can't, it is
- * read back into the shared memory. The window is the one the program was started in: there is
+ * to a buffer p9wm reads there too; if p9wm can't, it is read back into shared
+ * memory. The window is the one the program was started in: there is
  * one, and it covers the terminal below until the program ends.
  *
  * gui/ports/sdl/patch.sh puts this file into an SDL source tree.
@@ -33,13 +31,11 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <sys/mman.h>
+#include <poll.h>
+#include <sys/eventfd.h>
 #include <unistd.h>
 
-#ifndef F_ADD_SEALS
-#define F_ADD_SEALS   1033
-#define F_SEAL_SHRINK 2
-#endif
+#include "p9win.h"
 
 /* What a read of shm gives. Ask for just that much: the kernel's 9P client
  * takes files that were written to for longer than they are, and after a
@@ -50,11 +46,9 @@
 
 struct SDL_WindowData
 {
-    int shm;         // its open file, or -1
-    int memfd;
-    Uint8 *pixels;   // x8r8g8b8, w * h
-    int w, h;
-    bool remote;     // p9wm can't see our memory: write whole frames
+    P9win *win;
+    Uint8 *pixels;   // p9win's: x8r8g8b8, w * h
+    int w, h, stride;
     int vsync;
     bool fullscreen;
     int restore[4];  // the outer rectangle before fullscreen
@@ -173,146 +167,25 @@ static char *P9_Get(const char *name)
     return b;
 }
 
-/* ---- input: two threads that read, and a queue ---- */
+/* ---- input ---- */
 
-/*
- * A read of mouse or kbd can't be interrupted (the kernel's 9P client waits
- * for its answer), so the threads and their files last until the process
- * ends, and a later window or SDL_Init finds them running.
- */
-typedef struct P9_Event
+static P9win *win;   // for good, once it is open: p9win keeps the one we are in
+static int wakefd = -1;
+
+static bool P9_Start(void)
 {
-    char type; // 'm' 'r' mouse; 'k' 'K' 'c' keyboard; 'x' the window is gone
-    int x, y, b;
-    char keys[128];
-} P9_Event;
-
-#define MAXQ 1024
-
-static struct
-{
-    SDL_Mutex *lock;
-    SDL_Condition *cond;
-    bool running;
-    bool wake;
-    int mouse, kbd;
-    int warp; // mouse, opened again: a write waits for a read of the same open file
-    P9_Event q[MAXQ];
-    int head, n;
-} in;
-
-static void P9_Queue(const P9_Event *e)
-{
-    SDL_LockMutex(in.lock);
-    if (in.n > 0 && e->type == 'm') {
-        P9_Event *last = &in.q[(in.head + in.n - 1) % MAXQ];
-        if (in.n >= MAXQ / 2 && last->type == 'm' && last->b == e->b) {
-            in.n--; // nobody pumps events: keep the last of the moves
+    if (!(win = p9win_open(0))) {
+        return SDL_SetError("the window's files: %s", strerror(errno));
+    }
+    if (wakefd < 0) {
+        wakefd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+        // without p9wm's sockets p9win has threads, and they outlive SDL_Quit:
+        // this library must not be unloaded
+        Dl_info info;
+        if (dladdr((void *)P9_Start, &info) && info.dli_fname) {
+            dlopen(info.dli_fname, RTLD_NOW | RTLD_NODELETE | RTLD_NOLOAD);
         }
     }
-    if (in.n == MAXQ) {
-        in.head = (in.head + 1) % MAXQ;
-        in.n--;
-    }
-    in.q[(in.head + in.n++) % MAXQ] = *e;
-    SDL_SignalCondition(in.cond);
-    SDL_UnlockMutex(in.lock);
-}
-
-static bool P9_Dequeue(P9_Event *e)
-{
-    bool ok = false;
-    SDL_LockMutex(in.lock);
-    if (in.n > 0) {
-        *e = in.q[in.head];
-        in.head = (in.head + 1) % MAXQ;
-        in.n--;
-        ok = true;
-    }
-    SDL_UnlockMutex(in.lock);
-    return ok;
-}
-
-static int SDLCALL P9_MouseThread(void *arg)
-{
-    char b[50];
-    P9_Event e;
-
-    SDL_zero(e);
-    for (;;) {
-        ssize_t n = read(in.mouse, b, 49);
-        if (n < 0 && errno == EINTR) {
-            continue;
-        }
-        if (n <= 0) {
-            break;
-        }
-        b[n] = 0;
-        if (n == 49 && SDL_sscanf(b + 1, "%d %d %d", &e.x, &e.y, &e.b) == 3) {
-            e.type = b[0];
-            P9_Queue(&e);
-        }
-    }
-    e.type = 'x';
-    P9_Queue(&e);
-    return 0;
-}
-
-static int SDLCALL P9_KbdThread(void *arg)
-{
-    char b[1024];
-    P9_Event e;
-
-    SDL_zero(e);
-    for (;;) {
-        ssize_t n = read(in.kbd, b, sizeof(b) - 1);
-        if (n < 0 && errno == EINTR) {
-            continue;
-        }
-        if (n <= 0) {
-            return 0; // the mouse thread tells
-        }
-        b[n] = 0;
-        for (char *s = b; s < b + n; s += SDL_strlen(s) + 1) {
-            if (*s) {
-                e.type = *s;
-                SDL_strlcpy(e.keys, s + 1, sizeof(e.keys));
-                P9_Queue(&e);
-            }
-        }
-    }
-}
-
-static bool P9_StartInput(void)
-{
-    if (in.running) {
-        return true;
-    }
-    in.kbd = P9_Open("kbd", O_RDONLY); // one program at a time has it
-    if (in.kbd < 0) {
-        return false;
-    }
-    in.mouse = P9_Open("mouse", O_RDONLY);
-    if (in.mouse < 0) {
-        close(in.kbd);
-        return false;
-    }
-    in.warp = P9_Open("mouse", O_WRONLY);
-    in.lock = SDL_CreateMutex();
-    in.cond = SDL_CreateCondition();
-    // the threads outlive SDL_Quit: this library must not be unloaded
-    Dl_info info;
-    if (dladdr((void *)P9_StartInput, &info) && info.dli_fname) {
-        dlopen(info.dli_fname, RTLD_NOW | RTLD_NODELETE | RTLD_NOLOAD);
-    }
-    SDL_Thread *m = SDL_CreateThread(P9_MouseThread, "p9mouse", NULL);
-    SDL_Thread *k = SDL_CreateThread(P9_KbdThread, "p9kbd", NULL);
-    if (!m || !k) {
-        return false;
-    }
-    SDL_DetachThread(m);
-    SDL_DetachThread(k);
-    in.running = true;
     return true;
 }
 
@@ -379,66 +252,40 @@ static SDL_Scancode P9_Scancode(Uint32 r)
     return c;
 }
 
-static struct
-{
-    Uint32 down[32];
-    int n;
-    Uint32 last;  // the key that went down last, if it still is
-    bool typed;   // and its first character came
-} keys;
+static Uint32 lastkey; // the key that went down last, if it still is
 
 static void P9_Key(Uint32 r, bool down)
 {
     SDL_SendKeyboardKey(0, SDL_DEFAULT_KEYBOARD_ID, (int)r, P9_Scancode(r), down);
 }
 
-static void P9_Kbd(const P9_Event *e)
+static void P9_Kbd(const P9event *e)
 {
-    const char *s = e->keys;
-    Uint32 now[32], r;
-    int n = 0, i, j;
+    const Uint32 r = e->rune;
+    char s[5];
 
-    if (e->type == 'c') {
-        r = SDL_StepUTF8(&s, NULL);
-        // a character with no new key before it: the held key repeats
-        if (keys.last && keys.typed) {
-            P9_Key(keys.last, true);
+    if (e->type == P9key) {
+        if (e->down) {
+            lastkey = r;
+        } else if (r == lastkey) {
+            lastkey = 0;
         }
-        keys.typed = true;
-        if (r >= ' ' && r != 0x7F && r != 0x80 && (r < 0xE000 || r > 0xF8FF) &&
-            !(SDL_GetModState() & (SDL_KMOD_LCTRL | SDL_KMOD_LALT | SDL_KMOD_GUI))) {
-            SDL_SendKeyboardText(e->keys);
-        }
+        P9_Key(r, e->down != 0);
         return;
     }
-    while (n < (int)SDL_arraysize(now) && (r = SDL_StepUTF8(&s, NULL)) != 0) {
-        now[n++] = r;
+    if (e->repeat && lastkey) {
+        P9_Key(lastkey, true);
     }
-    for (i = 0; i < keys.n; i++) {
-        for (j = 0; j < n && now[j] != keys.down[i]; j++) {
-        }
-        if (j == n) {
-            if (keys.down[i] == keys.last) {
-                keys.last = 0;
-            }
-            P9_Key(keys.down[i], false);
-        }
+    if (r >= ' ' && r != 0x7F && r != 0x80 && (r < 0xE000 || r > 0xF8FF) &&
+        !(SDL_GetModState() & (SDL_KMOD_LCTRL | SDL_KMOD_LALT | SDL_KMOD_GUI))) {
+        p9win_utf8(r, s);
+        SDL_SendKeyboardText(s);
     }
-    for (j = 0; j < n; j++) {
-        for (i = 0; i < keys.n && now[j] != keys.down[i]; i++) {
-        }
-        if (i == keys.n) {
-            keys.last = now[j];
-            keys.typed = false;
-            P9_Key(now[j], true);
-        }
-    }
-    SDL_memcpy(keys.down, now, sizeof(now));
-    keys.n = n;
 }
 
 /* ---- the window ---- */
 
+// As it is now, for after a change we asked for; p9win_size goes by the events.
 static ssize_t P9_ReadShm(int fd, char *b)
 {
     ssize_t n;
@@ -509,7 +356,7 @@ static void PLAN9_SetWindowSize(SDL_VideoDevice *_this, SDL_Window *window)
 static void PLAN9_SetWindowTitle(SDL_VideoDevice *_this, SDL_Window *window)
 {
     if (window->title && *window->title) {
-        P9_Put("label", window->title, SDL_strlen(window->title));
+        p9win_title(window->internal->win, window->title);
     }
 }
 
@@ -559,79 +406,31 @@ static SDL_FullscreenResult PLAN9_SetWindowFullscreen(SDL_VideoDevice *_this, SD
     return SDL_FULLSCREEN_SUCCEEDED;
 }
 
-static void P9_FreePixels(SDL_WindowData *d)
-{
-    if (d->pixels) {
-        munmap(d->pixels, (size_t)4 * d->w * d->h);
-        close(d->memfd);
-        d->pixels = NULL;
-        d->memfd = -1;
-    }
-}
-
 static bool P9_AllocPixels(SDL_WindowData *d, int w, int h)
 {
-    char b[128];
-    size_t len = (size_t)4 * w * h;
-
-    P9_FreePixels(d);
-    d->memfd = memfd_create("SDL", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-    if (d->memfd < 0) {
-        return SDL_SetError("memfd_create: %s", strerror(errno));
-    }
-    if (ftruncate(d->memfd, len) < 0 || fcntl(d->memfd, F_ADD_SEALS, F_SEAL_SHRINK) < 0 ||
-        (d->pixels = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, d->memfd, 0)) == MAP_FAILED) {
-        d->pixels = NULL;
-        close(d->memfd);
-        d->memfd = -1;
+    d->pixels = (Uint8 *)p9win_pixels(d->win, w, h, &d->stride);
+    if (!d->pixels) {
         return SDL_SetError("shared memory: %s", strerror(errno));
     }
     d->w = w;
     d->h = h;
-    SDL_snprintf(b, sizeof(b), "buf %d %d %d %d %d", (int)getpid(), d->memfd, w, h, 4 * w);
-    d->remote = !P9_Write(d->shm, b, SDL_strlen(b));
-    SDL_ClearError();
     return true;
 }
 
-// Send a show message; with vsync, wait until it is on the screen.
-static bool P9_SendShow(SDL_WindowData *d, const char *m)
+// Show slot, or if it is -1 r of the pixels; with vsync, wait until it is on
+// the screen, and longer by showing it again.
+static bool P9_Show(SDL_WindowData *d, int slot, const SDL_Rect *r)
 {
-    char b[SHMREC];
-
-    if (!P9_Write(d->shm, m, SDL_strlen(m))) {
-        return false;
-    }
-    for (int i = 0; i < d->vsync; i++) {
-        if (i > 0 && !P9_Write(d->shm, m, SDL_strlen(m))) {
-            return false;
+    int i = 0;
+    do {
+        if ((slot >= 0 ? p9win_showbuf(d->win, slot) : p9win_show(d->win, r->x, r->y, r->x + r->w, r->y + r->h)) < 0) {
+            return SDL_SetError("showing the window: %s", strerror(errno));
         }
-        if (P9_ReadShm(d->shm, b) < 0) {
+        if (d->vsync > 0 && p9win_vsync(d->win) < 0) {
             return SDL_SetError("the window is gone");
         }
-    }
+    } while (++i < d->vsync);
     return true;
-}
-
-// Show a part of the pixels.
-static bool P9_Show(SDL_WindowData *d, const SDL_Rect *r)
-{
-    char b[128];
-
-    if (d->remote) {
-        size_t n = (size_t)4 * d->w * r->h;
-        char *m = SDL_malloc(60 + n);
-        if (!m) {
-            return false;
-        }
-        SDL_snprintf(m, 61, "%11s %11d %11d %11d %11d ", "x8r8g8b8", 0, r->y, d->w, r->y + r->h);
-        SDL_memcpy(m + 60, d->pixels + (size_t)4 * d->w * r->y, n);
-        bool ok = P9_Put("window", m, 60 + n);
-        SDL_free(m);
-        return ok;
-    }
-    SDL_snprintf(b, sizeof(b), "show %d %d %d %d", r->x, r->y, r->x + r->w, r->y + r->h);
-    return P9_SendShow(d, b);
 }
 
 static bool PLAN9_CreateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, SDL_PixelFormat *format, void **pixels, int *pitch)
@@ -645,7 +444,7 @@ static bool PLAN9_CreateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *wi
     }
     *format = SDL_PIXELFORMAT_XRGB8888;
     *pixels = d->pixels;
-    *pitch = 4 * w;
+    *pitch = d->stride;
     return true;
 }
 
@@ -668,13 +467,13 @@ static bool PLAN9_UpdateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *wi
     if (!SDL_GetRectIntersection(&r, &all, &r)) {
         return true;
     }
-    return P9_Show(d, &r);
+    return P9_Show(d, -1, &r);
 }
 
 static void PLAN9_DestroyWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window)
 {
     if (window->internal) {
-        P9_FreePixels(window->internal);
+        window->internal->pixels = NULL; // p9win frees them
     }
 }
 
@@ -703,7 +502,6 @@ static void PLAN9_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window)
     if (!d) {
         return;
     }
-    P9_FreePixels(d);
 #ifdef SDL_VIDEO_OPENGL_EGL
     if (_this->egl_data) {
         P9_FreeSlots(_this, d);
@@ -713,20 +511,18 @@ static void PLAN9_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window)
     }
     SDL_free(d->readback);
 #endif
-    if (d->shm >= 0) {
-        close(d->shm);
-    }
+    p9win_close(d->win); // open still, for what is under it to stay covered
     SDL_free(d);
     window->internal = NULL;
 }
 
-// p9wm ends it when the shm file closes, so it can't outlive the program
+// p9wm ends it with the program
 static bool PLAN9_SuspendScreenSaver(SDL_VideoDevice *_this)
 {
     SDL_Window *w = _this->windows;
 
-    if (w && w->internal && w->internal->shm >= 0) {
-        P9_Write(w->internal->shm, _this->suspend_screensaver ? "awake 1" : "awake 0", 7);
+    if (w && w->internal && w->internal->win) {
+        p9win_awake(w->internal->win, _this->suspend_screensaver);
     }
     return true;
 }
@@ -740,34 +536,33 @@ static bool PLAN9_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_P
             return SDL_SetError("a program in a p9wm window has only that window");
         }
     }
-    if (!P9_StartInput()) {
+    if (!P9_Start()) {
         return false;
     }
     SDL_WindowData *d = SDL_calloc(1, sizeof(*d));
     if (!d) {
         return false;
     }
-    d->memfd = -1;
+    d->win = win;
 #ifdef SDL_VIDEO_OPENGL_EGL
     d->surface = EGL_NO_SURFACE;
 #endif
     window->internal = d;
-    d->shm = P9_Open("shm", O_RDWR);
-    if (d->shm < 0) {
+    if (p9win_size(win, &w, &h) < 0) {
         PLAN9_DestroyWindow(_this, window);
-        return false;
+        return SDL_SetError("the window is gone");
     }
     // A program that adapts gets the size the window has. One that doesn't
     // asks for its own; what a policy makes of that comes as a resize.
     if (!(window->flags & (SDL_WINDOW_RESIZABLE | SDL_WINDOW_FULLSCREEN))) {
         P9_AskSize(window, window->w, window->h);
-    }
-    if (!P9_Size(&w, &h)) {
-        PLAN9_DestroyWindow(_this, window);
-        return false;
+        if (!P9_Size(&w, &h)) {
+            PLAN9_DestroyWindow(_this, window);
+            return false;
+        }
     }
     if (_this->suspend_screensaver) { // SDL asked before there was a window
-        P9_Write(d->shm, "awake 1", 7);
+        p9win_awake(win, 1);
     }
     window->x = window->y = 0;
 #ifdef SDL_VIDEO_OPENGL_EGL
@@ -886,7 +681,7 @@ static bool P9_ReadBack(SDL_VideoDevice *_this, SDL_WindowData *d)
         bindfb(target, fb);
     }
     for (int y = 0; y < d->sh; y++) { // OpenGL's first row is the lowest
-        SDL_memcpy(d->pixels + line * y, d->readback + line * (d->sh - 1 - y), line);
+        SDL_memcpy(d->pixels + (size_t)d->stride * y, d->readback + line * (d->sh - 1 - y), line);
     }
     return true;
 }
@@ -954,7 +749,6 @@ static bool P9_AllocSlots(SDL_VideoDevice *_this, SDL_WindowData *d)
         int fourcc, n = 0, fd[4] = { -1, -1, -1, -1 };
         EGLint stride[4], off[4];
         Uint64 mod[4];
-        char m[512];
 
         GLFN(P9_GenDelete, "glGenTextures")(1, &d->tex[i]);
         bindtex(GL_TEXTURE_2D, d->tex[i]);
@@ -970,12 +764,7 @@ static bool P9_AllocSlots(SDL_VideoDevice *_this, SDL_WindowData *d)
                     fd[j] = fd[0];
                 }
             }
-            int k = SDL_snprintf(m, sizeof(m), "dmabuf %d %d %d %d %u %" SDL_PRIu64 " %d", i, (int)getpid(), d->sw, d->sh,
-                                 (unsigned)fourcc, mod[0], n);
-            for (int j = 0; j < n; j++) {
-                k += SDL_snprintf(m + k, sizeof(m) - k, " %d %d %d", fd[j], (int)off[j], (int)stride[j]);
-            }
-            ok = P9_Write(d->shm, m, SDL_strlen(m)); // p9wm has its own descriptors now
+            ok = p9win_dmabuf(d->win, i, d->sw, d->sh, (uint32_t)fourcc, mod[0], n, fd, off, stride) == 0; // p9wm has its own descriptors now
         }
         for (int j = 0; j < n && j < 4; j++) {
             if (fd[j] >= 0 && (j == 0 || fd[j] != fd[0])) {
@@ -1006,7 +795,6 @@ static bool P9_ShowSlot(SDL_VideoDevice *_this, SDL_WindowData *d)
     const bool es = _this->gl_config.profile_mask == SDL_GL_CONTEXT_PROFILE_ES;
     GLint oldr = 0, oldd = 0;
     GLuint fb;
-    char m[32];
 
     if (d->gpu < 0 || (es && _this->gl_config.major_version < 3) || !bindfb || !blit || !attach) {
         return false;
@@ -1043,8 +831,7 @@ static bool P9_ShowSlot(SDL_VideoDevice *_this, SDL_WindowData *d)
     if (geterror() != GL_NO_ERROR) {
         return false;
     }
-    SDL_snprintf(m, sizeof(m), "show %d", d->slot);
-    if (!P9_SendShow(d, m)) {
+    if (!P9_Show(d, d->slot, NULL)) {
         return false;
     }
     d->slot = (d->slot + 1) % P9_SLOTS;
@@ -1064,16 +851,14 @@ static bool PLAN9_GL_SwapWindow(SDL_VideoDevice *_this, SDL_Window *window)
             d->gpu = -1;
             SDL_ClearError();
         }
-        if (!d->pixels || d->w != d->sw || d->h != d->sh) {
-            if (!P9_AllocPixels(d, d->sw, d->sh)) {
-                return false;
-            }
+        if (!P9_AllocPixels(d, d->sw, d->sh)) { // the same ones, if they have the size
+            return false;
         }
         if (!P9_ReadBack(_this, d)) {
             return false;
         }
         SDL_Rect all = { 0, 0, d->w, d->h };
-        if (!P9_Show(d, &all)) {
+        if (!P9_Show(d, -1, &all)) {
             return false;
         }
     }
@@ -1099,15 +884,16 @@ static bool PLAN9_GL_SwapWindow(SDL_VideoDevice *_this, SDL_Window *window)
 
 static bool P9_Warp(int x, int y)
 {
-    char b[64];
-    SDL_snprintf(b, sizeof(b), "m %d %d", x, y);
-    return P9_Write(in.warp, b, SDL_strlen(b));
+    if (win) {
+        p9win_warp(win, x, y);
+    }
+    return win != NULL;
 }
 
 // Relative mode: count how far the pointer goes, and put it back in the
 // middle before it reaches an edge. The move we make ourselves comes back as
 // a record of its own, in order, and counts for nothing.
-static void P9_Relative(SDL_Window *window, const P9_Event *e)
+static void P9_Relative(SDL_Window *window, const P9event *e)
 {
     SDL_WindowData *d = window->internal;
 
@@ -1150,7 +936,7 @@ static bool PLAN9_WarpMouse(SDL_Window *window, float x, float y)
     return P9_Warp((int)x, (int)y);
 }
 
-static void P9_Mouse(SDL_Window *window, const P9_Event *e)
+static void P9_Mouse(SDL_Window *window, const P9event *e)
 {
     static const struct
     {
@@ -1165,17 +951,17 @@ static void P9_Mouse(SDL_Window *window, const P9_Event *e)
     } else {
         SDL_SendMouseMotion(0, window, SDL_DEFAULT_MOUSE_ID, false, (float)e->x, (float)e->y);
     }
-    const int changed = e->b ^ d->buttons;
-    d->buttons = e->b;
+    const int changed = e->buttons ^ d->buttons;
+    d->buttons = e->buttons;
     for (int i = 0; i < (int)SDL_arraysize(buttons); i++) {
         if (changed & buttons[i].bit) {
-            SDL_SendMouseButton(0, window, SDL_DEFAULT_MOUSE_ID, buttons[i].button, (e->b & buttons[i].bit) != 0);
+            SDL_SendMouseButton(0, window, SDL_DEFAULT_MOUSE_ID, buttons[i].button, (e->buttons & buttons[i].bit) != 0);
         }
     }
-    if (changed & e->b & 8) {
+    if (changed & e->buttons & 8) {
         SDL_SendMouseWheel(0, window, SDL_DEFAULT_MOUSE_ID, 0, 1, SDL_MOUSEWHEEL_NORMAL);
     }
-    if (changed & e->b & 16) {
+    if (changed & e->buttons & 16) {
         SDL_SendMouseWheel(0, window, SDL_DEFAULT_MOUSE_ID, 0, -1, SDL_MOUSEWHEEL_NORMAL);
     }
 }
@@ -1231,16 +1017,10 @@ static void PLAN9_FreeCursor(SDL_Cursor *c)
 static bool PLAN9_ShowCursor(SDL_Cursor *c)
 {
     static const Uint8 none[72];
-    if (!in.running) { // no window yet
-        return true;
+    if (win) { // else there is no window yet
+        p9win_setcursor(win, !c ? none : c->internal ? c->internal->bits : NULL);
     }
-    if (!c) {
-        return P9_Put("cursor", none, sizeof(none));
-    }
-    if (!c->internal) {
-        return P9_Put("cursor", "arrow", 5);
-    }
-    return P9_Put("cursor", c->internal->bits, sizeof(c->internal->bits));
+    return true;
 }
 
 /* ---- clipboard ---- */
@@ -1268,58 +1048,61 @@ static bool PLAN9_HasClipboardText(SDL_VideoDevice *_this)
 
 static void PLAN9_PumpEvents(SDL_VideoDevice *_this)
 {
-    P9_Event e;
+    P9event e;
     SDL_Window *window = _this->windows;
+    int w, h;
 
-    if (!in.running) {
+    if (!win) {
         return;
     }
     while (window && !window->internal) {
         window = window->next;
     }
-    while (P9_Dequeue(&e)) {
+    while (p9win_event(win, &e)) {
         if (!window) {
             continue;
         }
         switch (e.type) {
-        case 'r':
-            P9_SendSize(window);
-            SDL_FALLTHROUGH;
-        case 'm':
+        case P9resize:
+            if (p9win_size(win, &w, &h) == 0) {
+                SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, w, h);
+            }
+            break;
+        case P9mouse:
             P9_Mouse(window, &e);
             break;
-        case 'x':
+        case P9key:
+        case P9text:
+            P9_Kbd(&e);
+            break;
+        case P9gone:
             SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_CLOSE_REQUESTED, 0, 0);
             break;
-        default:
-            P9_Kbd(&e);
         }
     }
 }
 
 static int PLAN9_WaitEventTimeout(SDL_VideoDevice *_this, Sint64 timeoutNS)
 {
-    int got;
+    Uint64 n;
 
-    if (!in.running) {
+    if (!win || wakefd < 0) {
         return -1; // SDL polls
     }
-    SDL_LockMutex(in.lock);
-    if (in.n == 0 && !in.wake) {
-        SDL_WaitConditionTimeout(in.cond, in.lock, timeoutNS < 0 ? -1 : (Sint32)SDL_min((timeoutNS + 999999) / 1000000, SDL_MAX_SINT32));
+    struct pollfd p[2] = { { p9win_fd(win), POLLIN, 0 }, { wakefd, POLLIN, 0 } };
+    const int got = poll(p, 2, timeoutNS < 0 ? -1 : (int)SDL_min((timeoutNS + 999999) / 1000000, SDL_MAX_SINT32));
+    if (p[1].revents && read(wakefd, &n, sizeof(n)) < 0) {
+        return 0;
     }
-    got = in.n > 0 || in.wake;
-    in.wake = false;
-    SDL_UnlockMutex(in.lock);
-    return got; // SDL pumps
+    return got > 0; // SDL pumps
 }
 
 static void PLAN9_SendWakeupEvent(SDL_VideoDevice *_this, SDL_Window *window)
 {
-    SDL_LockMutex(in.lock);
-    in.wake = true;
-    SDL_SignalCondition(in.cond);
-    SDL_UnlockMutex(in.lock);
+    const Uint64 one = 1;
+    if (write(wakefd, &one, sizeof(one)) < 0) {
+        return; // it is awake
+    }
 }
 
 static bool PLAN9_GetDisplayBounds(SDL_VideoDevice *_this, SDL_VideoDisplay *display, SDL_Rect *r)

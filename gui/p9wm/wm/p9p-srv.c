@@ -339,6 +339,8 @@ kputc(Client *c, int ch)
 		abort();
 	}
 
+	if(c->kbdto && c->kbdto(c, ch))	// p9wm's: the program has a pipe
+		return;
 	c->kbd.r[c->kbd.wi++] = ch;
 	if(c->kbd.wi == nelem(c->kbd.r))
 		c->kbd.wi = 0;

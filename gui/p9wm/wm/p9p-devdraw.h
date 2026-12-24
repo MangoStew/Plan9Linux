@@ -112,6 +112,7 @@ struct Client
 	Tagbuf kbdtags;
 	Tagbuf mousetags;
 	Rectangle mouserect;
+	int (*kbdto)(Client*, int);	// p9wm's: takes what is typed, if it returns 1
 };
 
 struct Refresh

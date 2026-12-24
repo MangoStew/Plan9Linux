@@ -16,6 +16,8 @@
 typedef struct Conn Conn;
 typedef struct Win Win;
 
+enum { Sevent, Spicture };	/* Conn.sock */
+
 /* A devdraw client connection. Client must stay first: Client* == Conn*. */
 struct Conn {
 	Client	c;
@@ -37,6 +39,27 @@ struct Conn {
 	int	alpha;		/* its pictures say what shows through (style.alpha); a panel's always do */
 	uint	shmseq;		/* shows so far */
 	int	shmwait;	/* the last isn't on the screen yet */
+	int	hassock;	/* its program has events and pictures by sockets, */
+	int	sock[2];	/* these (/wm/shm's sock) */
+	int	sockfull;	/* bits: they take no more now */
+	int	sockawake;	/* awake was said there */
+	int	pkeys[32], npkeys;	/* the keys down */
+	int	keysold;	/* it doesn't know them all */
+	Point	at;		/* the pointer, */
+	int	atb, toldb;	/* its buttons, and those it was told of, */
+	uint	atms;
+	int	moved;		/* and it doesn't know yet */
+	struct {		/* numbers of its messages on Spicture: */
+		uint n;		/* so many came */
+		uint seq;	/* the last show */
+		uint shown;	/* that is on the screen */
+		uint done;	/* the last that it waits for */
+		uint bad;	/* the last that failed */
+	} pic;
+	struct {
+		int w, h, focus, scale;
+		uint shown, done, bad;
+	} told;
 	struct Tex *tex;	/* with the GPU: screenimage's copy there, */
 	Rectangle stale;	/* and what of it is out of date */
 	struct Buf *dma[4];	/* its GPU buffers (/wm/shm's dmabuf) */
@@ -48,6 +71,8 @@ struct Conn {
 /* core.c, for draw.c */
 Memimage *core_attach(Conn*, char *label, char *winsize);
 void	core_detach(Conn*);
+void	core_sock(Conn*);	/* a sock is readable, or takes more */
+void	core_tell(Conn*);	/* say what changed, by sock */
 void	core_flush(Conn*, Rectangle);
 void	core_setlabel(Conn*, char*);
 void	core_setcursor(Conn*, Cursor*);

@@ -402,7 +402,7 @@ func serve(path string) {
 		newPanelsDir(),
 		kbdinFile(),
 		kbdtapFile(),
-		cloneFile(func() (int, error) {
+		cloneFile(true, func() (int, error) {
 			s, err := wm.Request("new")
 			if err != nil {
 				return 0, err

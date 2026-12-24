@@ -228,6 +228,7 @@ void core_startlocked(void);
 /* draw.c: the devdraw socket server */
 int draw_listen(const char *name);
 int draw_pollfds(struct pollfd *p, int max);
+void draw_tell(void);
 void draw_dispatch(struct pollfd *p, int n);
 
 /* ext.c: the socket to p9wl */

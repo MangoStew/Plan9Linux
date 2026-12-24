@@ -15,7 +15,9 @@
  */
 #include <pixman.h>
 #include <math.h>
+#include <errno.h>
 #include <poll.h>
+#include <sys/socket.h>
 #include "p9wm.h"
 #include "core.h"
 #include "policy.h"
@@ -262,6 +264,10 @@ static u32int extcur[64*64];	/* p9wl's cursor */
 static int extcw = -1, extch, extchx, extchy;	/* extcw -1: the arrow, 0: hidden */
 
 static void shmdrop(Conn*);
+static char *setdmabuf(Conn*, int, Dmabuf*);
+static void sockclose(Conn*);
+static void unwatch(Win*);
+static Win *kbdpanel(void);
 static void damagewin(Rectangle);
 static void animate(void);
 static Rectangle blurgrow(Rectangle, int);
@@ -1908,6 +1914,7 @@ shmshown(void)
 		c = top(w);
 		if(c && c->shmwait && !w->hidden){
 			c->shmwait = 0;
+			c->pic.shown = c->pic.seq;	/* core_tell says it */
 			wm_emit("shown %d %d %u", w->id, c->keys, c->shmseq);
 		}
 	}
@@ -3265,6 +3272,7 @@ core_detach(Conn *c)
 		keyconn = nil;
 	if(c->win && c->win->nconn == 1)
 		ghost(c->win);
+	sockclose(c);
 	shmdrop(c);
 	tex_free(c->tex);
 	c->tex = nil;
@@ -3427,28 +3435,35 @@ static char*
 dmabuf(Conn *c, int nf, char **f)
 {
 	Dmabuf d;
-	Buf *b;
-	int i, slot;
+	int i;
 
 	memset(&d, 0, sizeof d);
-	slot = atoi(f[1]);
 	d.w = atoi(f[2]);
 	d.h = atoi(f[3]);
 	d.format = strtoul(f[4], nil, 0);
 	d.mod = strtoull(f[5], nil, 0);
 	d.n = atoi(f[6]);
-	if(slot < 0 || slot >= nelem(c->dma) || d.w <= 0 || d.h <= 0 || d.w > 16384 || d.h > 16384
-	|| d.n < 1 || d.n > 4 || nf != 7 + 3*d.n)
+	if(d.n < 1 || d.n > 4 || nf != 7 + 3*d.n)
 		return reply("!bad dmabuf message");
 	for(i = 0; i < d.n; i++){
 		d.fd[i] = atoi(f[7+3*i]);
 		d.off[i] = strtoul(f[8+3*i], nil, 0);
 		d.stride[i] = strtoul(f[9+3*i], nil, 0);
 	}
+	return setdmabuf(c, atoi(f[1]), &d);
+}
+
+static char*
+setdmabuf(Conn *c, int slot, Dmabuf *d)
+{
+	Buf *b;
+
+	if(slot < 0 || slot >= nelem(c->dma) || d->w <= 0 || d->h <= 0 || d->w > 16384 || d->h > 16384)
+		return reply("!bad dmabuf message");
 	b = mallocz(sizeof *b, 1);
-	b->w = d.w;
-	b->h = d.h;
-	if(!bufimport(b, &d)){
+	b->w = d->w;
+	b->h = d->h;
+	if(!bufimport(b, d)){
 		buffree(b);
 		return reply(gpu_up() ? "!the GPU can't read that buffer" : "!p9wm has no GPU");
 	}
@@ -3470,8 +3485,378 @@ shmdrop(Conn *c)
 }
 
 /*
+ * A program's two sockets, SOCK_SEQPACKET ones: the short way, without Go, 9P and
+ * the kernel's mount in between. files.go, at shm, has the messages.
+ *
+ * What we send is mostly state: the size, whose the keyboard is, the scale, where
+ * the pointer is, which picture is on the screen. told is what the program knows of
+ * it, and core_tell sends what differs. So a program that doesn't read for a while
+ * costs nothing, and then hears how things are, not how they were. Only characters
+ * can be lost, if very many wait, as from kbd. Nothing blocks.
+ */
+static int
+tosock(Conn *c, int i, char *s, int n)
+{
+	if(!c->hassock || c->sockfull & 1<<i)
+		return 0;
+	while(send(c->sock[i], s, n, MSG_DONTWAIT|MSG_NOSIGNAL) < 0){
+		if(errno == EINTR)
+			continue;
+		if(errno == EAGAIN || errno == ENOBUFS || errno == ENOMEM)
+			c->sockfull |= 1<<i;	/* until it can be written */
+		else
+			sockclose(c);
+		return 0;
+	}
+	return 1;
+}
+
+static int
+tellf(Conn *c, int i, char *fmt, ...)
+{
+	char s[64];
+	va_list a;
+	int n;
+
+	va_start(a, fmt);
+	n = vsnprint(s, sizeof s, fmt, a);
+	va_end(a);
+	return tosock(c, i, s, n+1);
+}
+
+static int
+tellkeys(Conn *c, int t)
+{
+	char s[nelem(c->pkeys)*UTFmax + 2];
+	int i, j, n;
+	Rune u;
+
+	s[0] = t;
+	n = 1;
+	for(i = 0; i < c->npkeys; i++){
+		for(j = 0; j < i && c->pkeys[j] != c->pkeys[i]; j++)
+			;
+		if(j < i)	/* both shifts, say */
+			continue;
+		u = c->pkeys[i];
+		n += runetochar(s+n, &u);
+	}
+	s[n++] = 0;
+	return tosock(c, Sevent, s, n);
+}
+
+/* Send what the program doesn't know yet. */
+void
+core_tell(Conn *c)
+{
+	Memimage *m;
+	Win *w;
+	int k, foc;
+	uint n;
+
+	w = c->win;
+	if(!c->hassock || w == nil || (m = c->c.screenimage) == nil)
+		return;
+	/* the size first: a new program waits for it */
+	if((c->told.w != Dx(m->r) || c->told.h != Dy(m->r))
+	&& tellf(c, Sevent, "z%d %d", Dx(m->r), Dy(m->r))){
+		c->told.w = Dx(m->r);
+		c->told.h = Dy(m->r);
+	}
+	foc = 1 + (w == (w->p ? kbdpanel() : cur));
+	if(c->told.focus != foc && tellf(c, Sevent, "f%d", foc-1))
+		c->told.focus = foc;
+	k = scaleof(outof(w));
+	if(c->told.scale != k && tellf(c, Sevent, "d%.6g", (double)k/One))
+		c->told.scale = k;
+	if(c->keysold && tellkeys(c, 'K'))
+		c->keysold = 0;
+	if(c->moved && tellf(c, Sevent, "m%d %d %d %ud", c->at.x, c->at.y, c->atb, c->atms)){
+		c->moved = 0;
+		c->toldb = c->atb;
+	}
+	/* a failure before what came after it */
+	if((n = c->pic.bad) != c->told.bad && tellf(c, Spicture, "e%ud", n))
+		c->told.bad = n;
+	if((n = c->pic.done) != c->told.done && tellf(c, Spicture, "r%ud", n))
+		c->told.done = n;
+	if((n = c->pic.shown) != c->told.shown && tellf(c, Spicture, "s%ud", n))
+		c->told.shown = n;
+}
+
+/* The pointer: a move waits for core_tell, and only the last counts; a button doesn't. */
+static void
+sockmouse(Conn *c, int x, int y, int b, uint ms)
+{
+	Rectangle r;
+
+	r = c->c.mouserect;
+	if(x < r.min.x) x = r.min.x;
+	if(x > r.max.x) x = r.max.x;
+	if(y < r.min.y) y = r.min.y;
+	if(y > r.max.y) y = r.max.y;
+	if(b != c->toldb || c->moved && b != c->atb)
+		core_tell(c);	/* where it was before */
+	c->at = Pt(x, y);
+	c->atb = b;
+	c->atms = ms;
+	c->moved = 1;
+	if(b != c->toldb)
+		core_tell(c);
+}
+
+/* kbd's message for r, which is what kputc has: a rune, or a key's state. */
+static int
+sockkey(Client *cl, int r)
+{
+	Conn *c;
+	char s[UTFmax + 2];
+	int i, n, t;
+	Rune u;
+
+	c = (Conn*)cl;
+	core_tell(c);
+	u = r & 0xFFFFFF;
+	switch(t = r & ~0xFFFFFF){
+	case 0:
+		s[0] = 'c';
+		n = 1 + runetochar(s+1, &u);
+		s[n++] = 0;
+		tosock(c, Sevent, s, n);
+		return 1;
+	case Keydown:
+		if(c->npkeys < nelem(c->pkeys))
+			c->pkeys[c->npkeys++] = u;
+		break;
+	case Keyup:
+		for(i = 0; i < c->npkeys && c->pkeys[i] != u; i++)
+			;
+		if(i == c->npkeys)	/* it went down in another window */
+			return 1;
+		memmove(c->pkeys+i, c->pkeys+i+1, (--c->npkeys-i)*sizeof c->pkeys[0]);
+		break;
+	default:
+		if(c->npkeys == 0)
+			return 1;
+		c->npkeys = 0;
+	}
+	if(!tellkeys(c, t == Keydown ? 'k' : 'K'))
+		c->keysold = 1;
+	return 1;
+}
+
+static void
+sockclose(Conn *c)
+{
+	if(!c->hassock)
+		return;
+	c->hassock = 0;
+	c->c.kbdto = nil;
+	close(c->sock[Sevent]);
+	close(c->sock[Spicture]);
+	c->npkeys = 0;
+	if(c->sockawake){
+		if(c->win)
+			unwatch(c->win);
+		c->awake = c->sockawake = 0;
+	}
+	if(c->hascursor)
+		core_setcursor(c, nil);
+}
+
+/* The descriptors are Go's: we take copies. */
+static char*
+sockopen(Conn *c, int ev, int pic)
+{
+	sockclose(c);
+	gfx_putkey(&c->c, Keynone);	/* kbd says no more of those that are down */
+	if((c->sock[Sevent] = fcntl(ev, F_DUPFD_CLOEXEC, 0)) < 0)
+		return reply("!no socket");
+	if((c->sock[Spicture] = fcntl(pic, F_DUPFD_CLOEXEC, 0)) < 0){
+		close(c->sock[Sevent]);
+		return reply("!no socket");
+	}
+	c->hassock = 1;
+	c->sockfull = 0;
+	c->npkeys = c->keysold = c->moved = c->toldb = c->atb = 0;
+	memset(&c->pic, 0, sizeof c->pic);
+	memset(&c->told, 0, sizeof c->told);
+	c->c.kbdto = sockkey;
+	core_tell(c);
+	return reply("");
+}
+
+static char *shm(Win*, int, int, char**);
+static char *setpixels(Conn*, int, int, int, int);
+
+static int
+hexcursor(Conn *c, char *s)
+{
+	uchar b[72];
+	Cursor cur;
+
+	if(strlen(s) != 2*sizeof b || dec16(b, sizeof b, s, 2*sizeof b) != sizeof b)
+		return -1;
+	cur.offset.x = (int)(b[0] | b[1]<<8 | b[2]<<16 | (uint)b[3]<<24);
+	cur.offset.y = (int)(b[4] | b[5]<<8 | b[6]<<16 | (uint)b[7]<<24);
+	memmove(cur.clr, b+8, 32);
+	memmove(cur.set, b+40, 32);
+	core_setcursor(c, &cur);
+	return 0;
+}
+
+/* What it says beside its pictures. Nothing answers these. */
+static void
+eventcmd(Conn *c, char *s)
+{
+	char *f[4];
+	int nf;
+
+	if(strncmp(s, "label ", 6) == 0){
+		core_setlabel(c, s+6);
+		return;
+	}
+	nf = tokenize(s, f, nelem(f));
+	if(nf == 1 && strcmp(f[0], "cursor") == 0)
+		core_setcursor(c, nil);
+	else if(nf == 2 && strcmp(f[0], "cursor") == 0)
+		hexcursor(c, f[1]);
+	else if(nf == 3 && strcmp(f[0], "warp") == 0){
+		core_tell(c);
+		if(top(c->win) == c)
+			core_warp(c->win, Pt(atoi(f[1]), atoi(f[2])));
+		core_tell(c);	/* a record of its own */
+	}else if(nf == 2 && (strcmp(f[0], "alpha") == 0 || strcmp(f[0], "awake") == 0)){
+		if(f[0][1] == 'w')
+			c->sockawake = atoi(f[1]) != 0;
+		free(shm(c->win, c->keys, nf, f));
+	}
+}
+
+/* Pictures. Each message has a number, from 1 on: the answers name it. */
+static void
+picturecmd(Conn *c, char *s, int *fd, int nfd)
+{
+	Dmabuf d;
+	char *r, *f[16];
+	int i, nf, show;
+
+	c->pic.n++;
+	nf = tokenize(s, f, nelem(f));
+	r = nil;
+	show = nf > 1 && strcmp(f[0], "show") == 0;
+	if(show && (nf == 2 || nf == 5) && nfd == 0)
+		r = shm(c->win, c->keys, nf, f);
+	else if(nf == 4 && nfd == 1 && strcmp(f[0], "buf") == 0)
+		r = setpixels(c, fd[0], atoi(f[1]), atoi(f[2]), atoi(f[3]));
+	else if(nf == 1 && strcmp(f[0], "drop") == 0){
+		shmdrop(c);
+		r = reply("");
+	}else if(nf == 1 && strcmp(f[0], "sync") == 0){
+		c->pic.shown = c->pic.n;	/* it wrote window, say: nothing to wait for */
+		r = reply("");
+	}else if(nf == 7+2*nfd && nfd > 0 && strcmp(f[0], "dmabuf") == 0 && atoi(f[6]) == nfd){
+		memset(&d, 0, sizeof d);
+		d.w = atoi(f[2]);
+		d.h = atoi(f[3]);
+		d.format = strtoul(f[4], nil, 0);
+		d.mod = strtoull(f[5], nil, 0);
+		d.n = nfd;
+		for(i = 0; i < nfd; i++){
+			d.fd[i] = fd[i];
+			d.off[i] = strtoul(f[7+2*i], nil, 0);
+			d.stride[i] = strtoul(f[8+2*i], nil, 0);
+		}
+		r = setdmabuf(c, atoi(f[1]), &d);
+	}
+	if(r == nil || r[0] == '!')
+		c->pic.bad = c->pic.n;
+	else{
+		if(show)
+			c->pic.seq = c->pic.n;
+		if(!show || nf == 5)	/* it waits for these */
+			c->pic.done = c->pic.n;
+	}
+	free(r);
+}
+
+/* The next message on socket i. 0: none, -1: it is closed. */
+static int
+sockread(Conn *c, int i)
+{
+	union { struct cmsghdr h; char b[CMSG_SPACE(4*sizeof(int))]; } ctl;
+	struct cmsghdr *h;
+	struct msghdr m;
+	struct iovec v;
+	char s[1024];
+	int n, j, nfd, fd[4];
+
+	v.iov_base = s;
+	v.iov_len = sizeof s - 1;
+	memset(&m, 0, sizeof m);
+	m.msg_iov = &v;
+	m.msg_iovlen = 1;
+	m.msg_control = &ctl;
+	m.msg_controllen = sizeof ctl;
+	n = recvmsg(c->sock[i], &m, MSG_DONTWAIT|MSG_CMSG_CLOEXEC);
+	if(n < 0 && (errno == EAGAIN || errno == EINTR))
+		return 0;
+	if(n <= 0)
+		return -1;
+	nfd = 0;
+	for(h = CMSG_FIRSTHDR(&m); h != nil; h = CMSG_NXTHDR(&m, h))
+		if(h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_RIGHTS && nfd == 0){
+			nfd = (h->cmsg_len - CMSG_LEN(0))/sizeof(int);
+			memmove(fd, CMSG_DATA(h), nfd*sizeof(int));
+		}
+	s[n] = 0;
+	if(i == Sevent)
+		eventcmd(c, s);
+	else
+		picturecmd(c, s, fd, nfd);
+	for(j = 0; j < nfd; j++)
+		close(fd[j]);
+	return 1;
+}
+
+void
+core_sock(Conn *c)
+{
+	int i, n, r;
+
+	c->sockfull = 0;	/* if it still is, we'll hear */
+	for(i = 0; i < 2; i++){		/* events' first: alpha, before the picture it is for */
+		r = 0;
+		for(n = 0; n < 64 && c->hassock && c->win && (r = sockread(c, i)) > 0; n++)
+			;
+		if(r < 0)
+			sockclose(c);
+	}
+	core_tell(c);
+}
+
+/* fd, a memfd of w by h pixels, is what show shows. */
+static char*
+setpixels(Conn *c, int fd, int w, int h, int stride)
+{
+	uint32_t *p;
+	size_t len;
+
+	p = ext_map(fd, w, h, stride, &len);
+	if(p == nil)
+		return reply("!bad buffer (want: a memfd sealed against shrinking, big enough)");
+	shmdrop(c);
+	c->shm = p;
+	c->shmlen = len;
+	c->shmw = w;
+	c->shmh = h;
+	c->shmstride = stride;
+	return reply("");
+}
+
+/*
  * shm N SESSION ...: size | buf FD w h stride | show [x0 y0 x1 y1] | drop
- *	| dmabuf (above) | show SLOT | awake 0|1 | alpha 0|1
+ *	| dmabuf (above) | show SLOT | awake 0|1 | alpha 0|1 | sock FD FD
  * The pixels are copied during show, so the program may draw again as soon
  * as it is answered, and the window keeps its picture without it.
  */
@@ -3481,8 +3866,6 @@ shm(Win *w, int session, int nf, char **f)
 	Conn *c;
 	Memimage *m;
 	Rectangle r;
-	uint32_t *p;
-	size_t len;
 	int i, y;
 
 	c = nil;
@@ -3494,6 +3877,8 @@ shm(Win *w, int session, int nf, char **f)
 	if(nf == 1 && strcmp(f[0], "size") == 0)
 		return reply("%d %d", Dx(m->r), Dy(m->r));
 	if(nf == 1 && strcmp(f[0], "drop") == 0){
+		core_sock(c);	/* its last words */
+		sockclose(c);
 		shmdrop(c);
 		return reply("");
 	}
@@ -3511,6 +3896,8 @@ shm(Win *w, int session, int nf, char **f)
 		damagewin(w->r);
 		return reply("");
 	}
+	if(nf == 3 && strcmp(f[0], "sock") == 0)
+		return sockopen(c, atoi(f[1]), atoi(f[2]));
 	if(nf >= 7 && strcmp(f[0], "dmabuf") == 0)
 		return dmabuf(c, nf, f);
 	if(nf == 2 && strcmp(f[0], "show") == 0){
@@ -3526,18 +3913,8 @@ shm(Win *w, int session, int nf, char **f)
 		c->shmwait = 1;
 		return reply("%ud", ++c->shmseq);
 	}
-	if(nf == 5 && strcmp(f[0], "buf") == 0){
-		p = ext_map(atoi(f[1]), atoi(f[2]), atoi(f[3]), atoi(f[4]), &len);
-		if(p == nil)
-			return reply("!bad buffer (want: a memfd sealed against shrinking, big enough)");
-		shmdrop(c);
-		c->shm = p;
-		c->shmlen = len;
-		c->shmw = atoi(f[2]);
-		c->shmh = atoi(f[3]);
-		c->shmstride = atoi(f[4]);
-		return reply("");
-	}
+	if(nf == 5 && strcmp(f[0], "buf") == 0)
+		return setpixels(c, atoi(f[1]), atoi(f[2]), atoi(f[3]), atoi(f[4]));
 	if((nf == 1 || nf == 5) && strcmp(f[0], "show") == 0){
 		if(c->shm == nil)
 			return reply("!no buffer");
@@ -4257,7 +4634,10 @@ tomouse(Win *w, Point p, int b, uint ms)
 	if(w == nil || (c = top(w)) == nil || c->c.screenimage == nil)
 		return;
 	cr = content(w);
-	gfx_mousetrack(&c->c, p.x - cr.min.x, p.y - cr.min.y, b, ms);
+	if(c->hassock)
+		sockmouse(c, p.x - cr.min.x, p.y - cr.min.y, b, ms);
+	else
+		gfx_mousetrack(&c->c, p.x - cr.min.x, p.y - cr.min.y, b, ms);
 }
 
 /*
@@ -5924,6 +6304,8 @@ core_request(const char *req)
 		out = reply("%11d %11d %11d %11d %s %s ", w->r.min.x, w->r.min.y,
 			w->r.max.x, w->r.max.y, w == (w->p ? kbdpanel() : cur) ? "current" : "notcurrent",
 			w->hidden ? "hidden" : "visible");
+	else if(strcmp(f[0], "size") == 0 && nf == 2)
+		out = reply("%d %d", Dx(content(w)), Dy(content(w)));
 	else if(strcmp(f[0], "label") == 0 && nf == 2)
 		out = reply("%s", w->label);
 	else if(strcmp(f[0], "setlabel") == 0 && nf >= 2){

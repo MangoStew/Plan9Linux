@@ -11,7 +11,9 @@
  *	}
  *
  * Functions that can fail return -1 or NULL, and errno says why. Use a
- * window from one thread at a time.
+ * window from one thread at a time; but one may have what is about pictures
+ * (p9win_pixels to p9win_vsync), or p9win_cursor and p9win_warp, while another
+ * has events and the rest, unless it is paced.
  */
 #ifndef P9WIN_H
 #define P9WIN_H
@@ -27,7 +29,9 @@ enum {	/* P9event.type */
 	P9text,		/* rune was typed; after its P9key, if it has one */
 	P9focus,	/* down: 1 the keyboard is ours, 0 it isn't */
 	P9gone,		/* the window was deleted: end */
-	P9scale		/* p9win_scale may have changed */
+	P9scale,	/* scale: how large things are to be; first, or changed */
+	P9frame,	/* after p9win_pace: what was shown is on the screen */
+	P9lost		/* after p9win_pace: a show failed, or there are no more P9frames */
 };
 
 enum {	/* buttons */
@@ -54,11 +58,16 @@ struct P9event {
 	int down;
 	int mods;	/* held now */
 	int repeat;	/* P9text: the key is being held */
+	double scale;	/* P9scale: what p9win_scale would say */
 };
 
 int	p9win_here(void);	/* 1 if this program is in a p9wm window */
 int	p9win_new(void);	/* 1 if p9win_open(1) can make one, also where there is none to be in */
 P9win*	p9win_open(int another);	/* 0: the window we are in; 1: a new one */
+/* p9win_open(1) in a thread of its own: sized(arg, w, h) is called as soon as
+ * the size is known, or not at all. If it isn't that any more once the window is
+ * open, a P9resize comes. */
+P9win*	p9win_opensized(void (*sized)(void*, int, int), void *arg);
 void	p9win_close(P9win*);
 int	p9win_fd(P9win*);	/* readable when there are events */
 int	p9win_event(P9win*, P9event*);	/* 1, or 0: none now */
@@ -82,6 +91,9 @@ int	p9win_dmabuf(P9win*, int slot, int w, int h, uint32_t format, uint64_t modif
 int	p9win_showbuf(P9win*, int slot);
 /* Wait until what was shown is on the screen: at most 0.1 s. */
 int	p9win_vsync(P9win*);
+/* Don't wait: from now on a P9frame says it, for the last thing shown. For a window that is hidden it
+ * comes when the window shows. -1: not here, so use p9win_vsync. */
+int	p9win_pace(P9win*);
 
 void	p9win_title(P9win*, const char*);
 void	p9win_full(P9win*, int on);
@@ -98,6 +110,7 @@ void	p9win_warp(P9win*, int x, int y);
 void	p9win_arrow(P9win*);	/* the usual cursor */
 /* A cursor of premultiplied ARGB, made 16 by 16 in black and white; NULL: none. */
 void	p9win_cursor(P9win*, const uint32_t *argb, int w, int h, int hotx, int hoty);
+void	p9win_setcursor(P9win*, const uint8_t *c);	/* one as /wm/cursor has it: 72 bytes */
 
 int	p9win_outputs(int (*r)[4], int max);	/* monitors: x0 y0 x1 y1 */
 char*	p9win_getsnarf(void);	/* the clipboard; free it */

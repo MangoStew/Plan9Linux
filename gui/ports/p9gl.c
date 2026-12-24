@@ -1,13 +1,21 @@
 /* p9gl.h says what this is. MIT licence. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include "p9gl.h"
 
+#ifndef EGL_PLATFORM_GBM_KHR
+#define EGL_PLATFORM_GBM_KHR 0x31D7
+#endif
 #ifndef EGL_PLATFORM_SURFACELESS_MESA
 #define EGL_PLATFORM_SURFACELESS_MESA 0x31DD
 #endif
@@ -25,7 +33,40 @@ enum {	/* from GL's headers, which programs have in many flavours */
 	Packrow = 0x0D02, Packskiprows = 0x0D03, Packskippix = 0x0D04, Packalign = 0x0D05
 };
 
+/*
+ * With libgbm, which comes with Mesa, a program draws in buffers that p9wm
+ * can show, and nothing is copied. It is loaded when it is there; this is all
+ * that is used of gbm.h.
+ */
+enum { Argb = 0x34325241, Rendering = 1<<2, Mapread = 1<<0, Maxbo = 4, Nheld = 2, Maxmod = 64 };
+#define Nomod 0xffffffffffffffULL	/* DRM_FORMAT_MOD_INVALID */
+typedef struct Bo Bo;
+typedef struct Bosurf Bosurf;
+static struct {
+	void *dev;
+	void *(*create)(int);
+	Bosurf *(*surface)(void*, uint32_t, uint32_t, uint32_t, uint32_t);
+	Bosurf *(*modsurface)(void*, uint32_t, uint32_t, uint32_t, const uint64_t*, unsigned, uint32_t);	/* or nil */
+	void (*rmsurface)(Bosurf*);
+	Bo *(*lock)(Bosurf*);
+	void (*release)(Bosurf*, Bo*);
+	int (*planes)(Bo*);
+	int (*fd)(Bo*, int);
+	uint32_t (*stride)(Bo*, int);
+	uint32_t (*offset)(Bo*, int);
+	uint64_t (*modifier)(Bo*);
+	void (*setdata)(Bo*, void*, void (*)(Bo*, void*));
+	void *(*map)(Bo*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t*, void**);
+	void (*unmap)(Bo*, void*);
+	EGLuint64KHR mod[Maxmod];	/* the layouts we can draw in */
+	int nmod;
+} gbm;
+
 struct P9gl {
+	Bosurf *bosurf;		/* what surf is, with gbm; and then: */
+	Bosurf *newbosurf;
+	Bo *bo[Maxbo];		/* p9wm's slots */
+	Bo *held[Nheld];	/* shown last, oldest first: not to be drawn in */
 	EGLContext ctx;
 	EGLSurface surf;
 	EGLConfig conf;
@@ -98,6 +139,74 @@ p9gl_proc(const char *name)
 	return (P9glproc)eglGetProcAddress(name);
 }
 
+/* The first GPU there is, as for EGL without a platform. $P9GL=blit: not so. */
+static int
+gbminit(void)
+{
+	static const struct { const char *name; void *to; } f[] = {
+		{ "gbm_create_device", &gbm.create },
+		{ "gbm_surface_create", &gbm.surface },
+		{ "gbm_surface_destroy", &gbm.rmsurface },
+		{ "gbm_surface_lock_front_buffer", &gbm.lock },
+		{ "gbm_surface_release_buffer", &gbm.release },
+		{ "gbm_bo_get_plane_count", &gbm.planes },
+		{ "gbm_bo_get_fd_for_plane", &gbm.fd },
+		{ "gbm_bo_get_stride_for_plane", &gbm.stride },
+		{ "gbm_bo_get_offset", &gbm.offset },
+		{ "gbm_bo_get_modifier", &gbm.modifier },
+		{ "gbm_bo_set_user_data", &gbm.setdata },
+		{ "gbm_bo_map", &gbm.map },
+		{ "gbm_bo_unmap", &gbm.unmap },
+	};
+	const char *e;
+	char path[32];
+	void *lib, *p;
+	unsigned i;
+	int fd;
+
+	if((e = getenv("P9GL")) != NULL && *e)
+		return -1;
+	if(!hasword(eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS), "EGL_KHR_platform_gbm")
+	|| (lib = dlopen("libgbm.so.1", RTLD_NOW|RTLD_LOCAL)) == NULL)
+		return -1;
+	for(i = 0; i < sizeof f/sizeof f[0]; i++){
+		if((p = dlsym(lib, f[i].name)) == NULL)
+			return -1;
+		memcpy(f[i].to, &p, sizeof p);
+	}
+	p = dlsym(lib, "gbm_surface_create_with_modifiers2");
+	memcpy(&gbm.modsurface, &p, sizeof p);
+	fd = -1;
+	for(i = 128; i < 136 && fd < 0; i++){
+		snprintf(path, sizeof path, "/dev/dri/renderD%u", i);
+		fd = open(path, O_RDWR|O_CLOEXEC);
+	}
+	if(fd < 0)
+		return -1;
+	if((gbm.dev = gbm.create(fd)) == NULL){
+		close(fd);
+		return -1;
+	}
+	return 0;
+}
+
+/* The layouts there are for our buffers. Ones that can only be read are not for us. */
+static void
+modifiers(void)
+{
+	PFNEGLQUERYDMABUFMODIFIERSEXTPROC qmods;
+	EGLBoolean ext[Maxmod];
+	EGLint i, n;
+
+	qmods = (PFNEGLQUERYDMABUFMODIFIERSEXTPROC)eglGetProcAddress("eglQueryDmaBufModifiersEXT");
+	if(qmods == NULL || !p9gl_ext("EGL_EXT_image_dma_buf_import_modifiers")
+	|| !qmods(dpy, Argb, Maxmod, gbm.mod, ext, &n))
+		return;
+	for(i = 0; i < n; i++)
+		if(!ext[i])
+			gbm.mod[gbm.nmod++] = gbm.mod[i];
+}
+
 static int
 init(void)
 {
@@ -106,6 +215,15 @@ init(void)
 	if(dpy != EGL_NO_DISPLAY)
 		return 0;
 	get = (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
+	if(get && gbminit() == 0){
+		dpy = get(EGL_PLATFORM_GBM_KHR, gbm.dev, NULL);
+		if(dpy != EGL_NO_DISPLAY && eglInitialize(dpy, NULL, NULL)){
+			modifiers();
+			return 0;
+		}
+		dpy = EGL_NO_DISPLAY;
+		gbm.dev = NULL;
+	}
 	if(get && hasword(eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS), "EGL_MESA_platform_surfaceless"))
 		dpy = get(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
 	if(dpy == EGL_NO_DISPLAY)
@@ -174,6 +292,23 @@ newsurface(P9gl *g, int w, int h)
 {
 	EGLSurface s;
 
+	if(gbm.dev){
+		/* Say which layouts, as for Wayland: the best is chosen, and Mesa (26.3, Intel)
+		 * gives a wrong modifier for a large buffer that was made without */
+		if(gbm.modsurface && gbm.nmod > 0
+		&& (g->newbosurf = gbm.modsurface(gbm.dev, w, h, Argb, gbm.mod, gbm.nmod, Rendering)) != NULL){
+			s = eglCreateWindowSurface(dpy, g->conf, (EGLNativeWindowType)g->newbosurf, NULL);
+			if(s != EGL_NO_SURFACE)
+				return s;
+			gbm.rmsurface(g->newbosurf);
+		}
+		if((g->newbosurf = gbm.surface(gbm.dev, w, h, Argb, Rendering)) == NULL)
+			return EGL_NO_SURFACE;
+		s = eglCreateWindowSurface(dpy, g->conf, (EGLNativeWindowType)g->newbosurf, NULL);
+		if(s == EGL_NO_SURFACE)
+			gbm.rmsurface(g->newbosurf);
+		return s;
+	}
 	s = surface(g, w, h);
 	if(s == EGL_NO_SURFACE && g->srgb){	/* as with Mesa: none off screen */
 		g->srgb = 0;
@@ -188,7 +323,10 @@ p9gl_open(const P9glconf *c, P9gl *share, int w, int h)
 	P9gl *g;
 	EGLint a[16], nconf;
 	const char *e;
-	const EGLint want[] = {
+	EGLConfig conf[64];
+	EGLint id;
+	int i;
+	EGLint want[] = {
 		EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
 		EGL_RENDERABLE_TYPE, c->es ? EGL_OPENGL_ES2_BIT : EGL_OPENGL_BIT,
 		EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
@@ -198,13 +336,25 @@ p9gl_open(const P9glconf *c, P9gl *share, int w, int h)
 
 	if(init() < 0 || (g = calloc(1, sizeof *g)) == NULL)
 		return NULL;
+	if(gbm.dev)
+		want[1] = EGL_WINDOW_BIT;
 	g->es = c->es;
 	g->major = c->major;
 	g->nogpu = (e = getenv("P9GL")) != NULL && strcmp(e, "readback") == 0;
 	g->srgb = c->srgb && p9gl_ext("EGL_KHR_gl_colorspace");
 	eglBindAPI(c->es ? EGL_OPENGL_ES_API : EGL_OPENGL_API);
-	if(!eglChooseConfig(dpy, want, &g->conf, 1, &nconf) || nconf < 1)
+	if(!eglChooseConfig(dpy, want, conf, 64, &nconf) || nconf < 1)
 		goto bad;
+	g->conf = conf[0];
+	if(gbm.dev){		/* it has to be the buffers' format */
+		for(i = 0; i < nconf; i++)
+			if(eglGetConfigAttrib(dpy, conf[i], EGL_NATIVE_VISUAL_ID, &id) && id == Argb)
+				break;
+		if(i == nconf)
+			goto bad;
+		g->conf = conf[i];
+		g->srgb = 0;
+	}
 	n = 0;
 	a[n++] = EGL_CONTEXT_MAJOR_VERSION;
 	a[n++] = c->major;
@@ -346,6 +496,118 @@ showslot(P9gl *g, P9win *w)
 	return 0;
 }
 
+static void
+forget(Bo *b, void *a)
+{
+	P9gl *g;
+	int i;
+
+	g = a;
+	for(i = 0; i < Maxbo; i++)
+		if(g->bo[i] == b)
+			g->bo[i] = NULL;
+}
+
+/* Has p9wm a slot for b? Give it one if not. */
+static int
+boslot(P9gl *g, P9win *w, Bo *b)
+{
+	int i, j, n, r, fd[4], off[4], stride[4];
+	uint64_t mod;
+
+	for(i = 0; i < Maxbo; i++)
+		if(g->bo[i] == b)
+			return i;
+	for(i = 0; i < Maxbo && g->bo[i]; i++)
+		;
+	n = gbm.planes(b);
+	mod = gbm.modifier(b);
+	for(j = 0; j < gbm.nmod && gbm.mod[j] != mod; j++)
+		;
+	if(gbm.nmod > 0 && j == gbm.nmod)	/* not true: the kernel knows the layout */
+		mod = Nomod;
+	if(i == Maxbo || n < 1 || n > 4)
+		return -1;
+	r = 0;
+	for(j = 0; j < n; j++){
+		if((fd[j] = gbm.fd(b, j)) < 0)
+			r = -1;
+		off[j] = gbm.offset(b, j);
+		stride[j] = gbm.stride(b, j);
+	}
+	if(r == 0)
+		r = p9win_dmabuf(w, i, g->w, g->h, Argb, mod, n, fd, off, stride);
+	for(j = 0; j < n; j++)
+		if(fd[j] >= 0)
+			close(fd[j]);
+	if(r < 0)
+		return -1;
+	g->bo[i] = b;
+	gbm.setdata(b, g, forget);
+	return i;
+}
+
+/* p9wm won't take b: put it in the window's memory. */
+static int
+copybo(P9gl *g, P9win *w, Bo *b)
+{
+	uint32_t *pix, from;
+	uint8_t *s;
+	void *m;
+	int y, stride;
+
+	m = NULL;
+	if((pix = p9win_pixels(w, g->w, g->h, &stride)) == NULL
+	|| (s = gbm.map(b, 0, 0, g->w, g->h, Mapread, &from, &m)) == NULL)
+		return -1;
+	for(y = 0; y < g->h; y++)
+		memcpy((uint8_t*)pix + (size_t)y*stride, s + (size_t)y*from, (size_t)4*g->w);
+	gbm.unmap(b, m);
+	return p9win_show(w, 0, 0, g->w, g->h);
+}
+
+/* The frame is a buffer already. */
+static int
+showbo(P9gl *g, P9win *w)
+{
+	Bo *b;
+	int i, r;
+
+	if(g->win != w){
+		memset(g->bo, 0, sizeof g->bo);
+		g->win = w;
+	}
+	if(!eglSwapBuffers(dpy, g->surf) || (b = gbm.lock(g->bosurf)) == NULL)
+		return -1;
+	r = 0;
+	if((i = boslot(g, w, b)) < 0 || p9win_showbuf(w, i) < 0){
+		g->nogpu = 1;
+		r = copybo(g, w, b);
+	}
+	if(g->held[0])
+		gbm.release(g->bosurf, g->held[0]);
+	memmove(g->held, g->held+1, sizeof g->held - sizeof g->held[0]);
+	g->held[Nheld-1] = b;
+	return r;
+}
+
+/* EGL has let go of the surface. */
+static void
+rmbosurf(P9gl *g)
+{
+	int i;
+
+	if(g->bosurf == NULL)
+		return;
+	for(i = 0; i < Nheld; i++)
+		if(g->held[i])
+			gbm.release(g->bosurf, g->held[i]);
+	memset(g->held, 0, sizeof g->held);
+	gbm.rmsurface(g->bosurf);
+	memset(g->bo, 0, sizeof g->bo);
+	g->bosurf = NULL;
+}
+
 void
 p9gl_close(P9gl *g)
 {
@@ -366,6 +628,7 @@ p9gl_close(P9gl *g)
 	if(eglGetCurrentContext() == g->ctx)
 		p9gl_current(NULL);
 	eglDestroySurface(dpy, g->surf);
+	rmbosurf(g);
 	eglDestroyContext(dpy, g->ctx);
 	free(g->back);
 	free(g);
@@ -404,7 +667,9 @@ p9gl_size(P9gl *g, int w, int h)
 		if(eglGetCurrentContext() == g->ctx)
 			p9gl_current(g);
 		eglDestroySurface(dpy, old);
+		rmbosurf(g);
 	}
+	g->bosurf = g->newbosurf;
 	return 0;
 }
 
@@ -442,10 +707,19 @@ readback(P9gl *g, P9win *w)
 	return p9win_show(w, 0, 0, g->w, g->h);
 }
 
+void
+p9gl_nogpu(P9gl *g)
+{
+	g->nogpu = 1;	/* p9gl_close frees the slots */
+}
+
 int
 p9gl_show(P9gl *g, P9win *w, int vsync)
 {
-	if(g->nogpu || showslot(g, w) < 0){
+	if(g->bosurf && !g->nogpu){
+		if(showbo(g, w) < 0)
+			return -1;
+	}else if(g->nogpu || showslot(g, w) < 0){
 		if(!g->nogpu)	/* not here, or not any more */
 			freeslots(g);
 		g->nogpu = 1;

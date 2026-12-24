@@ -208,7 +208,7 @@ wm_event(void)
 	return s;
 }
 
-enum { Maxfd = 256 };
+enum { Maxfd = 768+64 };
 
 int
 wm_main(const char *bname, int w, int h, const char *drawname, const char *arg)
@@ -249,6 +249,7 @@ wm_main(const char *bname, int w, int h, const char *drawname, const char *arg)
 
 	while(!core_quitting()){
 		policy_pump();
+		draw_tell();
 		core_frame();
 		core_extflush();
 		backend->flush();

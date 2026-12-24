@@ -55,4 +55,33 @@ def detect_if_wayland_ok() -> bool:
     if glfw_module == 'x11' and opts.linux_display_server == 'auto' and in_p9wm():
         glfw_module = 'p9'"
 fi
+# glfwRequestWaylandFrameEvent is there in the wayland and p9 modules only
+if ! grep -q glfwRequestWaylandFrameEvent kitty/state.c; then
+	# p9wm says when a picture is on the screen, as Wayland does: nothing blocks for it
+	swap kitty/state.c '    if (global_state.is_wayland) global_state.has_render_frames = true;' '    if (global_state.is_wayland || glfwRequestWaylandFrameEvent) global_state.has_render_frames = true;'
+	swap kitty/child-monitor.c '            if (!global_state.is_wayland || (monotonic() - w->viewport_resized_at) > s_double_to_monotonic_t(1)) {' '            if (!(global_state.is_wayland || glfwRequestWaylandFrameEvent) || (monotonic() - w->viewport_resized_at) > s_double_to_monotonic_t(1)) {'
+	# the scale is known without a window made for it; and one that is to be seen may open at once
+	swap kitty/glfw.c '    glfwWindowHint(GLFW_VISIBLE, window_state != WINDOW_HIDDEN && global_state.is_wayland);' '    glfwWindowHint(GLFW_VISIBLE, window_state != WINDOW_HIDDEN && (global_state.is_wayland || glfwRequestWaylandFrameEvent));'
+	swap kitty/glfw.c '        temp_window = glfwCreateWindow(640, 480, "temp", NULL, common_context, NULL);' '        if (!glfwRequestWaylandFrameEvent) temp_window = glfwCreateWindow(640, 480, "temp", NULL, common_context, NULL);'
+	swap kitty/glfw.c '        if (temp_window == NULL) glfw_failure;' '        if (temp_window == NULL && !glfwRequestWaylandFrameEvent) glfw_failure;'
+fi
+# One thread takes keys, reads what programs print, and draws. It read all that a program had printed, up to 1 MB and
+# a second or half of it on a slow machine, before it did the rest. Now a window has a few ms of each turn.
+if ! grep -q PARSE_SLICE kitty/vt-parser.c; then
+	after kitty/vt-parser.c '#define BUF_SZ (1024u*1024u)' '#define PARSE_SLICE ms_to_monotonic_t(4ll)
+#define PARSE_CHUNK 4096u'
+	swap kitty/vt-parser.h '    bool input_read, write_space_created, has_pending_input;' '    bool input_read, write_space_created, has_pending_input, has_more;'
+	swap kitty/vt-parser.c '        const bool sentinel_found = utf8_decode_to_esc(&self->utf8_decoder, self->buf + self->read.pos, self->read.sz - self->read.pos);' '        const bool sentinel_found = utf8_decode_to_esc(&self->utf8_decoder, self->buf + self->read.pos, MIN(PARSE_CHUNK, self->read.sz - self->read.pos));'
+	swap kitty/vt-parser.c '    } while (self->read.pos < self->read.sz);' '    } while (false);    // run_worker goes on, if there is time'
+	swap kitty/vt-parser.c '                self->read.consumed = 0;' '                const monotonic_t until = monotonic() + PARSE_SLICE;'
+	swap kitty/vt-parser.c '                } while (self->read.pos < self->read.sz);' '                } while (self->read.pos < self->read.sz && (flush || monotonic() < until));
+                pd->has_more = self->read.pos < self->read.sz;'
+	swap kitty/vt-parser.c '                self->new_input_at = 0;' '                if (!pd->has_more) self->new_input_at = 0;'
+	# moving the rest to the front each time would cost more than the reading
+	swap kitty/vt-parser.c '                if (self->read.consumed) {' '                if (self->read.consumed && (!pd->has_more || self->read.consumed >= BUF_SZ / 2)) {'
+	swap kitty/vt-parser.c '                    if (self->read.sz) memmove(self->buf, self->buf + self->read.consumed, self->read.sz);' '                    if (self->read.sz) memmove(self->buf, self->buf + self->read.consumed, self->read.sz);
+                    self->read.consumed = 0;'
+	swap kitty/child-monitor.c '    } else if (pd.has_pending_input) set_maximum_wait(OPT(input_delay) - pd.time_since_new_input);' '    } else if (pd.has_pending_input) set_maximum_wait(OPT(input_delay) - pd.time_since_new_input);
+    if (pd.has_more) set_maximum_wait(0);'
+fi
 cp "$here/p9_platform.h" "$here/p9_window.c" "$here/../p9win.c" "$here/../p9win.h" "$here/../p9gl.c" "$here/../p9gl.h" glfw/
