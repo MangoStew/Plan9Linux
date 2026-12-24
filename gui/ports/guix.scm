@@ -1,6 +1,6 @@
 ;; Programs ported to p9wm windows (gui/ports/, doc/PORTING.org).
 ;;   guix build -f gui/ports/guix.scm     mpv and kitty; prints their directories
-;; Outside p9wm they work as they always did. foot, emacs and others that are
+;; Outside p9wm they work as they always did. emacs and others that are
 ;; too tied to Wayland run as they are, under p9way (../../guix.scm has it).
 (use-modules (guix packages)
              (guix gexp)

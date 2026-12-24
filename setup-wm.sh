@@ -83,7 +83,7 @@ ask() {	# ask QUESTION y|n: the second is what return means
 # need, but missing in some releases) and those of each part. An empty one: this
 # distribution has no such package.
 package_names() {
-	fam= need= nice= terminal="foot" x= lock= seatd=seatd elogind= compiler=gcc
+	fam= need= nice= terminal="kitty" x= lock= seatd=seatd elogind= compiler=gcc
 	xfce="xfce4-session xfce4-panel xfce4-settings xfce4-appfinder xfce4-notifyd xfce4-terminal adwaita-icon-theme"
 	case $like in
 	*" debian "*|*" ubuntu "*)
@@ -147,7 +147,7 @@ package_names() {
 		need="base-devel git perl pkgconf pixman lua54 libdrm mesa libglvnd seatd libinput libxkbcommon
 			wayland wayland-protocols linux-uapi-headers"
 		nice="ttf-dejavu" lock=pam
-		xfce=;;
+		xfce= terminal=;;	# no kitty there: 9term
 	esac
 	# a compiler, unless there is one already, or $CC names one
 	if [ -z "${CC:-}" ] && ! have cc && ! have clang && ! have gcc; then need="$compiler $need"; fi
@@ -229,7 +229,7 @@ questions() {
 	if [ -z "$asked" ] && [ -z "$yes" ]; then
 		step "What do you want with p9wm?"
 		parts=
-		! ask "A terminal (foot)?" y || parts="$parts terminal"
+		! ask "A terminal (kitty)?" y || parts="$parts terminal"
 		no_x || ! ask "X programs (Xwayland)?" y || parts="$parts x"
 		! ask "A screen lock, with your password (PAM)?" y || parts="$parts lock"
 		! ask "The XFCE desktop (starts with p9xfce)?" n || parts="$parts xfce"
@@ -383,7 +383,7 @@ build() {
 	if wants lock; then
 		sh gui/session/p9auth/build.sh out/p9auth || die "no screen lock: it needs PAM's development files. Or leave out the part lock"
 	fi
-	sed "s|@PLAN9@|$plan9|; s|@FOOT@|/usr|; s|@WLBIN@|/usr/bin|" gui/session/p9run >out/p9run
+	sed "s|@PLAN9@|$plan9|; s|@KITTY@||; s|@WLBIN@|/usr/bin|" gui/session/p9run >out/p9run
 }
 
 # ---- root ----
@@ -515,7 +515,7 @@ if [ -n "$prebuilt" ]; then
 	done
 	[ -x out/p9auth ] || ! wants lock || die "--prebuilt: no out/p9auth; build it, or leave out the part lock"
 	find_plan9 || die "--prebuilt: no plan9port here; set PLAN9 or build without --prebuilt"
-	sed "s|@PLAN9@|$plan9|; s|@FOOT@|/usr|; s|@WLBIN@|/usr/bin|" gui/session/p9run >out/p9run
+	sed "s|@PLAN9@|$plan9|; s|@KITTY@||; s|@WLBIN@|/usr/bin|" gui/session/p9run >out/p9run
 else build
 fi
 if [ $mode = build ]; then say "Built in out/"; exit; fi

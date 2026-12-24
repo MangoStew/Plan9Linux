@@ -38,7 +38,7 @@ var (
 	points  = flag.Float64("fontsize", 16, "in pixels")
 	width   = flag.Int("width", 560, "in pixels")
 	lines   = flag.Int("lines", 10, "how many to show")
-	term    = flag.String("terminal", "foot", "the `command` that runs another in a terminal")
+	term    = flag.String("terminal", "kitty", "the `command` that runs another in a terminal")
 	bg      = flag.String("bg", "1b1916d8", "`colour` of the background: RRGGBB or RRGGBBAA")
 	fg      = flag.String("fg", "e8e4d0", "of the text")
 	dim     = flag.String("dim", "948a7b", "of what matters less")

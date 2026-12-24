@@ -82,6 +82,11 @@ X
 	check "mount: win/"       grep -q '^wins .*5' $T/m.5
 	check "mount: event"      grep -q '^geom 5 60 70 260 170' $T/m.5
 	check "mount: errors"     grep -qx refused $T/m.5
+	printf '#!/bin/sh\ncat /wm/winid >%s/mcp.out 2>&1\nsleep 600\n' "$T" >"$T/nsprog"; chmod +x "$T/nsprog"
+	call() { printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"%s","arguments":%s}}\n' "$1" "$2"; }
+	{ call start '{"ns":true,"wayland":false,"term":"'$T/nsprog'"}'; call ctl '{"command":"new"}'
+	  waitfor "[ -s $T/mcp.out ]"; call log '{}'; } | bin/p9mcp >"$T/mcp.log"
+	check "p9mcp: start with ns has /wm" t "grep -qx '[0-9 ]*' $T/mcp.out || { cat $T/mcp.out $T/mcp.log; false; }"
 	[ $fail = 0 ] || cat "$T/m.5"
 else
 	echo "SKIP mount checks: no access to $P9MOUNTD (see the top of this script)"

@@ -209,16 +209,34 @@ func (tb *LTable) RawSetString(key string, value LValue) {
 	}
 
 	if value == LNil {
-		// TODO tb.keys and tb.k2i should also be removed
-		delete(tb.strdict, key)
+		delete(tb.strdict, key) // of keys and k2i: see forget
 	} else {
 		tb.strdict[key] = value
 		lkey := LString(key)
 		if _, ok := tb.k2i[lkey]; !ok {
+			tb.forget()
 			tb.k2i[lkey] = len(tb.keys)
 			tb.keys = append(tb.keys, lkey)
 		}
 	}
+}
+
+// forget drops the keys without a value, once they are most of them. Plan9Linux
+// added this: a table whose keys come and go grew for ever. Only before a new
+// key, so a traversal can clear what it is at, as Lua allows.
+func (tb *LTable) forget() {
+	if len(tb.keys) < 32 || len(tb.keys) < 2*(len(tb.dict)+len(tb.strdict)) {
+		return
+	}
+	keys := make([]LValue, 0, len(tb.dict)+len(tb.strdict))
+	k2i := make(map[LValue]int, cap(keys))
+	for _, k := range tb.keys {
+		if tb.RawGetH(k) != LNil {
+			k2i[k] = len(keys)
+			keys = append(keys, k)
+		}
+	}
+	tb.keys, tb.k2i = keys, k2i
 }
 
 // RawSetH sets a given LValue to a given index without the __newindex metamethod.
@@ -236,11 +254,11 @@ func (tb *LTable) RawSetH(key LValue, value LValue) {
 	}
 
 	if value == LNil {
-		// TODO tb.keys and tb.k2i should also be removed
 		delete(tb.dict, key)
 	} else {
 		tb.dict[key] = value
 		if _, ok := tb.k2i[key]; !ok {
+			tb.forget()
 			tb.k2i[key] = len(tb.keys)
 			tb.keys = append(tb.keys, key)
 		}
@@ -377,7 +395,11 @@ func (tb *LTable) Next(key LValue) (LValue, LValue) {
 		}
 	}
 
-	for i := tb.k2i[key] + 1; i < len(tb.keys); i++ {
+	at, ok := tb.k2i[key]
+	if !ok { // cleared, and then forgotten: end, don't begin again
+		return LNil, LNil
+	}
+	for i := at + 1; i < len(tb.keys); i++ {
 		key := tb.keys[i]
 		if v := tb.RawGetH(key); v != LNil {
 			return key, v

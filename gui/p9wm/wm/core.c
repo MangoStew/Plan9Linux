@@ -78,6 +78,9 @@ struct Ext {
 				 * it follows the pointer, on top; no input */
 	Point	off;		/* 2: its corner, from there */
 	int	awake;		/* it is watched: not idle while it shows */
+	int	ntake;		/* overlay: it takes the mouse everywhere (-1), or in these */
+	Blurred	blur;
+	Rectangle *take;	/* from its corner */
 };
 
 /* A bar, a wallpaper, a menu: a window that isn't in wins, so the policy
@@ -120,6 +123,8 @@ struct Win {
 	Point	slide;		/* and by how much */
 	Rectangle seen;		/* where the last frame had it */
 	Rectangle before;	/* r, before that */
+	Blurred	blur;		/* what is behind it */
+	uint	sized;		/* when it changed size, if its program may still be drawing for that */
 };
 
 /* rio's user-interface states */
@@ -210,6 +215,8 @@ static struct {
 	Rectangle out;		/* outline being shown, if Dx>0 */
 	Rectangle r0;		/* Moving, Bordering: the window's, at the start */
 	uint moved;		/* live: when it last changed */
+	int dragged;		/* the window whose geom /wm/event has still to hear, */
+	uint told;		/* and when it last did */
 	int edge;		/* Bordering: which edges move (1 left 2 right 4 top 8 bottom) */
 	int ref;		/* policy callback waiting for the gesture, 0 none */
 	int box;		/* sweep: box cursor (resize) instead of the cross */
@@ -257,11 +264,13 @@ static int extcw = -1, extch, extchx, extchy;	/* extcw -1: the arrow, 0: hidden 
 static void shmdrop(Conn*);
 static void damagewin(Rectangle);
 static void animate(void);
-static Rectangle blurgrow(Rectangle);
+static Rectangle blurgrow(Rectangle, int);
+static void changed(void*, Rectangle);
 static void moved(Win*, int);
 static void ghost(Win*);
 static void bufunuse(Buf*);
 static void dmadrop(Conn*);
+static void dmaold(Conn*, Buf*);
 static int barhidden(Ext*);
 static int panelthere(Win*);
 static Win *panelat(Point);
@@ -325,6 +334,8 @@ static Output *curout(void);
 static int timesof(Output*);
 static void newcontent(Win*);
 static void reshape(Win*, Rectangle);
+enum { Late = 1500 };	/* ms: a program that hasn't drawn at a new size by then won't */
+static Win *winid(int);
 
 /* Finish the pending gesture: tell the policy (result nil = cancelled). */
 static void
@@ -471,15 +482,23 @@ xrgb(Memimage *c)
 	return *wordaddr(c, ZP);
 }
 
+/* r changed, but nothing under who (a Win or an Ext; nil: perhaps there too). */
 static void
-damage(Rectangle r)
+damageover(void *who, Rectangle r)
 {
 	if(back == nil || !rectclip(&r, back->r))
 		return;
+	changed(who, r);
 	if(Dx(dirty) <= 0)
 		dirty = r;
 	else
 		combinerect(&dirty, r);
+}
+
+static void
+damage(Rectangle r)
+{
+	damageover(nil, r);
 }
 
 static void
@@ -552,7 +571,7 @@ blitconn(Point o, Rectangle clip, Conn *c, int op)
 	m = c->c.screenimage;
 	if(ongpu && c->dcur && c->dcur->tex){
 		if(op == PIXMAN_OP_SRC && (c->dcur->w < Dx(m->r) || c->dcur->h < Dy(m->r)))
-			fill(rectaddpt(m->r, o), clip, white);
+			fill(rectaddpt(m->r, o), clip, black);
 		gpu_draw(c->dcur->tex, o.x, o.y, clip.min.x, clip.min.y, clip.max.x, clip.max.y, op == PIXMAN_OP_OVER);
 	}else if(ongpu)
 		blittex(o, clip, &c->tex, &c->stale, wordaddr(m, m->r.min), Dx(m->r), Dy(m->r),
@@ -1030,6 +1049,20 @@ noghosts(void)
 	}
 }
 
+/* Whether w's picture doesn't fill it. */
+static int
+smaller(Win *w)
+{
+	Conn *c;
+	Rectangle r;
+
+	r = content(w);
+	if(w->ext)
+		return w->ext->pw < Dx(r) || w->ext->ph < Dy(r);
+	c = top(w);
+	return c && c->dcur && (c->dcur->w < Dx(r) || c->dcur->h < Dy(r));
+}
+
 /* A new frame: have it draw what moves. */
 static void
 animate(void)
@@ -1040,6 +1073,12 @@ animate(void)
 	Ghost *g, **l;
 
 	fxnow = wm_msec();
+	for(i = 0; i < nwin; i++)
+		if(wins[i]->sized && (int)(fxnow - wins[i]->sized) >= Late){
+			wins[i]->sized = 0;
+			if(smaller(wins[i]) && !wins[i]->hidden)
+				damageover(wins[i], content(wins[i]));
+		}
 	if(!animated()){
 		for(i = 0; (w = anywin(i)) != nil; i++)
 			if(w->anim){
@@ -1061,6 +1100,8 @@ animate(void)
 		if(ease(w->anim0) >= 1){
 			w->anim = 0;
 			damagewin(w->r);
+			if(w->hidden)
+				gpu_blurfree(&w->blur);
 		}
 	}
 	for(l = &ghosts; (g = *l) != nil; ){
@@ -1077,15 +1118,23 @@ animate(void)
 int
 core_animwait(void)
 {
-	int i;
+	int i, t, wait;
 	Win *w;
 
 	if(ghosts)
 		return 8;
-	for(i = 0; (w = anywin(i)) != nil; i++)
+	wait = -1;
+	for(i = 0; (w = anywin(i)) != nil; i++){
 		if(w->anim)
 			return 8;
-	return -1;
+		if(w->sized){
+			t = Late - (int)(wm_msec() - w->sized);
+			t = max(t, 1);
+			if(wait < 0 || t < wait)
+				wait = t;
+		}
+	}
+	return wait;
 }
 
 /* Bring p9wl's picture up to date on the GPU, if it is one; else nil. */
@@ -1207,44 +1256,152 @@ overblurs(Ext *e)
 		&& !barhidden(e) && seethrough(e);
 }
 
-/* What must be drawn again if r is: a blur needs all that is under it. */
+static Shape
+shape(Rectangle r, double rad, double alpha)
+{
+	Shape s;
+
+	s.x0 = r.min.x; s.y0 = r.min.y;
+	s.x1 = r.max.x; s.y1 = r.max.y;
+	s.rad = rad;
+	s.alpha = alpha;
+	return s;
+}
+
+/* All that can have a blur, as render draws them, bottom to top. */
+typedef struct Layer Layer;
+struct Layer {
+	void	*who;
+	Blurred	*k;
+	Rectangle r, box;	/* where it is; where its blur is */
+	int	blurs;
+};
+
+static int
+layers(Layer **lp)
+{
+	static Layer *l;
+	static int max;
+	int i, n, pass;
+	double a;
+	Win *w;
+	Ext *e;
+
+	if(max < npanel + nwin + next){
+		max = npanel + nwin + next + 16;
+		l = realloc(l, max*sizeof l[0]);
+	}
+	n = 0;
+	for(pass = Lback; pass <= Lover; pass++){
+		for(i = 0; i < npanel; i++)
+			if((w = panels[i])->p->layer == pass){
+				l[n] = (Layer){ w, &w->blur, view(w, &a), ZR, panelblurs(w) };
+				l[n].box = l[n].r;
+				n++;
+			}
+		if(pass == Lbottom)
+			for(i = 0; i < nwin; i++){
+				w = wins[i];
+				l[n] = (Layer){ w, &w->blur, view(w, &a), ZR, winblurs(w) };
+				l[n].box = insetrect(l[n].r, Bw);
+				n++;
+			}
+		if(pass == Ltop)
+			for(i = 0; i < next; i++)
+				if((e = exts[i])->w == nil && !e->under){
+					l[n] = (Layer){ e, &e->blur, overrect(e), ZR, overblurs(e) };
+					l[n].box = l[n].r;
+					n++;
+				}
+	}
+	*lp = l;
+	return n;
+}
+
+/* r changed, in who or under it (nil: anywhere): the blurs over it aren't
+ * right now, nor those over these. */
+static void
+changed(void *who, Rectangle r)
+{
+	Layer *l;
+	int i, n;
+
+	if(style.blur == 0 || !gpu_up())
+		return;
+	n = layers(&l);
+	i = 0;
+	if(who){
+		for(; i < n && l[i].who != who; i++)
+			;
+		i = i < n ? i+1 : 0;	/* not there: below all, or unknown */
+	}
+	for(; i < n; i++)
+		if(rectXrect(insetrect(l[i].r, -gpu_blurreach(style.blur)), r)){
+			l[i].k->ok = l[i].k->seen = 0;
+			l[i].k->again = 1;
+			if(l[i].blurs)
+				combinerect(&r, l[i].r);
+		}
+}
+
+static void
+changedall(void)
+{
+	int i;
+	Win *w;
+
+	for(i = 0; (w = anywin(i)) != nil; i++){
+		w->blur.ok = w->blur.seen = 0;
+		w->blur.again = 1;
+	}
+	for(i = 0; i < next; i++){
+		exts[i]->blur.ok = exts[i]->blur.seen = 0;
+		exts[i]->blur.again = 1;
+	}
+}
+
+/* What must be drawn again if r is. For a frame: a blur that changed did so
+ * everywhere, in each of the backend's buffers. To paint one: a blur that
+ * isn't kept needs all that is under it. */
 static Rectangle
-blurgrow(Rectangle r)
+blurgrow(Rectangle r, int painting)
 {
 	Rectangle b, was;
-	int i;
-	double a;
+	Layer *l;
+	Shape s;
+	int i, n;
 
 	if(style.blur == 0 || Dx(r) <= 0 || !gpu_up() || !gpu_effects())
 		return r;
+	n = layers(&l);
 	do{
 		was = r;
-		for(i = 0; i < nwin + next + npanel; i++){
-			if(i >= nwin + next){
-				if(!panelblurs(panels[i-nwin-next]))
+		for(i = 0; i < n; i++){
+			if(painting){
+				s = shape(l[i].box, 0, 1);
+				if(!l[i].blurs || gpu_blurkept(l[i].k, &s, style.blur))
 					continue;
-				b = view(panels[i-nwin-next], &a);
-			}else if(i < nwin){
-				if(!winblurs(wins[i]))
-					continue;
-				b = view(wins[i], &a);
-			}else{
-				if(!overblurs(exts[i-nwin]))
-					continue;
-				b = overrect(exts[i-nwin]);
-			}
-			b = insetrect(b, -gpu_blurreach(style.blur));
+			}else if((!l[i].blurs || !l[i].k->again) && l[i].blurs == l[i].k->was)
+				continue;
+			b = insetrect(l[i].r, -gpu_blurreach(style.blur));
 			if(rectclip(&b, back->r) && Dx(b) > 0 && Dy(b) > 0 && rectXrect(b, r))
 				combinerect(&r, b);
 		}
 	}while(!eqrect(was, r));
+	if(!painting)
+		for(i = 0; i < n; i++){
+			l[i].k->again = 0;
+			l[i].k->was = l[i].blurs;
+		}
 	return r;
 }
 
-/* p9wl's picture at o, scaled by kx ky, in the shape s. */
+/* p9wl's picture at x y, scaled by kx ky, in the shape s; all: of which it
+ * leaves nothing out. */
 static void
-fxext(double x, double y, double kx, double ky, Ext *e, const Shape *s, int opaque, const int *clip)
+fxext(double x, double y, double kx, double ky, Ext *e, const Shape *s, int opaque, const int *clip, int all)
 {
+	void (*shaped)(Tex*, const double*, const double*, const Shape*, int, const int*);
 	double dst[4], src[4];
 	int i;
 	Part *p;
@@ -1256,7 +1413,8 @@ fxext(double x, double y, double kx, double ky, Ext *e, const Shape *s, int opaq
 		dst[2] = e->pw*kx; dst[3] = e->ph*ky;
 		src[0] = src[1] = 0;
 		src[2] = e->pw; src[3] = e->ph;
-		gpu_shaped(e->own.tex, dst, src, s, opaque, clip);
+		shaped = all ? gpu_shapedall : gpu_shaped;
+		shaped(e->own.tex, dst, src, s, opaque, clip);
 	}
 	for(i = 0; i < e->npart; i++){
 		p = &e->part[i];
@@ -1272,20 +1430,9 @@ fxext(double x, double y, double kx, double ky, Ext *e, const Shape *s, int opaq
 		dst[2] = p->w*kx; dst[3] = p->h*ky;
 		src[0] = p->sx/256.; src[1] = p->sy/256.;
 		src[2] = p->sw/256.; src[3] = p->sh/256.;
-		gpu_shaped(b->tex, dst, src, s, opaque && i == 0, clip);
+		shaped = all && i == 0 ? gpu_shapedall : gpu_shaped;
+		shaped(b->tex, dst, src, s, opaque && i == 0, clip);
 	}
-}
-
-static Shape
-shape(Rectangle r, double rad, double alpha)
-{
-	Shape s;
-
-	s.x0 = r.min.x; s.y0 = r.min.y;
-	s.x1 = r.max.x; s.y1 = r.max.y;
-	s.rad = rad;
-	s.alpha = alpha;
-	return s;
 }
 
 static u32int
@@ -1301,6 +1448,7 @@ fxwin(Win *w, Rectangle clip)
 	Shape out, in;
 	double a, kx, ky, rad, dst[4], src[4];
 	int c[4], through, opaque, act, tw, th;
+	int lags;	/* its program hasn't drawn at this size yet: for a while its edges go on */
 	u32int *col;
 	Conn *cn;
 	Tex *t;
@@ -1326,7 +1474,7 @@ fxwin(Win *w, Rectangle clip)
 	opaque = !through;
 	if(winblurs(w)){
 		in.alpha = out.alpha;
-		gpu_blur(&in, style.blur, nil, 0, 0, c);
+		gpu_blur(&in, style.blur, nil, 0, 0, c, &w->blur);
 		in.alpha = a;
 	}
 	if(Bw > 0){
@@ -1335,15 +1483,18 @@ fxwin(Win *w, Rectangle clip)
 			col[1] ? col[1] : col[0] ? col[0] : argb(act ? titlecol : lighttitlecol), 0.6, 0.8, c);
 	}
 	/* while it changes size, its picture is stretched */
+	lags = 0;
 	kx = (double)Dx(cr)/Dx(content(w));
 	ky = (double)Dy(cr)/Dy(content(w));
 	if(w->ext){
 		if(w->anim == Amove && w->ext->pw && !eqpt(subpt(cr.max, cr.min), Pt(w->ext->pw, w->ext->ph))){
 			kx = (double)Dx(cr)/w->ext->pw;
 			ky = (double)Dy(cr)/w->ext->ph;
-		}else if(!through && (w->ext->pw < Dx(content(w)) || w->ext->ph < Dy(content(w))))
+		}else if(w->ext->pw && (w->ext->pw < Dx(content(w)) || w->ext->ph < Dy(content(w))))
+			lags = 1;
+		if((lags || w->ext->pw == 0) && !through)	/* if it isn't to go on, or has parts elsewhere */
 			gpu_ring(&in, 1e6, argb(black), argb(black), 0, 0, c);
-		fxext(cr.min.x, cr.min.y, kx, ky, w->ext, &in, opaque, c);
+		fxext(cr.min.x, cr.min.y, kx, ky, w->ext, &in, opaque, c, lags && w->sized);
 		return;
 	}
 	cn = top(w);
@@ -1354,12 +1505,16 @@ fxwin(Win *w, Rectangle clip)
 	t = conntex(cn, &tw, &th);
 	src[2] = tw;
 	src[3] = th;
-	if(tw < Dx(m->r) || th < Dy(m->r))
-		gpu_ring(&in, 1e6, argb(white), argb(white), 0, 0, c);
+	lags = tw < Dx(m->r) || th < Dy(m->r);
+	if(lags && !w->sized && !through)
+		gpu_ring(&in, 1e6, argb(black), argb(black), 0, 0, c);
+	lags = lags && w->sized;
 	src[0] = src[1] = 0;
 	dst[0] = cr.min.x; dst[1] = cr.min.y;
 	dst[2] = src[2]*kx; dst[3] = src[3]*ky;
-	if(t)
+	if(t && lags)
+		gpu_shapedall(t, dst, src, &in, opaque, c);
+	else if(t)
 		gpu_shaped(t, dst, src, &in, opaque, c);
 }
 
@@ -1417,7 +1572,7 @@ fxover(Ext *e, Rectangle clip)
 		return;
 	c[0] = clip.min.x; c[1] = clip.min.y; c[2] = clip.max.x; c[3] = clip.max.y;
 	s = shape(r, 0, 1);
-	gpu_blur(&s, style.blur, t, r.min.x, r.min.y, c);
+	gpu_blur(&s, style.blur, t, r.min.x, r.min.y, c, &e->blur);
 }
 
 static void
@@ -1444,7 +1599,7 @@ drawpanels(int layer, Rectangle clip, int fx)
 			c[0] = v.min.x; c[1] = v.min.y; c[2] = v.max.x; c[3] = v.max.y;
 			s = shape(r, 0, a);
 			if(panelblurs(w))
-				gpu_blur(&s, style.blur, t, r.min.x, r.min.y, c);
+				gpu_blur(&s, style.blur, t, r.min.x, r.min.y, c, &w->blur);
 			if(a < 1){
 				dst[0] = r.min.x; dst[1] = r.min.y;
 				src[0] = src[1] = 0;
@@ -1467,6 +1622,23 @@ plain(void)
 		&& style.active[0] == style.active[1] && style.inactive[0] == style.inactive[1];
 }
 
+/* e's picture's last corner, as an image of that colour: without effects it
+ * goes on with that where it is too small. */
+static Memimage*
+lastcolor(Ext *e)
+{
+	static Memimage *m;
+	Buf *b;
+
+	b = e->npart > 0 ? e->part[0].b : &e->own;
+	if(b->pix == nil || b->w <= 0 || b->h <= 0)
+		return black;
+	if(m == nil)
+		m = col(DBlack);
+	*wordaddr(m, ZP) = b->pix[(size_t)(b->h-1)*(b->stride/4) + b->w-1];
+	return m;
+}
+
 static void
 render(Rectangle r)
 {
@@ -1482,7 +1654,7 @@ render(Rectangle r)
 	}
 	fx = !plain() && fxon();
 	if(fx)
-		r = blurgrow(r);
+		r = blurgrow(r, 1);
 	fill(r, r, bgcol);
 	for(i = 0; i < next; i++)
 		if(exts[i]->w == nil && exts[i]->under == 1)
@@ -1504,7 +1676,7 @@ render(Rectangle r)
 		if(w->ext){
 			if(w->ext->pw < Dx(cr) || w->ext->ph < Dy(cr)
 			|| w->ext->npart > 0 && w->ext->part[0].b->tex == nil)
-				fill(cr, r, black);
+				fill(cr, r, w->sized ? lastcolor(w->ext) : black);
 			blitext(cr, r, w->ext, PIXMAN_OP_SRC);
 		}else if(c && c->c.screenimage)
 {
@@ -1686,7 +1858,10 @@ core_nogpu(void)
 	for(i = 0; i < next; i++){
 		tex_free(exts[i]->own.tex);
 		exts[i]->own.tex = nil;
+		gpu_blurfree(&exts[i]->blur);
 	}
+	for(i = 0; (w = anywin(i)) != nil; i++)
+		gpu_blurfree(&w->blur);
 	for(b = bufs; b; b = b->next){
 		tex_free(b->tex);
 		b->tex = nil;
@@ -1755,7 +1930,7 @@ core_frame(void)
 		return;
 	if(Dx(dirty) <= 0)
 		return;
-	r = blurgrow(dirty);
+	r = blurgrow(dirty, 0);
 	dirty = Rect(0, 0, 0, 0);
 	if(!gpu_up())
 		render(r);
@@ -1769,8 +1944,10 @@ core_frame(void)
 void
 core_damageall(void)
 {
-	if(back)
-		dirty = back->r;
+	if(back == nil)
+		return;
+	dirty = back->r;
+	changedall();
 }
 
 /* ---- outputs ---- */
@@ -2378,7 +2555,7 @@ core_outputs(const Output *no, int n)
 		if(wins[i]->full)
 			reshape(wins[i], insetrect(outrect(outof(wins[i])), -Bw));
 	outsdirty = 1;
-	dirty = back->r;
+	core_damageall();
 }
 
 void
@@ -2599,20 +2776,46 @@ defaultrect(int dx, int dy)
 }
 
 
+enum { Dragtell = 100 };	/* ms: each step of a drag would wake all who read /wm/event */
+
+/* The drag is over: say where the window is, if that wasn't said. */
+static void
+dragtold(void)
+{
+	Win *w;
+
+	w = ui.dragged ? winid(ui.dragged) : nil;
+	ui.dragged = 0;
+	if(w)
+		wm_emit("geom %d %d %d %d %d", w->id, w->r.min.x, w->r.min.y, w->r.max.x, w->r.max.y);
+}
+
 /* Move w to r, and give every client an image of the new content size. */
 static void
 reshape(Win *w, Rectangle r)
 {
 	int resized;
+	char s[100];
 
 	resized = Dx(r) != Dx(w->r) || Dy(r) != Dy(w->r);
 	damagewin(w->r);
 	moved(w, Amove);
 	w->r = r;
 	damagewin(r);
-	event("geom %d %d %d %d %d", w->id, r.min.x, r.min.y, r.max.x, r.max.y);
-	if(resized)
+	snprint(s, sizeof s, "geom %d %d %d %d %d", w->id, r.min.x, r.min.y, r.max.x, r.max.y);
+	if((ui.state == Moving || ui.state == Bordering) && ui.w == w && wm_msec() - ui.told < Dragtell)
+		ui.dragged = w->id;
+	else{
+		wm_emit("%s", s);
+		ui.told = wm_msec();
+		if(ui.dragged == w->id)
+			ui.dragged = 0;
+	}
+	policy_event(s);
+	if(resized){
+		w->sized = wm_msec() | 1;
 		newcontent(w);
+	}
 }
 
 static void
@@ -2800,6 +3003,8 @@ extfree(Ext *e)
 		}
 	partsfree(e->part, e->npart);
 	ownfree(e);
+	free(e->take);
+	gpu_blurfree(&e->blur);
 	if(extmouse == e->s)
 		extmouse = 0;
 	free(e);
@@ -2913,6 +3118,7 @@ delwin(Win *w)
 		w->ext->w = nil;
 		extfree(w->ext);
 	}
+	gpu_blurfree(&w->blur);
 	free(w->label);
 	free(w->p);
 	free(w);
@@ -2927,6 +3133,8 @@ hide(Win *w)
 	unwatch(w);
 	moved(w, Ahide);
 	w->hidden = 1;
+	if(!w->anim)
+		gpu_blurfree(&w->blur);
 	damagewin(w->r);
 	if(w->p){
 		placepanels(1);
@@ -3094,14 +3302,15 @@ core_flush(Conn *c, Rectangle r)
 		paneldrew(w);
 	if(c->dcur){		/* it draws in memory again */
 		c->dcur = nil;
+		dmaold(c, nil);
 		if(w)
-			damage(content(w));
+			damageover(w, content(w));
 	}
 	if(w == nil || c->hungup || w->hidden || top(w) != c)
 		return;
 	r = rectaddpt(r, content(w).min);
 	if(rectclip(&r, content(w)))
-		damage(r);
+		damageover(w, r);
 }
 
 void
@@ -3178,6 +3387,20 @@ dmafree(Conn *c, int i)
 	bufcheck(b);
 }
 
+/* b, still shown, has no slot any more; nil: nor is it shown. */
+static void
+dmaold(Conn *c, Buf *b)
+{
+	Buf *o;
+
+	o = c->dold;
+	c->dold = b;
+	if(o){
+		o->gone = 1;
+		bufcheck(o);
+	}
+}
+
 /* Its GPU buffers go; the picture stays, in memory. */
 static void
 dmadrop(Conn *c)
@@ -3195,6 +3418,8 @@ dmadrop(Conn *c)
 	}
 	for(i = 0; i < nelem(c->dma); i++)
 		dmafree(c, i);
+	c->dcur = nil;
+	dmaold(c, nil);
 }
 
 /* dmabuf SLOT w h format modifier n fd off stride ...: a buffer to show. */
@@ -3227,7 +3452,10 @@ dmabuf(Conn *c, int nf, char **f)
 		buffree(b);
 		return reply(gpu_up() ? "!the GPU can't read that buffer" : "!p9wm has no GPU");
 	}
-	dmafree(c, slot);
+	if(c->dcur && c->dcur == c->dma[slot])	/* no gap until it shows a new one */
+		dmaold(c, c->dcur);
+	else
+		dmafree(c, slot);
 	c->dma[slot] = b;
 	return reply("");
 }
@@ -3290,10 +3518,11 @@ shm(Win *w, int session, int nf, char **f)
 		if(i < 0 || i >= nelem(c->dma) || c->dma[i] == nil)
 			return reply("!no such buffer");
 		c->dcur = c->dma[i];
+		dmaold(c, nil);
 		if(w->p && top(w) == c)
 			paneldrew(w);
 		if(!w->hidden && top(w) == c)
-			damage(content(w));
+			damageover(w, content(w));
 		c->shmwait = 1;
 		return reply("%ud", ++c->shmseq);
 	}
@@ -3329,7 +3558,21 @@ shm(Win *w, int session, int nf, char **f)
 
 /* ---- p9wl's surfaces (ext.c) ---- */
 
-/* The topmost overlay at p; on a desktop also those below the windows, where
+static int
+takesat(Ext *e, Point p)
+{
+	int i;
+
+	if(e->ntake < 0)
+		return 1;
+	p = subpt(p, overrect(e).min);
+	for(i = 0; i < e->ntake; i++)
+		if(ptinrect(p, e->take[i]))
+			return 1;
+	return 0;
+}
+
+/* The topmost overlay at p that takes the mouse there; on a desktop also those below the windows, where
  * there is none. */
 static Ext*
 overat(Point p)
@@ -3340,7 +3583,7 @@ overat(Point p)
 	for(under = 0; under <= n; under++)
 		for(i = next-1; i >= 0; i--)
 			if(exts[i]->w == nil && exts[i]->under == under && exts[i]->pw && !barhidden(exts[i])
-			&& ptinrect(p, overrect(exts[i])))
+			&& ptinrect(p, overrect(exts[i])) && takesat(exts[i], p))
 				return exts[i];
 	return nil;
 }
@@ -3707,6 +3950,7 @@ addext(int s)
 
 	e = mallocz(sizeof *e, 1);
 	e->s = s;
+	e->ntake = -1;
 	exts = realloc(exts, (next+1)*sizeof exts[0]);
 	exts[next++] = e;
 	return e;
@@ -3748,6 +3992,27 @@ core_extover(int s, int x, int y, int w, int h, int kbd, int parent, int under)
 }
 
 void
+core_exttakes(int s, int n, const int *r)
+{
+	Ext *e;
+	Rectangle *t;
+	int i;
+
+	e = extof(s);
+	if(e == nil || e->w)
+		return;
+	t = nil;
+	if(n > 0 && (t = malloc(n*sizeof t[0])) == nil)
+		return;
+	for(i = 0; i < n; i++)
+		t[i] = Rect(r[4*i], r[4*i+1], r[4*i+2], r[4*i+3]);
+	free(e->take);
+	e->take = t;
+	e->ntake = n < 0 ? -1 : n;
+	updatecursor();
+}
+
+void
 core_extbuf(int s, uint32_t *pix, size_t len, int w, int h, int stride)
 {
 	Ext *e;
@@ -3767,7 +4032,7 @@ core_extbuf(int s, uint32_t *pix, size_t len, int w, int h, int stride)
 	e->own.h = e->ph = h;
 	e->own.stride = stride;
 	e->own.stale = Rect(0, 0, w, h);
-	damage(e->w ? content(e->w) : overrect(e));
+	damageover(e->w ? (void*)e->w : e, e->w ? content(e->w) : overrect(e));
 }
 
 static Buf*
@@ -3902,8 +4167,10 @@ core_extdamage(int s, int x0, int y0, int x1, int y1)
 		return;
 	c = e->w ? content(e->w) : overrect(e);
 	r = rectaddpt(Rect(x0, y0, x1, y1), c.min);
+	if(e->w && e->w->sized && smaller(e->w))
+		r = c;		/* an edge may go on */
 	if(rectclip(&r, c) && Dx(r) > 0 && Dy(r) > 0)
-		damage(r);
+		damageover(e->w ? (void*)e->w : e, r);
 }
 
 void
@@ -4080,6 +4347,7 @@ uicancel(void)
 		ext_send("drop 0");
 	if(ui.state != Idle && ui.state != Grab && ui.state != Panelgrab)
 		ui.state = (ui.b & 7) ? Swallow : Idle;
+	dragtold();
 	uidone(nil);
 }
 
@@ -4449,6 +4717,7 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 		ui.state = (b & 7) ? Swallow : Idle;
 		if(rectXrect(r, back->r))
 			dragto(r);
+		dragtold();
 		ui.w = nil;
 		break;
 
@@ -4467,6 +4736,7 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 		ui.state = (b & 7) ? Swallow : Idle;
 		if(goodrect(r))
 			dragto(r);
+		dragtold();
 		ui.w = nil;
 		break;
 	}

@@ -27,7 +27,9 @@ typedef struct _GLFWwindowP9 {
     P9gl *gl;
     id_type watch;
     int width, height;
-    bool resized, full, hidden, entered;
+    bool transparent;       // what is behind shows through
+    float scale;            // of its monitor
+    bool resized, rescaled, full, hidden, entered;
     int buttons, mods;
     double x, y;
     GLFWkeyevent key;       // the last key that went down ...
@@ -38,7 +40,7 @@ typedef struct _GLFWwindowP9 {
 typedef struct _GLFWmonitorP9 { int r[4]; } _GLFWmonitorP9;
 
 typedef struct _GLFWcursorP9 {
-    uint32_t *argb;         // NULL: a standard one
+    uint32_t *argb;         // NULL: the arrow
     int w, h, x, y;
 } _GLFWcursorP9;
 

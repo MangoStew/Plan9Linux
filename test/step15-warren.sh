@@ -41,6 +41,8 @@ p9msg do layout dwindle; p9msg rune 0x68 8
 p9msg rune 0xF011 8;	check "focus to the left"  status '"window":1,'
 p9msg rune 0xF012 9;	check "swap to the right"  is 2 '10 10 395 590'
 p9msg rune 0xF011 9;	check "and back"           is 1 '10 10 395 590'
+p9msg do view 2; p9msg do view 1
+check "a workspace keeps its focus" t "status '\"workspace\":1,' && status '\"window\":1,'"
 p9msg do send 4
 check "send away"                t "waitfor 'hidden 1' && status '\"windows\":[2,0,0,1,0,0,0,0,0]' && is 2 '10 10 395 590'"
 p9msg do view 4

@@ -2,9 +2,10 @@
  * kitty's GLFW in p9wm windows, by p9win and p9gl.
  * Part of Plan9Linux; doc/PORTING.org. MIT licence.
  *
- * The first window shown is the one kitty was started in, the others are
- * new ones (/wm/clone). kitty makes windows before it knows whether it will
- * show them, so a window has no P9win until then.
+ * The first window shown is the one kitty was started in, if any (a program
+ * that p9wm spawns has none), the others are new ones (/wm/clone).
+ * kitty makes windows before it knows whether it will show them, so a window
+ * has no P9win until then.
  */
 #define _GNU_SOURCE
 #define GLFW_LOOP_BACKEND p9
@@ -142,8 +143,20 @@ static void getsize(_GLFWwindow *w) {
     w->p9.resized = true;
 }
 
+static void getscale(_GLFWwindow *w) {
+    if (!w->p9.win) return;
+    const float k = (float)p9win_scale(w->p9.win);
+    if (k == w->p9.scale) return;
+    w->p9.scale = k;
+    w->p9.rescaled = true;
+}
+
 static void tellsizes(void) {
     for (_GLFWwindow *w = _glfw.windowListHead; w; w = w->next) {
+        if (w->p9.rescaled) {
+            w->p9.rescaled = false;
+            _glfwInputWindowContentScale(w, w->p9.scale, w->p9.scale);
+        }
         if (!w->p9.resized) continue;
         w->p9.resized = false;
         _glfwInputWindowSize(w, w->p9.width, w->p9.height);
@@ -164,6 +177,7 @@ static void onevents(int fd UNUSED, int events UNUSED, void *data) {
             case P9key: onkey(w, &e); break;
             case P9text: ontext(w, &e); break;
             case P9resize: getsize(w); break;
+            case P9scale: getscale(w); break;
             case P9focus:
                 if (w->p9.waiting) sendkey(w, GLFW_PRESS, NULL);
                 _glfwInputWindowFocus(w, e.down);
@@ -178,7 +192,7 @@ static void onevents(int fd UNUSED, int events UNUSED, void *data) {
 }
 
 static void handle(monotonic_t timeout) {
-    for (_GLFWwindow *w = _glfw.windowListHead; w; w = w->next) if (w->p9.resized) timeout = 0;
+    for (_GLFWwindow *w = _glfw.windowListHead; w; w = w->next) if (w->p9.resized || w->p9.rescaled) timeout = 0;
     pollForEvents(&_glfw.p9.eventLoopData, timeout, NULL);
     tellsizes();
     glfw_dbus_session_bus_dispatch();
@@ -222,6 +236,8 @@ int _glfwPlatformCreateWindow(_GLFWwindow *w, const _GLFWwndconfig *wnd, const _
     }
     w->p9.width = wnd->width;
     w->p9.height = wnd->height;
+    w->p9.transparent = fb->transparent;
+    w->p9.scale = (float)p9win_scale(NULL);     // until it is on a monitor
     if (ctx->client != GLFW_NO_API) {
         const P9glconf c = {
             .es = ctx->client == GLFW_OPENGL_ES_API, .major = ctx->major, .minor = ctx->minor,
@@ -257,14 +273,16 @@ void _glfwPlatformShowWindow(_GLFWwindow *w, bool move_to_active_screen UNUSED) 
         p9win_hide(w->p9.win, 0);
         return;
     }
-    w->p9.win = p9win_open(_glfw.p9.ownused);
+    w->p9.win = p9win_open(_glfw.p9.ownused || !p9win_here());
     if (!w->p9.win) {
         _glfwInputError(GLFW_PLATFORM_ERROR, "p9: no window: %s", strerror(errno));
         return;
     }
     _glfw.p9.ownused = true;    // for good: who started us is under it
     w->p9.watch = addWatch(&_glfw.p9.eventLoopData, "p9win", p9win_fd(w->p9.win), POLLIN, 1, onevents, (void *)(uintptr_t)w->id);
+    p9win_alpha(w->p9.win, w->p9.transparent);
     getsize(w);
+    getscale(w);
 }
 
 void _glfwPlatformHideWindow(_GLFWwindow *w) {
@@ -320,9 +338,10 @@ void _glfwPlatformGetWindowFrameSize(_GLFWwindow *w UNUSED, int *l, int *t, int 
     if (b) *b = 0;
 }
 
-void _glfwPlatformGetWindowContentScale(_GLFWwindow *w UNUSED, float *x, float *y) {
-    if (x) *x = 1;
-    if (y) *y = 1;
+void _glfwPlatformGetWindowContentScale(_GLFWwindow *w, float *x, float *y) {
+    const float k = w ? w->p9.scale : (float)p9win_scale(NULL);
+    if (x) *x = k;
+    if (y) *y = k;
 }
 
 monotonic_t _glfwPlatformGetDoubleClickInterval(_GLFWwindow *w UNUSED) { return ms_to_monotonic_t(500ll); }
@@ -346,7 +365,7 @@ void _glfwPlatformRequestWindowAttention(_GLFWwindow *w UNUSED) {}
 int _glfwPlatformWindowBell(_GLFWwindow *w UNUSED) { return false; }
 void _glfwPlatformSetWindowMonitor(_GLFWwindow *w UNUSED, _GLFWmonitor *m UNUSED, int x UNUSED, int y UNUSED, int wid UNUSED, int h UNUSED, int r UNUSED) {}
 int _glfwPlatformWindowOccluded(_GLFWwindow *w UNUSED) { return false; }
-int _glfwPlatformFramebufferTransparent(_GLFWwindow *w UNUSED) { return false; }
+int _glfwPlatformFramebufferTransparent(_GLFWwindow *w) { return w->p9.transparent; }
 float _glfwPlatformGetWindowOpacity(_GLFWwindow *w UNUSED) { return 1; }
 void _glfwPlatformSetWindowOpacity(_GLFWwindow *w UNUSED, float o UNUSED) {}
 void _glfwPlatformSetWindowResizable(_GLFWwindow *w UNUSED, bool on UNUSED) {}
@@ -402,7 +421,24 @@ int _glfwPlatformCreateCursor(_GLFWcursor *c, const GLFWimage *image, int x, int
     return true;
 }
 
-int _glfwPlatformCreateStandardCursor(_GLFWcursor *c UNUSED, GLFWCursorShape shape UNUSED) { return true; }
+// The arrow is p9wm's own; of the others only the one over text is drawn here.
+int _glfwPlatformCreateStandardCursor(_GLFWcursor *c, GLFWCursorShape shape) {
+    static const char *const beam[16] = {
+        "ooooooo", "o##o##o", "ooo#ooo", "  o#o", "  o#o", "  o#o", "  o#o", "  o#o",
+        "  o#o", "  o#o", "  o#o", "  o#o", "  o#o", "ooo#ooo", "o##o##o", "ooooooo",
+    };
+    if (shape != GLFW_TEXT_CURSOR) return true;
+    c->p9.argb = calloc(16 * 16, sizeof(uint32_t));
+    if (!c->p9.argb) return false;
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; beam[y][x]; x++)
+            if (beam[y][x] != ' ') c->p9.argb[16 * y + x] = beam[y][x] == '#' ? 0xFF000000 : 0xFFFFFFFF;
+    c->p9.w = c->p9.h = 16;
+    c->p9.x = 3;
+    c->p9.y = 8;
+    return true;
+}
+
 void _glfwPlatformDestroyCursor(_GLFWcursor *c) { free(c->p9.argb); c->p9.argb = NULL; }
 
 void _glfwPlatformSetCursor(_GLFWwindow *w, _GLFWcursor *c) {
@@ -520,8 +556,8 @@ int _glfwPlatformInit(bool *supports_window_occlusion) {
     int r[8][4];
 
     *supports_window_occlusion = false;
-    if (!p9win_here()) {
-        _glfwInputError(GLFW_PLATFORM_ERROR, "p9: not in a p9wm window");
+    if (!p9win_here() && !p9win_new()) {
+        _glfwInputError(GLFW_PLATFORM_ERROR, "p9: no p9wm here");
         return false;
     }
     _glfw.p9.nofd = eventfd(0, EFD_CLOEXEC);

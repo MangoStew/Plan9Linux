@@ -3,7 +3,7 @@
 # in windows of p9wm by their files. Needs p9mountd (see step5-wsys.sh):
 #   export P9D=/var/guix/profiles/per-user/$USER/p9/bin/p9d
 #   sg p9 -c "./dev.sh test/step13-ports.sh"		all, at the same time
-#   sg p9 -c "./dev.sh test/step13-ports.sh foot"	one of: foot emacs mpv kitty kittygpu
+#   sg p9 -c "./dev.sh test/step13-ports.sh p9way"	one of: p9way emacs mpv kitty kittygpu
 # The first run builds gui/ports/guix.scm: a few minutes.
 cd "$(dirname "$0")/.." || exit 1
 export P9MOUNTD=${P9MOUNTD:-/run/p9mountd.sock}
@@ -15,12 +15,12 @@ if [ $# != 1 ]; then
 	guix build -f gui/ports/guix.scm >/dev/null 2>&1 || echo "gui/ports/guix.scm doesn't build"
 	R=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 	trap 'rm -rf "$R"' EXIT
-	for i in foot emacs mpv kitty kittygpu; do
+	for i in p9way emacs mpv kitty kittygpu; do
 		{ sh test/step13-ports.sh $i >$R/$i 2>&1; echo $? >$R/$i.status; } &
 	done
 	wait
 	bad=0
-	for i in foot emacs mpv kitty kittygpu; do
+	for i in p9way emacs mpv kitty kittygpu; do
 		echo "== $i"; cat $R/$i
 		[ "$(cat $R/$i.status)" = 0 ] || bad=1
 	done
@@ -52,7 +52,8 @@ label() { waitfor "$W read win/$N/label | grep -q '$1'"; }
 
 ${P9D:-bin/p9d} -srv "$T/srv" 2>"$T/p9d.log" & D=$!
 waitfor '[ -S "$T/srv/p9d" ]'
-bin/p9wm -b headless -size 800x600 -init none -ns -term 'sleep 600' 2>"$T/log" & P=$!
+echo 'wm.bind("super-return", function() wm.spawn(os.getenv("T") .. "/spawned") end)' >$T/init.lua
+bin/p9wm -b headless -size 800x600 -init $T/init.lua -ns -term 'sleep 600' 2>"$T/log" & P=$!
 waitfor '[ -S "$T/srv/wsys" ]'
 
 # what a terminal should do; $1: the command that starts one
@@ -85,10 +86,10 @@ terminal() {
 }
 
 case $1 in
-foot)
-	f=$(guix build foot 2>/dev/null | pick | withbin foot)
-	[ -x "$f" ] || { echo "SKIP: no foot"; exit 0; }
-	f="p9way $f -c /dev/null -o colors-dark.background=112233"
+p9way)	# kitty again, made to use Wayland
+	k=$(guix build -f gui/ports/guix.scm 2>/dev/null | pick | withbin kitty)
+	[ -x "$k" ] || { echo "SKIP: no kitty from gui/ports/guix.scm"; exit 0; }
+	f="p9way $k --config NONE -o linux_display_server=wayland -o background=#112233 -o confirm_os_window_close=0 -o clipboard_control='write-clipboard read-clipboard'"
 	terminal "$f"
 	echo "- without shared memory, as over a network:"
 	export P9NOSHM=1; f="env P9NOSHM=1 $f"
@@ -99,7 +100,8 @@ foot)
 	check "p9way: the program's exit status" has "status 3"
 	echo delete | $W write win/$N/ctl	# p9wm keeps the window of a program that drew nothing
 	gone
-	run "p9way sh -c '${f#*p9way } sleep 60 & sleep 1; exec ${f#*p9way } sleep 61' 2>>$T/err"
+	g="$k --config NONE -o linux_display_server=wayland -o confirm_os_window_close=0"
+	run "p9way sh -c '$g sleep 60 & sleep 1; exec $g sleep 61' 2>>$T/err"
 	check "two windows"               waitfor '[ $(wins) = 2 ]'
 	M=$($W ls win | sort -n | tail -1)
 	echo delete | $W write win/$M/ctl
@@ -181,8 +183,7 @@ mpv)
 kitty|kittygpu)
 	k=$(guix build -f gui/ports/guix.scm 2>/dev/null | pick | withbin kitty)
 	[ -x "$k" ] || { echo "SKIP: no kitty from gui/ports/guix.scm"; exit 0; }
-	k="${KITTY:-$k} --config NONE -o background=#112233 -o confirm_os_window_close=0 -o clipboard_control='write-clipboard read-clipboard'"
-	K=$k; unset -f k; k() { c press $1; sleep 0.05; c release $1; }
+	k=${KITTY:-$k}; K="$k --config NONE -o background=#112233 -o confirm_os_window_close=0 -o clipboard_control='write-clipboard read-clipboard'"
 	terminal "$K"
 	if [ $1 = kittygpu ]; then
 		still="$K -o cursor_blink_interval=0 sh -c 'seq 30; exec sleep 60'"
@@ -210,9 +211,58 @@ kitty|kittygpu)
 	check "and back"                  waitfor '[ $(px 2 590) != 332211 ] && [ $(px 2 590) != 112233 ]'
 	echo delete | $W write win/$N/ctl
 	check "both closed: it ends"      gone
+	# the monitor's scale: fewer, larger letters in as many pixels; and it follows
+	size() { waitfor "[ \"\$(grep -a ^size $L | tail -n 1)\" $1 '$2' ]"; }
+	last() { grep -a ^size $L | tail -n 1; }
+	run "$K sh $PWD/test/ports-probe.sh $L 2>>$T/err"; has size; sleep 0.5; one=$(last)
+	O=$(p9msg -r scale | { read n _; echo $n; })
+	p9msg -w scale "$O 2"
+	check "scale 2: larger letters"   t "size != '$one' && [ \$(last | cut -d' ' -f3) -lt \$((\$(echo $one | cut -d' ' -f3)*2/3)) ]"
+	sleep 0.5; two=$(last)
+	echo delete | $W write win/$N/ctl; gone
+	run "$K sh $PWD/test/ports-probe.sh $L 2>>$T/err"; has size
+	check "started at 2: the same"    size = "$two"
+	p9msg -w scale "$O 1"
+	check "back to 1"                 size = "$one"
+	echo delete | $W write win/$N/ctl; gone
+	if [ $1 = kittygpu ]; then
+		# a larger window before the program has drawn in it: its old picture, and no white
+		run "$still 2>>$T/err"; shot >/dev/null
+		z=$(pgrep -f 'bin/kitty.*seq 30'); echo 'resize 100 100 500 400' | $W write win/$N/ctl; sleep 0.5
+		kill -STOP $z; echo 'resize 100 100 700 500' | $W write win/$N/ctl
+		check "larger: keeps its picture" waitfor '[ $(px 480 380) = 332211 ]'
+		check "larger: no white"          t '[ $(px 690 490) = 000000 ] && [ $(px 600 450) = 000000 ]'
+		kill -CONT $z
+		check "then it draws"             waitfor '[ $(px 690 490) = 332211 ]'
+		echo delete | $W write win/$N/ctl; gone
+		. ./cc.sh; $CC -w -o $T/slottest test/slottest.c gui/ports/p9win.c $($PKG_CONFIG --cflags --libs egl) -lpthread
+		run "$T/slottest"; label swapped; echo 'resize 100 100 690 490' | $W write win/$N/ctl; sleep 0.5
+		check "new buffers, none shown: the old picture" test "$(px 400 300)" = 0000ff
+		echo delete | $W write win/$N/ctl; gone
+		# half of 112233 on half of the background, 604020; bytes are b g r
+		near() { waitfor "( set -- \$(px $1 $2 | sed 's/../0x& /g'); [ \$((\$1-$3)) -ge -3 -a \$((\$1-$3)) -le 3 -a \$((\$2-$4)) -ge -3 -a \$((\$2-$4)) -le 3 -a \$((\$3-$5)) -ge -3 -a \$((\$3-$5)) -le 3 ] )"; }
+		echo 'wm.style{ alpha=true, background="604020" }' >>$T/init.lua; p9msg reload
+		for i in dmabuf readback; do
+			run "env P9GL=$i $K -o background_opacity=0.5 sleep 60 2>>$T/err"
+			check "see-through, $i"   near 690 490 41 49 56
+			echo delete | $W write win/$N/ctl; gone
+		done
+		run "$K sleep 60 2>>$T/err"
+		check "not asked for: opaque"     near 690 490 51 34 17
+		echo delete | $W write win/$N/ctl; gone
+	fi
+	# as warren starts it: with no window to be in; and closing doesn't ask
+	{ echo '#!/bin/sh'; echo "cd $PWD; exec env HOME=$T/home XDG_CONFIG_HOME=$T/home $k --config NONE -o background=#112233 sh -c 'echo wsysid \$wsysid >>$L; exec sleep 987' 2>>$T/err"; } >$T/spawned; chmod +x $T/spawned
+	: >$L; c rune 0xA 8
+	check "spawned: a window of its own" waitfor '[ $(wins) = 1 ]'
+	N=$($W ls win | sort -n | tail -1)
+	check "draws, without Wayland"    waitfor "$W read win/\$N/window | tail -c 4 | od -An -tx1 | grep -q '33 22 11\|11 22 33' && ! $W read win/$N/label | grep -q p9wl"
+	check "Plan 9 programs in it get their own" has "/new"
+	echo delete | $W write win/$N/ctl
+	check "closes without asking"     waitfor "[ \$(wins) = 0 ] && ! pgrep -f 'sleep 987'"
 	;;
 *)
-	echo "usage: step13-ports.sh [foot|emacs|mpv|kitty|kittygpu]"; exit 2;;
+	echo "usage: step13-ports.sh [p9way|emacs|mpv|kitty|kittygpu]"; exit 2;;
 esac
 c quit; wait $P; r=$?; P=
 check "quit"                      test $r = 0

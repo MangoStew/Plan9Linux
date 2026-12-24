@@ -5,7 +5,12 @@
 ;; cgo: p9d, p9mountd and p9 build with CGO_ENABLED=0 (static; p9mountd is a
 ;; root daemon). Only gui/p9wm uses cgo, to link its C core (DRM, EGL/GLES,
 ;; libinput, Lua) into Go; see README.md "Build".
-(specifications->manifest
+(define kitty-plan9	; warren's terminal, and a test client; with p9wm windows of its own
+  (cadr (load (string-append (dirname (current-filename)) "/gui/ports/guix.scm"))))
+
+(concatenate-manifests
+ (list (packages->manifest (list kitty-plan9))
+ (specifications->manifest
  (list "go@1.27"
        "plan9port"     ; 9p client, 9pfuse, rc: reference 9P2000 client for tests
        "util-linux"    ; unshare, nsenter, mount, findmnt
@@ -25,10 +30,9 @@
        "wayland"
        "wayland-protocols"
        "wlr-protocols" ; layer-shell, for other programs' launchers and bars
-       "foot"          ; Wayland terminal: warren's default, and a test client
        "xorg-server-xwayland" ; X11 apps on top of p9wl
        "coreutils"
        "findutils"
        "grep"
        "sed"
-       "bash"))
+       "bash"))))

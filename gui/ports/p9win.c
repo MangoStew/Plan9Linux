@@ -332,20 +332,35 @@ kbdthread(void *a)
 	return done(r);
 }
 
-/* /wm/event says whose the keyboard is. */
+/* The monitor, of n, that has r's middle; as p9wm sees it, else the first. */
+static int
+monof(int (*o)[4], int n, const int *r)
+{
+	int i, x, y;
+
+	x = (r[0]+r[2])/2;
+	y = (r[1]+r[3])/2;
+	for(i = n-1; i > 0; i--)
+		if(x >= o[i][0] && x < o[i][2] && y >= o[i][1] && y < o[i][3])
+			break;
+	return i > 0 ? i : 0;
+}
+
+/* /wm/event says whose the keyboard is, and when a window or a monitor changes. */
 static void*
 eventthread(void *a)
 {
 	Reader *r;
 	P9event e;
 	char b[8192], *l, *nl;
-	int n, id, was;
+	int n, id, was, o[8][4], no, g[4], mon, m;
 	ssize_t k;
 	struct pollfd p;
 
 	r = a;
 	n = 0;
-	was = -1;
+	was = mon = -1;
+	no = p9win_outputs(o, 8);
 	while((k = readsome(r->fd, b+n, sizeof b - n - 1)) > 0){
 		/* this file goes on without the window: is anyone reading us? */
 		p.fd = r->out;
@@ -355,12 +370,23 @@ eventthread(void *a)
 		n += k;
 		for(l = b; (nl = strchr(l, '\n')) != NULL; l = nl+1){
 			*nl = 0;
-			if(sscanf(l, "focus %d", &id) != 1 || (id == r->id) == was)
-				continue;
-			was = id == r->id;
 			memset(&e, 0, sizeof e);
-			e.type = P9focus;
-			e.down = was;
+			if(strncmp(l, "output ", 7) == 0){
+				no = p9win_outputs(o, 8);
+				mon = -1;
+				e.type = P9scale;
+			}else if(sscanf(l, "geom %d %d %d %d %d", &id, &g[0], &g[1], &g[2], &g[3]) == 5){
+				if(id != r->id || (m = monof(o, no, g)) == mon)
+					continue;
+				mon = m;
+				e.type = P9scale;
+			}else{
+				if(sscanf(l, "focus %d", &id) != 1 || (id == r->id) == was)
+					continue;
+				was = id == r->id;
+				e.type = P9focus;
+				e.down = was;
+			}
 			if(give(r, &e) < 0)
 				return done(r);
 		}
@@ -404,6 +430,15 @@ reader(void *(*f)(void*), int fd, int out, int id)
 }
 
 /* ---- windows ---- */
+
+int
+p9win_new(void)
+{
+	char path[512];
+
+	snprintf(path, sizeof path, "%s/clone", wmdir());
+	return access(path, F_OK) == 0;
+}
 
 int
 p9win_here(void)
@@ -750,7 +785,7 @@ p9win_title(P9win *w, const char *s)
 void
 p9win_full(P9win *w, int on)
 {
-	int r[4], o[8][4], cw, ch, bw, i, n, x, y;
+	int r[4], o[8][4], cw, ch, bw, i, n;
 
 	on = on != 0;
 	if(on == w->full)
@@ -767,17 +802,42 @@ p9win_full(P9win *w, int on)
 	}
 	if(rect(w, r) < 0 || p9win_size(w, &cw, &ch) < 0 || (n = p9win_outputs(o, 8)) <= 0)
 		return;
-	x = (r[0]+r[2])/2;
-	y = (r[1]+r[3])/2;
-	for(i = n-1; i > 0; i--)
-		if(x >= o[i][0] && x < o[i][2] && y >= o[i][1] && y < o[i][3])
-			break;
+	i = monof(o, n, r);
 	bw = (r[2]-r[0] - cw)/2;
 	memcpy(w->before, r, sizeof r);
 	if(resize(w, o[i][0]-bw, o[i][1]-bw, o[i][2]+bw, o[i][3]+bw) == 0){
 		ctl(w, "top");
 		w->full = 1;
 	}
+}
+
+void
+p9win_alpha(P9win *w, int on)
+{
+	if(w->shm >= 0)		/* an older p9wm refuses it */
+		writeall(w->shm, on ? "alpha 1" : "alpha 0", 7);
+}
+
+double
+p9win_scale(P9win *w)
+{
+	int o[8][4], r[4], i, n;
+	double k;
+	char *s, *l;
+
+	/* scale has a line for each in outputs, in the same order */
+	i = 0;
+	if(w && (n = p9win_outputs(o, 8)) > 1 && rect(w, r) == 0)
+		i = monof(o, n, r);
+	if((s = get(wmdir(), "scale")) == NULL)
+		return 1;
+	for(l = s; l && i > 0; i--)
+		if((l = strchr(l, '\n')) != NULL)
+			l++;
+	if(l == NULL || sscanf(l, "%*s %lf", &k) != 1 || !(k >= 0.5 && k <= 4))
+		k = 1;
+	free(s);
+	return k;
 }
 
 void

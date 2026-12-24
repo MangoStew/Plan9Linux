@@ -16,12 +16,12 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 | Per-window view of =/wm= (=p9wm -ns=, p9d relay) | done, mount tested as gunter; glenda reports errors (Open 2) |
 | Several monitors, hotplug, workspaces and layouts per monitor | done headless; KMS untried with two |
 | Each window as files: mouse, cons, consctl, kbd, cursor, draw/, window, winname; =/wm/screen=; attach =new= makes a window | done headless, on a kernel mount too; tty2 untried |
-| p9wl: Wayland programs under =p9wm -wl=; foot in warren; labels start with "p9wl" | done headless and nested; on tty2 icecat got no clicks: fixed headless only, tty2 untried |
+| p9wl: Wayland programs under =p9wm -wl=; kitty in warren without =-ns=; labels start with "p9wl" | done headless and nested; on tty2 icecat got no clicks: fixed headless only, tty2 untried |
 | p9mcp: an MCP server so Claude can see and drive p9wm | done; =.mcp.json= registers it |
 | =p9 import=, =p9d -listen= (dp9ik, TLS-PSK, exports): =/net=, =/wm=, files | done Linux to Linux, between two machines too (step 18); 9front untried |
 | =/wm/shm= (pictures in shared memory), SDL 3 and SDL 2 programs on it (=gui/ports/sdl/=), OpenGL without a copy in memory (read-back without a GPU) | done headless; tty2 untried |
 | GPU: compositing with GLES into scanout buffers, p9wl dmabufs without a copy, explicit sync, fullscreen buffers straight to the display; falls back to the CPU (=-gpu auto/on/off=) | done headless, and on the KMS code with faked commits (steps 11, 12); tty2 untried |
-| Wayland programs on =/wm= files: guide (=doc/PORTING.org=), mpv and kitty ports, =p9way= for the rest (foot, emacs), =/wm/clone= | done headless; tty2 untried |
+| Wayland programs on =/wm= files: guide (=doc/PORTING.org=), mpv and kitty ports, =p9way= for the rest (emacs), =/wm/clone= | done headless; tty2 untried |
 | Effects (=wm.style=), the warren window manager, =p9msg= | done headless (=test/step15-warren.sh=); tty2 untried |
 | Services: other programs' trees as =/wm/NAME= (=gui/p9wm/services.go=, =wmsrv/=): =p9settings= (colours, wallpaper), =p9notify= (=/wm/notify=); warren follows the settings, and starts p9session and p9settings under p9run | done headless (=test/step19-services.sh=, =step20-notify.sh=); settings on a kernel mount too; tty2 has run p9settings, looks unconfirmed; p9notify untried there |
 | Screen lock in p9wm's core, password by PAM (=gui/session/p9auth/p9auth.c=, =gui/p9wm/lock.go=); =p9session= (=/wm/session=): lock, log out, keeps programs running; =p9run= restarts a p9wm that dies locked | the user says the lock works on a laptop's own screen (2026-12-23); glenda's tty2 untried; a right password through the real =login= service untried |
@@ -39,7 +39,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 
 - [ ] 1. Try stage 2 on tty2 (needs you): warren is the default since
    2026-12-23. super-return
-   foot, super-p p9menu (type =9term= or =acme= for Plan 9 ones), super-j/k focus, super-1..9 workspaces,
+   kitty, super-p p9menu (type =9term= or =acme= for Plan 9 ones), super-j/k focus, super-1..9 workspaces,
    super-t/w/m/f layouts, super-shift-q quit; button 3 on the background: a menu.
 - [X] 1b. warren on tty2: the user says it works (2026-12-23).
 - [ ] 1f. warren with p9session and p9settings, on tty2 (needs you): =p9msg -w settings/colors accent=5891d5=,
@@ -51,15 +51,29 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 - [ ] 1e. The laptop's input, on tty2 (needs you). Headless only, tty2 untried; what =kms.c= asks of
    libinput no script covers. To try:
   - three fingers left and right: workspaces (too soon, or too late: =wm.input{ touchpad = { swipe = 120 } }=);
-  - two fingers up, down and sideways, in foot and in a browser; =wm.input{ touchpad = { natural = true } }=;
+  - two fingers up, down and sideways, in kitty and in a browser; =wm.input{ touchpad = { natural = true } }=;
     a tap is a click (new: nothing had turned it on); =speed=;
   - the volume, mute, microphone and brightness keys, and what shows (glenda needs a sound server for it);
   - =p9msg -w notify/send hello=, and a click on it;
-  - mark in foot, button 2 in another; drag a file or a link from one window to another.
+  - mark in kitty, button 2 in another; drag a file or a link from one window to another.
    Missing: pinches (zwp_pointer_gestures), a touchscreen, the volume keys while it is locked, sideways
    scrolling for Plan 9 windows, workspaces that follow the fingers.
 - [ ] 1g. Drags move and resize the window itself, not an outline, on tty2 (needs you): super-button1,
    super-button3, between two monitors as well. Headless only, tty2 untried.
+- [ ] 1h. =gui/showcase/=, six programs that strain p9ui and p9panel, on a real screen (needs you): orrery, procmap,
+   kaleido, ledwall, almanac, pulse. Headless only, tty2 untried. The orrery has
+   15 to 18 pictures a second on the laptop, headless, before 5 (=doc/RESULTS.org=, "Stress on the Celeron").
+- [ ] 1i. A click beside the input region of a Wayland menu or bar (a GTK menu's shadow) is for what is below, on
+   tty2 (needs you). Headless only (step 7), tty2 untried.
+- [ ] 1j. =p9mcp='s =start= uses the user's own launcher and shell history: set =XDG_CACHE_HOME= and =HISTFILE=.
+- [ ] 1k. Blurs kept while nothing under them changes; =geom= at most 10 times a second in a drag; a p9ui script ends
+   when the user closes its last window; Lua tables forget deleted keys (=doc/RESULTS.org=, "Since fixed"). Headless
+   only, tty2 untried (needs you): foot over foot and over the wallpaper, type, drag, change workspace, a menu. A window made larger has
+   no gap while its program draws: resize kitty, foot, a p9ui window by a drag.
+- [ ] 1l. p9wm's frame times in a file (=doc/RENDER.org=, §9): how many pictures a second a slow laptop's panel gets.
+- [X] 1m. Four bugs from the tests on the slow machine (=doc/RESULTS.org=, "All tests"): warren lost a workspace's
+  focus, the second monitor's bar text started at the right, =p9mcp='s =ns= had no p9d, p9wl dropped letters on no key.
+  Headless only, tty2 untried. The slow machine still has the old build.
 - [ ] 1a. Missing, for package =panel= or p9ui: D-Bus's notifications (mako shows
    them), a volume in the bar, calendar, stats, icons in the launcher.
    To try on tty2 (needs you): warren's bar and its map, on by default.
@@ -92,7 +106,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    headless; try with item 5). Scales: =wm.scale=; try
    ={["eDP-1"] = 1.5}= on tty2 (needs you), and different ones on two
    monitors. Missing: choosing a mode; X programs are enlarged, not sharp;
-   =p9way=, kitty, mpv and SDL by window files don't know the scale;
+   =p9way=, mpv and SDL by window files don't know the scale (kitty does: =p9win_scale=);
    borders and gaps stay as many pixels.
 - [ ] 5b. p9wl, missing: frame callbacks from
    the real vblank (a 16 ms timer now), cursor-shape, input regions of overlays,
@@ -116,7 +130,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    waking up (needs you: the lid, on the laptop). Left: the screen isn't switched off when idle; XFCE's
    session doesn't run p9session, so it has no idle lock; D-Bus
    notifications in =/wm/notify/log=; a nicer lock screen.
-- [X] 5b''. Plan 9 programs started from foot or another Wayland program get a p9wm window of
+- [X] 5b''. Plan 9 programs started from kitty or another Wayland program get a p9wm window of
    their own (=wsysid=p9wm/new=). Headless only (step 7), tty2 untried.
 - [X] 5c. Import/export between two real machines (=test/step18-two.sh=).
   - [ ] With p9mountd on both (step 18 skips one check without it).
@@ -141,7 +155,11 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    screen is wrong: =p9run -gpu off=.
    Missing: overlay planes; NVIDIA untried; devdraw drawing on the GPU (doc/RENDER.org says
    why not); nested reads the GPU's picture back.
-- [ ] 5f. Ports on tty2 (needs you): =p9way foot=, =p9way emacs=, mpv and kitty
+- [ ] 5f'. kitty, native, is warren's terminal since 2026-12-24; foot is gone. All works on glados's own screen, the
+   user says (2026-12-24, =~/kitty-try/start=, resizing and the quick start too). The desktop's tty2 untried
+   (needs you): super-return, resizing, scrolling, copy and paste, super-shift-c on one that runs something, 9term
+   from it, larger letters on a monitor with a scale. Missing: other pointer shapes, colour in them; input methods.
+- [ ] 5f. Ports on tty2 (needs you): =p9way emacs=, mpv and kitty
    from =gui/ports/guix.scm=; then over an import between two machines. Missing:
    menus taller than their window. =ctl key= with more than
    about 80 characters at once loses some (the 256-rune ring, =p9p-devdraw.h=).
@@ -214,13 +232,13 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step4-policy.sh= | policy and events | 44 |
 | =step5-wsys.sh= | window views, =-ns=; see its top for p9mountd | 18 with p9mountd, 13 without |
 | =step6-outputs.sh= | monitors, faked with =ctl outputs A 800x600 B 1000x700= | 32 |
-| =step7-wayland.sh= | real foot; a menu and bars | 51 |
+| =step7-wayland.sh= | real kitty; a menu and bars | 53 |
 | =step8-files.sh= | window files; run as step 5 | 55 with p9mountd |
 | =step9-import.sh= | import/export between two p9d; run as step 5. =P9D= from =guix build -f guix-tools.scm= if the installed one is older | 17 |
 | =step10-sdl.sh= | SDL, OpenGL, chocolate-doom; run as step 5 | 33, on the GPU 35 |
 | =step11-gpu.sh= | GPU against CPU pixels with =ctl gpucheck=, OpenGL clients, viewports, explicit sync, input regions | 50 |
 | =step12-kms.sh= | kms.c with a faked seat and commits | 85 |
-| =step13-ports.sh= | foot, emacs, mpv, kitty by window files, kitty on the GPU too; run as step 5 | 82 |
+| =step13-ports.sh= | kitty by p9way, emacs, mpv, kitty by window files, on the GPU too; run as step 5 | 103 |
 | =step14-views.sh= | wsyswin: a program sees only its own windows; run as step 5 |  |
 | =step15-warren.sh= | warren and the effects; needs a GPU or llvmpipe | 55 |
 | =step16-remote.sh= | rcpu, rexport, reconnecting, devices, =/env=; run as step 9 | 38 |
@@ -237,8 +255,9 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step30-desk.sh= | =p9wm -b win=, p9desk: picture, input, keys, snarf, sound, its end; run as step 9 | 34 |
 | =step27-panel.sh= | panels, p9panel, warren's bar; the second half needs a GPU or llvmpipe | 87 |
 | =step28-menu.sh= | p9menu, the launcher, by itself and warren's | 18 |
-| =step29-ui.sh= | p9ui: its files from the shell, scripts, windows, the power menu | 66 |
+| =step29-ui.sh= | p9ui: its files from the shell, scripts, windows, the power menu | 68 |
 | =step31-input.sh= | scrolling, swipes, =/wm/input=, volume keys, notifications on the screen, primary selection, drag and drop | 59 |
+| =step32-blur.sh= | a kept blur is what a new one would be, after random changes (KMS as step 12, and headless); =geom= in a drag; no gap in a window made larger | 17 |
 
 * tty2 setup
 

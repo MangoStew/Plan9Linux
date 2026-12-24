@@ -213,6 +213,9 @@ check "a click on it goes there"   waitfor 'p9msg -r status | grep -qF "\"worksp
 check "the window is below the bar" waitfor "[ \"\$(win 3 || win 1)\" = '0 24 800 600' ] || [ \"\$(for i in \$($W ls win); do win \$i; done)\" = '0 24 800 600' ]"
 p9msg reload; sleep 0.5
 check "a reload leaves one of each" waitfor "[ \$($W ls panel | grep -vc clone) = 2 ] && [ \$(px 200 12) = 1b1916 ]"
+p9msg outputs A 800x600 B 640x480
+check "a second monitor's map is at its left too" waitfor '[ $(px 814 12) = 948a7b ]'
+p9msg outputs A 800x600
 check "no lua errors"              t "! grep -i 'lua:\|on [a-z]*: \|key:\|p9panel' $L"
 stop
 

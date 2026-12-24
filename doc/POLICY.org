@@ -258,11 +258,11 @@ Gestures: they start now and call back when done (nil: cancelled):
 Hooks:
 
 | =wm.onbutton(fn)= | =fn{id, where, buttons, mods, x, y}= for each press outside a grab; =where= is =window=, =border= or =background=; return true when handled. Unhandled: focus the window, or give the click to its program if it is current |
-| =wm.spawn("foot")= | run a program that opens its own window (Wayland, needs =p9wm -wl=; =wm.wayland= tells); in warren set =warren.term=, =warren.menu= |
+| =wm.spawn("kitty")= | run a program that opens its own window (Wayland, needs =p9wm -wl=; =wm.wayland= tells); in warren set =warren.term=, =warren.menu= |
 | =wm.bind("super-shift-j", fn)= | modifiers =shift ctl alt super=; keys are characters or =return tab space esc backspace delete up down left right home end pgup pgdown f1= to =f12=, or =volumeup volumedown mute micmute brightnessup brightnessdown play next prev=. A bound key does not reach the program |
 | =wm.bind("super-button1", fn)= | the same for a button press (=button1= to =button3=), before =onbutton=; =fn= gets the same table and may start a gesture (=wm.move(b.id)=); returning false passes the press on |
 | =wm.bind("swipe3-left", fn)= | three fingers (to 5) on a touchpad go =left right up down=; modifiers too. Once a swipe, as soon as it is long enough |
-| =wm.on(event, fn)= | =new id=, =close id=, =focus id=, =label id text=, =geom id x0 y0 x1 y1=, =hide id=, =unhide id=, =full id 0/1=, =output add/change/del NAME WxH x y=; ="*"= gets them all as =(name, ...)= |
+| =wm.on(event, fn)= | =new id=, =close id=, =focus id=, =label id text=, =geom id x0 y0 x1 y1= (each step of a drag; =/wm/event= has 10 a second and the last), =hide id=, =unhide id=, =full id 0/1=, =output add/change/del NAME WxH x y=; ="*"= gets them all as =(name, ...)= |
 | =wm.onplace(fn)= | =fn(dx, dy)= returns the outer rectangle for a new window with no rectangle given |
 
 Constants: =wm.B1 B2 B3=, =wm.SHIFT CTL ALT SUPER=.

@@ -2,7 +2,7 @@
 # Add p9wm windows to an unpacked kitty source tree. Written against 0.48.2.
 #   gui/ports/kitty/patch.sh kitty-0.48.2
 # They are a fourth GLFW module, glfw-p9.so, beside x11, wayland and cocoa,
-# used where there are window files if linux_display_server is auto.
+# used where there are window files, or /wm/clone to make a window, if linux_display_server is auto.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/../patch-lib.sh"
@@ -15,6 +15,8 @@ if ! grep -q _GLFW_P9 glfw/internal.h; then
 	swap glfw/input.c '#if defined(_GLFW_X11) || defined(_GLFW_WAYLAND) || defined(_GLFW_COCOA)' '#if defined(_GLFW_X11) || defined(_GLFW_WAYLAND) || defined(_GLFW_COCOA) || defined(_GLFW_P9)'
 	# our surfaces are not sRGB, whatever the driver can do; only the x11 module has this function
 	after kitty/gl.c '        global_state.supports_framebuffer_srgb = (GLAD_GL_ARB_framebuffer_sRGB + GLAD_GL_EXT_framebuffer_sRGB) != 0;' '        if (!global_state.is_wayland && !glfwGetX11Window) global_state.supports_framebuffer_srgb = false;'
+	# p9wm closes a window without asking: there is none left to ask in
+	swap kitty/glfw.c '    global_state.callback_os_window->close_request = CONFIRMABLE_CLOSE_REQUESTED;' '    global_state.callback_os_window->close_request = !global_state.is_wayland && !glfwGetX11Window ? IMPERATIVE_CLOSE_REQUESTED : CONFIRMABLE_CLOSE_REQUESTED;'
 	after glfw/source-info.json '{' '  "p9": {
     "headers": [],
     "sources": [
@@ -40,7 +42,8 @@ if ! grep -q _GLFW_P9 glfw/internal.h; then
 	swap setup.py "    modules = 'cocoa' if is_macos else 'x11 wayland'" "    modules = 'cocoa' if is_macos else 'x11 wayland p9'"
 	swap kitty/constants.py 'def detect_if_wayland_ok() -> bool:' 'def in_p9wm() -> bool:
     d = os.environ.get("WM") or "/wm"
-    return all(os.path.exists(os.path.join(d, x)) for x in ("shm", "mouse", "kbd", "wctl", "winid"))
+    return any(all(os.path.exists(os.path.join(d, x)) for x in files)
+               for files in (("shm", "mouse", "kbd", "wctl", "winid"), ("clone", "win", "event")))
 
 
 def detect_if_wayland_ok() -> bool:

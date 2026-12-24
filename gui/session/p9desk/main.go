@@ -272,7 +272,7 @@ func far(args []string) error {
 	}
 
 	argv := append([]string{beside("p9wm"), "-b", "win", "-wl", "-srv", srv}, args...)
-	if run := beside("p9run"); filepath.IsAbs(run) { // it knows where plan9port and foot are
+	if run := beside("p9run"); filepath.IsAbs(run) { // it knows where plan9port and kitty are
 		argv = append([]string{run, "-env"}, argv...)
 	}
 	w := child(argv[0], argv[1:]...)

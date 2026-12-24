@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"image"
@@ -10,7 +11,6 @@ import (
 
 	"golang.org/x/image/draw"
 	"golang.org/x/image/math/fixed"
-	"golang.org/x/image/vector"
 )
 
 // Canvas is a picture as p9wm has them: four bytes a pixel, blue, green, red
@@ -71,39 +71,52 @@ func (c *Canvas) ClearRect(r image.Rectangle, k color.Color) {
 	}
 }
 
-// mask lays k over what is there, as much as a (0 to 255) says.
-func (c *Canvas) mask(m *image.Alpha, at image.Point, k color.Color) {
+// FillRect is Fill of a rectangle of whole pixels, without the work of an
+// outline: a row like the one above is copied.
+func (c *Canvas) FillRect(r image.Rectangle, k color.Color) {
+	r = r.Intersect(c.Bounds())
 	v := color.RGBAModel.Convert(k).(color.RGBA)
+	if r.Empty() || v.A == 0 {
+		return
+	}
+	if v.A == 255 {
+		c.ClearRect(r, k)
+		return
+	}
+	n := 4 * r.Dx()
+	was, now := make([]byte, n), make([]byte, n)
+	left := 255 - uint32(v.A)
+	mix := func(old uint32, new uint8) uint32 { return uint32(new) + (old*left+127)/255 }
+	var old, to uint32
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		row := c.Pix[4*(y*c.W+r.Min.X):][:n]
+		if y == r.Min.Y || !bytes.Equal(row, was) {
+			copy(was, row)
+			for x := 0; x < n; x += 4 {
+				if o := binary.LittleEndian.Uint32(row[x:]); o != old || x == 0 {
+					old = o
+					to = mix(o&255, v.B) | mix(o>>8&255, v.G)<<8 | mix(o>>16&255, v.R)<<16 | mix(o>>24, v.A)<<24
+				}
+				binary.LittleEndian.PutUint32(now[x:], to)
+			}
+		}
+		copy(row, now)
+	}
+}
+
+// mask lays k over what is there, as much as m says.
+func (c *Canvas) mask(m *image.Alpha, at image.Point, k color.Color) {
+	l := newLay(k)
 	d := at.Sub(m.Rect.Min)
 	r := m.Rect.Add(d).Intersect(c.Bounds())
-	// Most pixels are as the one before: the same a, over the same. That
-	// one's result does, and is what makes this fast enough.
-	var a, old, now uint32
 	for y := r.Min.Y; y < r.Max.Y; y++ {
-		src := m.Pix[m.PixOffset(r.Min.X-d.X, y-d.Y):][:r.Dx()]
-		dst := c.Pix[4*(y*c.W+r.Min.X):][:4*r.Dx()]
-		for x, sa := range src {
-			if sa == 0 {
-				continue
-			}
-			p := dst[4*x : 4*x+4 : 4*x+4]
-			o := binary.LittleEndian.Uint32(p)
-			if uint32(sa) != a || o != old {
-				a, old = uint32(sa), o
-				left := 255*255 - uint32(v.A)*a // what is there still counts for
-				mix := func(old, new uint32) uint32 {
-					return (new*a*255 + old*left + 255*255/2) / (255 * 255)
-				}
-				now = mix(o&255, uint32(v.B)) | mix(o>>8&255, uint32(v.G))<<8 | mix(o>>16&255, uint32(v.R))<<16 | mix(o>>24, uint32(v.A))<<24
-			}
-			binary.LittleEndian.PutUint32(p, now)
-		}
+		l.row(c.Pix[4*(y*c.W+r.Min.X):], m.Pix[m.PixOffset(r.Min.X-d.X, y-d.Y):][:r.Dx()])
 	}
 }
 
 // Path is an outline, in pixels: Move, Line, Cube.
 type Path struct {
-	z      *vector.Rasterizer
+	z      *raster
 	dx, dy float32
 }
 
@@ -114,6 +127,11 @@ func (p Path) Cube(bx, by, cx, cy, dx, dy float32) {
 }
 func (p Path) Close() { p.z.ClosePath() }
 
+// from is p for outlines whose 0 0 is at o.
+func (p Path) from(o image.Point) Path {
+	return Path{p.z, p.dx - float32(o.X), p.dy - float32(o.Y)}
+}
+
 // Fill lays k over the inside of the path that f makes, smoothly.
 func (c *Canvas) Fill(k color.Color, f func(Path)) { c.FillIn(c.Bounds(), k, f) }
 
@@ -123,13 +141,10 @@ func (c *Canvas) FillIn(r image.Rectangle, k color.Color, f func(Path)) {
 	if r.Empty() {
 		return
 	}
-	z := vector.NewRasterizer(r.Dx(), r.Dy())
-	z.DrawOp = draw.Src
+	z := newRaster(r.Dx(), r.Dy())
 	f(Path{z, float32(r.Min.X), float32(r.Min.Y)})
 	z.ClosePath()
-	m := image.NewAlpha(image.Rect(0, 0, r.Dx(), r.Dy()))
-	z.Draw(m, m.Rect, image.Opaque, image.Point{})
-	c.mask(m, r.Min, k)
+	z.draw(c, r.Min, k)
 }
 
 // Over lays another canvas over this one, its corner at p.
@@ -149,28 +164,27 @@ func (c *Canvas) Over(m *Canvas, p image.Point) {
 
 // Rect fills a rectangle, with round corners if rad > 0.
 func (c *Canvas) Rect(r image.Rectangle, rad float32, k color.Color) {
-	if r.Empty() {
+	if rad <= 0 {
+		c.FillRect(r, k)
 		return
 	}
 	w, h := float32(r.Dx()), float32(r.Dy())
 	rad = max(0, min(rad, w/2, h/2))
 	const q = 0.5522847 // a quarter circle as a cubic
-	z := vector.NewRasterizer(r.Dx(), r.Dy())
-	z.DrawOp = draw.Src
 	b := rad * (1 - q)
-	z.MoveTo(rad, 0)
-	z.LineTo(w-rad, 0)
-	z.CubeTo(w-b, 0, w, b, w, rad)
-	z.LineTo(w, h-rad)
-	z.CubeTo(w, h-b, w-b, h, w-rad, h)
-	z.LineTo(rad, h)
-	z.CubeTo(b, h, 0, h-b, 0, h-rad)
-	z.LineTo(0, rad)
-	z.CubeTo(0, b, b, 0, rad, 0)
-	z.ClosePath()
-	m := image.NewAlpha(image.Rect(0, 0, r.Dx(), r.Dy()))
-	z.Draw(m, m.Rect, image.Opaque, image.Point{})
-	c.mask(m, r.Min, k)
+	c.FillIn(r, k, func(z Path) {
+		z = z.from(r.Min)
+		z.Move(rad, 0)
+		z.Line(w-rad, 0)
+		z.Cube(w-b, 0, w, b, w, rad)
+		z.Line(w, h-rad)
+		z.Cube(w, h-b, w-b, h, w-rad, h)
+		z.Line(rad, h)
+		z.Cube(b, h, 0, h-b, 0, h-rad)
+		z.Line(0, rad)
+		z.Cube(0, b, b, 0, rad, 0)
+		z.Close()
+	})
 }
 
 // Ring draws the outline of the largest circle in the middle of r, w thick.
@@ -186,10 +200,8 @@ func (c *Canvas) Border(r image.Rectangle, rad, w float32, k color.Color) {
 		return
 	}
 	W, H := float32(r.Dx()), float32(r.Dy())
-	z := vector.NewRasterizer(r.Dx(), r.Dy())
-	z.DrawOp = draw.Src
 	// one way round, or the other: a hole
-	round := func(in float32, back bool) {
+	round := func(z Path, in float32, back bool) {
 		const q = 0.5522847
 		x0, y0, x1, y1 := in, in, W-in, H-in
 		rd := max(0, min(rad-in, (x1-x0)/2, (y1-y0)/2))
@@ -203,24 +215,24 @@ func (c *Canvas) Border(r image.Rectangle, rad, w float32, k color.Color) {
 			}
 			return v
 		}
-		z.MoveTo(x0+s(rd), y0)
-		z.LineTo(x1-s(rd), y0)
-		z.CubeTo(x1-s(b), y0, x1, y0+b, x1, y0+rd)
-		z.LineTo(x1, y1-rd)
-		z.CubeTo(x1, y1-b, x1-s(b), y1, x1-s(rd), y1)
-		z.LineTo(x0+s(rd), y1)
-		z.CubeTo(x0+s(b), y1, x0, y1-b, x0, y1-rd)
-		z.LineTo(x0, y0+rd)
-		z.CubeTo(x0, y0+b, x0+s(b), y0, x0+s(rd), y0)
-		z.ClosePath()
+		z.Move(x0+s(rd), y0)
+		z.Line(x1-s(rd), y0)
+		z.Cube(x1-s(b), y0, x1, y0+b, x1, y0+rd)
+		z.Line(x1, y1-rd)
+		z.Cube(x1, y1-b, x1-s(b), y1, x1-s(rd), y1)
+		z.Line(x0+s(rd), y1)
+		z.Cube(x0+s(b), y1, x0, y1-b, x0, y1-rd)
+		z.Line(x0, y0+rd)
+		z.Cube(x0, y0+b, x0+s(b), y0, x0+s(rd), y0)
+		z.Close()
 	}
-	round(0, false)
-	if 2*w < W && 2*w < H {
-		round(w, true)
-	}
-	a := image.NewAlpha(image.Rect(0, 0, r.Dx(), r.Dy()))
-	z.Draw(a, a.Rect, image.Opaque, image.Point{})
-	c.mask(a, r.Min, k)
+	c.FillIn(r, k, func(z Path) {
+		z = z.from(r.Min)
+		round(z, 0, false)
+		if 2*w < W && 2*w < H {
+			round(z, w, true)
+		}
+	})
 }
 
 // Image lays m over r, scaled.

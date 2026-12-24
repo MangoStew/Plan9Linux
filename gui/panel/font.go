@@ -51,7 +51,10 @@ func OpenFont(name string, size float64) (*Font, error) {
 		f.match("")
 	}
 	if len(f.faces) == 0 && err == nil {
-		err = f.parse(goregular.TTF, 0, "")
+		var s *sfnt.Font
+		if s, err = parse(goregular.TTF, 0, ""); err == nil {
+			err = f.use(s, "")
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -61,42 +64,88 @@ func OpenFont(name string, size float64) (*Font, error) {
 	return f, nil
 }
 
-// match adds fontconfig's choice for f, given one more condition.
-func (f *Font) match(more string) bool {
-	out, err := exec.Command("fc-match", "-f", "%{index} %{file}", f.name+":scalable=true"+more).Output()
+// What was found and read before: it is the same for every size, and an
+// fc-match takes longer than drawing the text.
+type source struct {
+	file  string
+	index int
+}
+
+var (
+	knownMu sync.Mutex
+	matches = map[string]source{} // by the pattern
+	parsed  = map[source]*sfnt.Font{}
+)
+
+func fcMatch(pattern string) (source, bool) {
+	knownMu.Lock()
+	defer knownMu.Unlock()
+	if s, ok := matches[pattern]; ok {
+		return s, true
+	}
+	out, err := exec.Command("fc-match", "-f", "%{index} %{file}", pattern).Output()
 	if err != nil {
-		return false
+		return source{}, false
 	}
 	var index int
 	n, file, _ := strings.Cut(string(out), " ")
 	if _, err := fmt.Sscan(n, &index); err != nil || file == "" {
+		return source{}, false
+	}
+	s := source{file, index & 0xFFFF} // above are the named instances
+	matches[pattern] = s
+	return s, true
+}
+
+// match adds fontconfig's choice for f, given one more condition.
+func (f *Font) match(more string) bool {
+	s, ok := fcMatch(f.name + ":scalable=true" + more)
+	if !ok {
 		return false
 	}
 	for _, have := range f.faces {
-		if have.file == file {
+		if have.file == s.file {
 			return false
 		}
 	}
-	return f.add(file, index&0xFFFF) == nil // above are the named instances
+	return f.add(s.file, s.index) == nil
 }
 
 func (f *Font) add(file string, index int) error {
+	k := source{file, index}
+	knownMu.Lock()
+	s := parsed[k]
+	knownMu.Unlock()
+	if s != nil {
+		return f.use(s, file)
+	}
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return err
 	}
-	return f.parse(b, index, file)
+	if s, err = parse(b, index, file); err != nil {
+		return err
+	}
+	knownMu.Lock()
+	parsed[k] = s
+	knownMu.Unlock()
+	return f.use(s, file)
 }
 
-func (f *Font) parse(b []byte, index int, file string) error {
+func parse(b []byte, index int, file string) (*sfnt.Font, error) {
 	c, err := opentype.ParseCollection(b)
 	if err != nil {
-		return fmt.Errorf("%s: %w", file, err)
+		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	s, err := c.Font(index)
 	if err != nil {
-		return fmt.Errorf("%s: %w", file, err)
+		return nil, fmt.Errorf("%s: %w", file, err)
 	}
+	return s, nil
+}
+
+// use adds s, at f's size.
+func (f *Font) use(s *sfnt.Font, file string) error {
 	fc, err := opentype.NewFace(s, &opentype.FaceOptions{Size: f.size, DPI: 72, Hinting: font.HintingNone})
 	if err != nil {
 		return fmt.Errorf("%s: %w", file, err)

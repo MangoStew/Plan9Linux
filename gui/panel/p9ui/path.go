@@ -336,64 +336,99 @@ func lines(l []seg) (all [][]pt, closed []bool) {
 	return
 }
 
-// stroke draws along the path with a round pen, w thick. Its pieces all go
-// the same way round, so that they add up, and meet at their edges: where
-// two overlap there, the edge isn't smooth.
+// stroke draws along the path with a round pen, w thick. A piece of the way
+// is a rectangle, and a turn a sector on its outer side; they meet at their
+// edges, for where two overlap there the edge isn't smooth. Only what is left
+// of those outlines when they are added up is drawn: the left side on the way
+// there, the right one on the way back.
 func stroke(l []seg, w float64, z panel.Path) {
 	w /= 2
-	// pie is at p, from p+d on, clockwise by turn
-	pie := func(p, d pt, turn float64) {
+	line := func(p pt) { z.Line(float32(p.x), float32(p.y)) }
+	// arc goes round p, from p+d on, clockwise by turn, without its first point
+	arc := func(p, d pt, turn float64) {
 		n := max(1, int(math.Ceil(turn*(1+math.Sqrt(w)))))
-		z.Move(float32(p.x), float32(p.y))
-		for i := 0; i <= n; i++ {
+		for i := 1; i <= n; i++ {
 			sin, cos := math.Sincos(turn * float64(i) / float64(n))
-			z.Line(float32(p.x+d.x*cos-d.y*sin), float32(p.y+d.x*sin+d.y*cos))
+			line(pt{p.x + d.x*cos - d.y*sin, p.y + d.x*sin + d.y*cos})
 		}
-		z.Close()
 	}
-	side := func(a, b pt) pt { // to the left of the way
-		d := b.sub(a)
-		return pt{d.y, -d.x}.mul(w / math.Hypot(d.x, d.y))
+	// side goes along one side, the left one of ps. ds are the ways to it,
+	// of each piece, and turns what is between a piece and the next.
+	side := func(ps, ds []pt, turns []float64, k float64) {
+		n := len(ds)
+		for i := range n {
+			j := i
+			if k < 0 {
+				j = n - 1 - i
+			}
+			a, b := ps[j], ps[j+1]
+			if k < 0 {
+				a, b = b, a
+			}
+			d := ds[j].mul(k)
+			line(a.add(d))
+			line(b.add(d))
+			if i == n-1 {
+				return
+			}
+			turn := turns[j]
+			if k < 0 {
+				turn = -turns[j-1]
+			}
+			if turn > 0 {
+				arc(b, d, turn)
+			} else if -turn*w*w > 0.01 { // else it is too little to see
+				line(b)
+			}
+		}
 	}
+	var ds []pt
+	var turns []float64
 	all, closed := lines(l)
 	for i, ps := range all {
-		n := len(ps)
-		if n == 1 {
-			pie(ps[0], pt{w, 0}, 2*math.Pi)
+		n := len(ps) - 1
+		if n == 0 {
+			d := pt{w, 0}
+			z.Move(float32(ps[0].x+w), float32(ps[0].y))
+			arc(ps[0], d, 2*math.Pi)
+			z.Close()
 			continue
 		}
-		join := func(p, d0, d1 pt) {
-			turn := math.Atan2(d0.x*d1.y-d0.y*d1.x, d0.x*d1.x+d0.y*d1.y)
-			if turn > 0 {
-				pie(p, d0, turn)
-			} else if turn < 0 {
-				pie(p, d1.mul(-1), -turn)
-			}
+		ds, turns = ds[:0], turns[:0]
+		for j := range n {
+			d := ps[j+1].sub(ps[j])
+			ds = append(ds, pt{d.y, -d.x}.mul(w/math.Hypot(d.x, d.y)))
 		}
-		first := side(ps[0], ps[1])
-		last := first
-		for j := 1; j < n; j++ {
-			a, b := ps[j-1], ps[j]
-			d := side(a, b)
-			if j > 1 {
-				join(a, last, d)
-			}
-			for k, p := range []pt{a.add(d), b.add(d), b.sub(d), a.sub(d)} {
-				if k == 0 {
-					z.Move(float32(p.x), float32(p.y))
-				} else {
-					z.Line(float32(p.x), float32(p.y))
-				}
-			}
+		for j := range n { // the last one: to the first, if it is closed
+			d0, d1 := ds[j], ds[(j+1)%n]
+			turns = append(turns, math.Atan2(d0.x*d1.y-d0.y*d1.x, d0.x*d1.x+d0.y*d1.y))
+		}
+		start := ps[0].add(ds[0])
+		z.Move(float32(start.x), float32(start.y))
+		side(ps, ds, turns, 1)
+		if !closed[i] {
+			arc(ps[n], ds[n-1], math.Pi)
+			side(ps, ds, turns, -1)
+			arc(ps[0], ds[0].mul(-1), math.Pi)
 			z.Close()
-			last = d
+			continue
 		}
-		if closed[i] {
-			join(ps[0], last, first)
+		// two rings, joined where they began
+		if t := turns[n-1]; t > 0 {
+			arc(ps[n], ds[n-1], t)
 		} else {
-			pie(ps[n-1], last, math.Pi)
-			pie(ps[0], first.mul(-1), math.Pi)
+			line(ps[n])
 		}
+		z.Close()
+		start = ps[n].sub(ds[n-1])
+		z.Move(float32(start.x), float32(start.y))
+		side(ps, ds, turns, -1)
+		if t := -turns[n-1]; t > 0 {
+			arc(ps[0], ds[0].mul(-1), t)
+		} else {
+			line(ps[0])
+		}
+		z.Close()
 	}
 }
 

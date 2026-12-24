@@ -2,10 +2,15 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"image"
+	"image/color"
 	"math"
 	"math/rand"
 	"strings"
 	"testing"
+
+	lua "github.com/yuin/gopher-lua"
 
 	"plan9linux/gui/panel"
 )
@@ -200,5 +205,190 @@ func BenchmarkPaint(b *testing.B) {
 	a, c := new(art), panel.NewCanvas(600, 200)
 	for b.Loop() {
 		a.paint(c, ops, 1)
+	}
+}
+
+// A rectangle is drawn in parts; it is to look as its outline does.
+func TestRect(t *testing.T) {
+	for _, o := range []op{
+		{x: 3, y: 4, w: 60, h: 50}, {x: 3, y: 4, w: 60, h: 50, radius: 9}, {x: -5, y: -7, w: 200, h: 90, radius: 12.5},
+		{x: 3, y: 4, w: 60, h: 50, border: 2}, {x: 3, y: 4, w: 60, h: 50, radius: 10, border: 3},
+		{x: 3, y: 4, w: 60, h: 50, radius: 2, border: 8}, {x: 3, y: 4, w: 20, h: 50, radius: 40}, {x: 3, y: 4, w: 4, h: 50, border: 3},
+		{x: 1e9, y: 0, w: 5, h: 5}, {x: -1e300, y: 0, w: 1e300, h: 5},
+	} {
+		for _, k := range []float64{1, 1.5, 2} {
+			for _, a := range []uint8{255, 120} {
+				o.kind, o.color = "rect", color.NRGBA{200, 100, 30, a}
+				got, want := panel.NewCanvas(100, 80), panel.NewCanvas(100, 80)
+				for _, c := range []*panel.Canvas{got, want} {
+					c.Clear(color.NRGBA{10, 60, 90, 200})
+					c.ClearRect(image.Rect(20, 20, 40, 40), color.White)
+				}
+				if err := new(art).draw(got, &o, k); err != nil {
+					t.Fatal(err)
+				}
+				whole := func(v float64) float64 { return math.Floor(v + 0.5) }
+				x0, y0, x1, y1 := whole(o.x*k), whole(o.y*k), whole((o.x+o.w)*k), whole((o.y+o.h)*k)
+				l := box(x0, y0, x1-x0, y1-y0, o.radius*k, false)
+				if b := max(1, whole(o.border*k)); o.border > 0 && 2*b < x1-x0 && 2*b < y1-y0 {
+					l = append(l, box(x0+b, y0+b, x1-x0-2*b, y1-y0-2*b, o.radius*k-b, true)...)
+				}
+				want.FillIn(around(l, 0), o.color, func(z panel.Path) { fill(l, z) })
+				for i := range got.Pix {
+					if d := int(got.Pix[i]) - int(want.Pix[i]); d < -2 || d > 2 {
+						t.Errorf("%+v, scale %g: at %d %d: %d, want %d", o, k, i/4%100, i/400, got.Pix[i], want.Pix[i])
+						break
+					}
+				}
+			}
+		}
+	}
+}
+
+// What line writes, parseOp reads.
+func TestLine(t *testing.T) {
+	L := lua.NewState()
+	defer L.Close()
+	h := new(host)
+	L.SetGlobal("line", L.NewFunction(func(L *lua.LState) int { n, _ := h.line(L); return n }))
+	for in, want := range map[string]string{
+		`"rect", nil, {"radius"}, 0, 1, 2.5, -3, 1e6`:                                     `rect 1 2.5 -3 1e+06`,
+		`"text", {size=11, font="a b", color=false}, {"color","size","font"}, 3, 1, 2, 7`: `text 1 2 "7" size 11 font "a b"`,
+		`"path", {at={1,2.5}, width="3"}, {"at","width"}, 1, 'M "\\\n'`:                   `path "M \"\\ " at 1 2.5 width "3"`,
+		`"image", {cover=true}, {"cover"}, 5, 1, 2, 3, 4, "é"`:                            `image 1 2 3 4 "é" cover`,
+	} {
+		if err := L.DoString("got = line(" + in + ")"); err != nil {
+			t.Fatal(err)
+		}
+		if got := L.GetGlobal("got").String(); got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+	}
+}
+
+func BenchmarkBackground(b *testing.B) {
+	c := panel.NewCanvas(1334, 736)
+	o := op{kind: "rect", w: 1334, h: 736, color: color.NRGBA{27, 25, 22, 216}}
+	for b.Loop() {
+		new(art).paint(c, []op{o}, 1)
+	}
+}
+
+// A large window of thin outlines, as in gui/showcase/orrery.lua.
+func BenchmarkOutlines(b *testing.B) {
+	var ops []op
+	add := func(f string, a ...any) {
+		o, err := parseOp(fmt.Sprintf(f, a...))
+		if err != nil {
+			b.Fatal(err)
+		}
+		ops = append(ops, o)
+	}
+	add("rect 0 0 1000 700 color 0b0f1af4")
+	for r := 100; r < 340; r += 30 {
+		add(`path "M%d 350 A%d %d 0 1 1 %d 350 A%d %d 0 1 1 %d 350 Z" width 1 color ffffff26`, 500+r, r, r, 500-r, r, r, 500+r)
+	}
+	for i := range 60 {
+		add("line %d %d %d %d width 1.5 color c9a35bc0", 500, 350, 500+5*(i-30), 20+i)
+	}
+	a, c := new(art), panel.NewCanvas(1000, 700)
+	for b.Loop() {
+		a.paint(c, ops, 1)
+	}
+}
+
+// Piece by piece, each a closed outline: what stroke has to look like.
+func strokes(l []seg, w float64, z panel.Path) {
+	w /= 2
+	// pie is at p, from p+d on, clockwise by turn
+	pie := func(p, d pt, turn float64) {
+		n := max(1, int(math.Ceil(turn*(1+math.Sqrt(w)))))
+		z.Move(float32(p.x), float32(p.y))
+		for i := 0; i <= n; i++ {
+			sin, cos := math.Sincos(turn * float64(i) / float64(n))
+			z.Line(float32(p.x+d.x*cos-d.y*sin), float32(p.y+d.x*sin+d.y*cos))
+		}
+		z.Close()
+	}
+	side := func(a, b pt) pt { // to the left of the way
+		d := b.sub(a)
+		return pt{d.y, -d.x}.mul(w / math.Hypot(d.x, d.y))
+	}
+	all, closed := lines(l)
+	for i, ps := range all {
+		n := len(ps)
+		if n == 1 {
+			pie(ps[0], pt{w, 0}, 2*math.Pi)
+			continue
+		}
+		join := func(p, d0, d1 pt) {
+			turn := math.Atan2(d0.x*d1.y-d0.y*d1.x, d0.x*d1.x+d0.y*d1.y)
+			if turn > 0 {
+				pie(p, d0, turn)
+			} else if turn < 0 {
+				pie(p, d1.mul(-1), -turn)
+			}
+		}
+		first := side(ps[0], ps[1])
+		last := first
+		for j := 1; j < n; j++ {
+			a, b := ps[j-1], ps[j]
+			d := side(a, b)
+			if j > 1 {
+				join(a, last, d)
+			}
+			for k, p := range []pt{a.add(d), b.add(d), b.sub(d), a.sub(d)} {
+				if k == 0 {
+					z.Move(float32(p.x), float32(p.y))
+				} else {
+					z.Line(float32(p.x), float32(p.y))
+				}
+			}
+			z.Close()
+			last = d
+		}
+		if closed[i] {
+			join(ps[0], last, first)
+		} else {
+			pie(ps[n-1], last, math.Pi)
+			pie(ps[0], first.mul(-1), math.Pi)
+		}
+	}
+}
+
+func TestStrokeSides(t *testing.T) {
+	rnd := rand.New(rand.NewSource(3))
+	for n := range 2000 {
+		var l []seg
+		at := func() pt {
+			p := pt{rnd.Float64() * 120, rnd.Float64() * 90}
+			if rnd.Intn(3) == 0 { // straight on, and straight back
+				p = pt{math.Floor(p.x/40) * 40, 45}
+			}
+			return p
+		}
+		for range 1 + rnd.Intn(2) {
+			l = append(l, seg{kind: 'M', p: at()})
+			for range rnd.Intn(5) {
+				if rnd.Intn(2) == 0 {
+					l = append(l, seg{kind: 'L', p: at()})
+				} else {
+					l = append(l, seg{'C', at(), at(), at()})
+				}
+			}
+			if rnd.Intn(2) == 0 {
+				l = append(l, seg{kind: 'Z'})
+			}
+		}
+		w := []float64{0.3, 1, 1.5, 4, 30}[rnd.Intn(5)]
+		got, want := panel.NewCanvas(120, 90), panel.NewCanvas(120, 90)
+		got.Fill(color.White, func(z panel.Path) { stroke(l, w, z) })
+		want.Fill(color.White, func(z panel.Path) { strokes(l, w, z) })
+		for i := range got.Pix {
+			if d := int(got.Pix[i]) - int(want.Pix[i]); d < -4 || d > 4 {
+				t.Errorf("%d: %g wide, %+v: at %d %d: %d, want %d", n, w, l, i/4%120, i/480, got.Pix[i], want.Pix[i])
+				break
+			}
+		}
 	}
 }

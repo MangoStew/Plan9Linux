@@ -44,7 +44,7 @@ answer beforehand.
 
 | It asks about | Default | |
 |---+---+---|
-| terminal | yes | foot |
+| terminal | yes | kitty; where there is no package of it (eweOS), 9term |
 | X programs | yes | Xwayland, xwayland-satellite |
 | screen lock | yes | =p9auth=, with PAM |
 | XFCE | no | started with =p9xfce= |
@@ -173,7 +173,7 @@ X as usual.
 
 * Wayland programs without Wayland
 
-=p9way foot= runs a Wayland program through the files of the window it is
+=p9way emacs= runs a Wayland program through the files of the window it is
 started in (=p9wm -ns=). mpv and kitty have ports that need no p9way:
 =guix build -f gui/ports/guix.scm=. See =PORTING.org=.
 
@@ -326,7 +326,7 @@ it, or on one with the same release of the same distribution.
 sudo apt install gcc libc6-dev git ca-certificates pkg-config perl procps \
 	libpixman-1-dev liblua5.4-dev libdrm-dev libgbm-dev libegl-dev libgles-dev \
 	libseat-dev libinput-dev libudev-dev libxkbcommon-dev libwayland-dev \
-	libwayland-bin wayland-protocols foot xwayland
+	libwayland-bin wayland-protocols kitty xwayland
 #+end_src
 
 *Fedora*
@@ -336,7 +336,7 @@ sudo dnf install gcc git pkgconf-pkg-config perl procps-ng which \
 	pixman-devel lua-devel libdrm-devel mesa-libgbm-devel libglvnd-devel \
 	libseat-devel libinput-devel systemd-devel libxkbcommon-devel wayland-devel \
 	wayland-protocols-devel wlr-protocols-devel \
-	foot xorg-x11-server-Xwayland xwayland-satellite
+	kitty xorg-x11-server-Xwayland xwayland-satellite
 #+end_src
 
 *Arch*
@@ -345,7 +345,7 @@ sudo dnf install gcc git pkgconf-pkg-config perl procps-ng which \
 sudo pacman -S --needed go gcc git pkgconf perl procps-ng which \
 	pixman lua54 libdrm mesa libglvnd seatd libinput systemd-libs libxkbcommon \
 	wayland wayland-protocols wlr-protocols \
-	foot xorg-xwayland xwayland-satellite
+	kitty xorg-xwayland xwayland-satellite
 #+end_src
 
 *openSUSE Tumbleweed*
@@ -355,7 +355,7 @@ sudo zypper install go gcc git pkgconf-pkg-config perl procps which \
 	libpixman-1-0-devel lua54-devel libdrm-devel libgbm-devel Mesa-libEGL-devel \
 	Mesa-libGLESv3-devel seatd-devel libinput-devel systemd-devel \
 	libxkbcommon-devel wayland-devel wayland-protocols-devel \
-	foot xwayland xwayland-satellite
+	kitty xwayland xwayland-satellite
 #+end_src
 
 *Alpine*
@@ -364,7 +364,7 @@ sudo zypper install go gcc git pkgconf-pkg-config perl procps which \
 doas apk add go clang musl-dev linux-headers git perl pkgconf procps-ng \
 	pixman-dev lua5.4-dev libdrm-dev mesa-dev libseat-dev libinput-dev eudev-dev \
 	libxkbcommon-dev wayland-dev wayland-protocols wlr-protocols \
-	foot xwayland xwayland-satellite
+	kitty xwayland xwayland-satellite
 #+end_src
 
 *Void*
@@ -374,14 +374,15 @@ sudo xbps-install -S go gcc git pkg-config perl procps-ng which \
 	pixman-devel lua54-devel libdrm-devel libgbm-devel libglvnd-devel MesaLib-devel \
 	libseat-devel libinput-devel eudev-libudev-devel libxkbcommon-devel \
 	wayland-devel wayland-protocols \
-	foot xorg-server-xwayland xwayland-satellite
+	kitty xorg-server-xwayland xwayland-satellite
 #+end_src
 
-*eweOS* (no Xwayland there, so no X programs)
+*eweOS* (no Xwayland there, so no X programs; no kitty either, so 9term is the terminal, unless you build ours:
+=gui/ports/kitty/build.sh=, and put it in =PATH=)
 
 #+begin_src sh
 sudo pacman -S --needed go base-devel git perl pkgconf pixman lua54 libdrm mesa libglvnd \
-	seatd libinput libxkbcommon wayland wayland-protocols linux-uapi-headers foot
+	seatd libinput libxkbcommon wayland wayland-protocols linux-uapi-headers
 #+end_src
 
 *Another one*: a C compiler, git, perl, =which=, =wayland-scanner=, and
@@ -395,7 +396,7 @@ xkbcommon wayland-server wayland-protocols wlr-protocols
 The screen lock also needs PAM's headers: =libpam0g-dev= (Debian, Ubuntu),
 =pam-devel= (Fedora, openSUSE, Void), =linux-pam-dev= (Alpine), =pam= (Arch).
 
-The last line of each list is for running, not building: =foot= is the
+The last line of each list is for running, not building: =kitty= is the
 terminal, the other two are for X programs. Debian and
 Ubuntu have no =xwayland-satellite=: without it X programs don't work, the
 rest does. p9wm also needs logind (any systemd distribution, or elogind) or a
@@ -481,7 +482,7 @@ sh gui/session/p9auth/build.sh out/p9auth       # the screen lock; needs PAM's h
 CGO_ENABLED=0 go build -trimpath -o out/ ./gui/tools/p9msg ./gui/tools/p9mcp \
 	./gui/panel/p9panel ./gui/panel/p9menu ./gui/panel/p9ui \
 	./gui/session/p9session ./gui/session/p9settings ./gui/session/p9notify
-sed "s|@PLAN9@|$PLAN9|; s|@FOOT@|/usr|; s|@WLBIN@|/usr/bin|" gui/session/p9run >out/p9run
+sed "s|@PLAN9@|$PLAN9|; s|@KITTY@||; s|@WLBIN@|/usr/bin|" gui/session/p9run >out/p9run
 
 for f in p9wm p9wl p9way p9run p9auth p9msg p9mcp p9panel p9menu p9ui p9session p9settings p9notify; do
 	sudo install -m 755 out/$f /usr/local/bin/

@@ -41,7 +41,7 @@ local warren = {
 	split = 0.5,		-- the first window's share
 	layout = "dwindle",
 	slide = 0.12,		-- how far workspaces slide, of the monitor's width
-	term = nil,		-- a Wayland program with p9wm -wl, else p9wm's -term; nil: foot, in our colours
+	term = nil,		-- a Wayland program with p9wm -wl, else p9wm's -term; nil: kitty, in our colours
 	scratch = nil,		-- nil: term
 	menu = nil,		-- a command or a function; nil: p9menu, in our colours
 	font = "sans",		-- the bar's and the launcher's
@@ -65,7 +65,7 @@ for k, v in pairs(warren.colors) do default[k] = v end
 
 local order = {}	-- tiling order
 local win = {}		-- id -> { mon, ws, float, full, w, h (as last placed) }
-local mons = {}		-- monitor name -> { ws, last, layout = { ws -> name } }
+local mons = {}		-- monitor name -> { ws, last, layout = { ws -> name }, sel = { ws -> id } }
 local outs = {}		-- plugged in
 local selmon, sel
 local scratch		-- the scratchpad's window; its ws is 0 when put away
@@ -79,7 +79,7 @@ local function out(name)
 end
 
 local function mon(name)
-	if not mons[name] then mons[name] = { ws = 1, last = 1, layout = {} } end
+	if not mons[name] then mons[name] = { ws = 1, last = 1, layout = {}, sel = {} } end
 	return mons[name]
 end
 
@@ -243,7 +243,7 @@ local lastbar
 function bar(again)
 	if not warren.bar then return end
 	local s = "bar "
-	for _, o in ipairs(outs) do s = s .. "%{S:" .. o.name .. "}" .. warren.bartext(o.name) end
+	for _, o in ipairs(outs) do s = s .. "%{S:" .. o.name .. "}%{l}" .. warren.bartext(o.name) end
 	if again or s ~= lastbar then
 		lastbar = s
 		wm.tell(s)
@@ -344,8 +344,9 @@ function warren.view(n)
 	if not n or n < 1 or n > 9 or n == m.ws then return end
 	local o = out(selmon)
 	wm.slide(math.floor((o.x1 - o.x0) * warren.slide) * (n > m.ws and 1 or -1), 0)
+	m.sel[m.ws] = sel
 	m.last, m.ws = m.ws, n
-	sel = nil
+	sel = m.sel[n]	-- arrange finds another if it is gone
 	warren.arrange()
 	wm.slide(0, 0)
 end
@@ -495,16 +496,30 @@ local function run(cmd)
 	wm.new()
 end
 
--- foot in our colours, or as it is if it is too old to know these options.
+-- kitty in our colours, or 9term where there is no kitty. All windows are one
+-- kitty's (-1), as the first takes long to start; one for this p9wm and these colours.
+local pid = io.open("/proc/self/stat")
+pid = pid and pid:read("n") or 0
 local function term()
 	if warren.term then return warren.term end
 	local c = warren.colors
-	local o = string.format("-o colors-dark.alpha=0.82 -o colors-dark.background=%s -o colors-dark.foreground=%s",
-		c.bg:gsub("^#", ""):sub(1, 6), c.fg:gsub("^#", ""):sub(1, 6))
-	return "sh -c 'foot -C " .. o .. " 2>/dev/null && exec foot " .. o .. " \"$@\"; exec foot \"$@\"' foot"	-- and a command after it
+	local bg, fg = c.bg:gsub("^#", ""):sub(1, 6), c.fg:gsub("^#", ""):sub(1, 6)
+	local o = string.format("-1 --instance-group p9wm-%d-%s-%s -o background_opacity=0.82 -o background=#%s -o foreground=#%s",
+		pid, bg, fg, bg, fg)
+	return "sh -c 'command -v kitty >/dev/null && exec kitty " .. o .. " \"$@\"; exec 9term \"$@\"' kitty"	-- and a command after it
 end
 
 function warren.terminal() run(term()) end
+
+-- Start that kitty before it is wanted, with a window that never shows. It ends
+-- with p9wm, and at once where there is no /wm (without -ns).
+local warmed
+function warren.warmterminal()
+	if warren.term or not wm.wayland or warmed == term() then return end
+	warmed = term()
+	wm.spawn("sh -c 'command -v kitty >/dev/null && [ -e /wm/clone ] || exit 0; exec " .. warmed:match("exec (kitty .-) \"%$@\"")
+		.. " --start-as=hidden sh -c \"exec cat /wm/event >/dev/null\"'")
+end
 
 function warren.launcher()
 	if type(warren.menu) == "function" then return warren.menu() end
@@ -850,6 +865,7 @@ function warren.start()
 		wm.spawn("sh -c 'p9msg -r session/state >/dev/null 2>&1 || exec p9session p9settings'")
 	end
 	warren.arrange()
+	warren.warmterminal()
 end
 
 return warren

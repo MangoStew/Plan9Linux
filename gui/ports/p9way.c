@@ -2,7 +2,7 @@
  * p9way: run a Wayland program in p9wm windows, through the windows' files
  * alone. For programs too tied to Wayland to port.
  *
- *	p9way foot
+ *	p9way icecat
  *
  * It starts a p9wl of its own and plays p9wm's side of p9wl's socket
  * (gui/p9wm/wm/ext.c has the messages), with a P9win per window. So a program needs

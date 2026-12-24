@@ -26,7 +26,8 @@ enum {	/* P9event.type */
 	P9key,		/* rune, the key as it types unshifted, went down or up */
 	P9text,		/* rune was typed; after its P9key, if it has one */
 	P9focus,	/* down: 1 the keyboard is ours, 0 it isn't */
-	P9gone		/* the window was deleted: end */
+	P9gone,		/* the window was deleted: end */
+	P9scale		/* p9win_scale may have changed */
 };
 
 enum {	/* buttons */
@@ -56,12 +57,16 @@ struct P9event {
 };
 
 int	p9win_here(void);	/* 1 if this program is in a p9wm window */
+int	p9win_new(void);	/* 1 if p9win_open(1) can make one, also where there is none to be in */
 P9win*	p9win_open(int another);	/* 0: the window we are in; 1: a new one */
 void	p9win_close(P9win*);
 int	p9win_fd(P9win*);	/* readable when there are events */
 int	p9win_event(P9win*, P9event*);	/* 1, or 0: none now */
 
 int	p9win_size(P9win*, int *w, int *h);
+/* How large to draw, 1 for normal: the scale of the monitor the window is on;
+ * NULL: of the first one. Sizes are pixels whatever it is. */
+double	p9win_scale(P9win*);
 void	p9win_ask(P9win*, int w, int h);	/* a size we'd like; a P9resize if we get it */
 /* Pixels, x8r8g8b8, to draw in. The same ones until w or h changes. */
 uint32_t*	p9win_pixels(P9win*, int w, int h, int *stride);
@@ -80,6 +85,9 @@ int	p9win_vsync(P9win*);
 
 void	p9win_title(P9win*, const char*);
 void	p9win_full(P9win*, int on);
+/* The pixels are a8r8g8b8, premultiplied, and show what is behind, if the policy
+ * allows it and a GPU draws. Say so before the first p9win_show. */
+void	p9win_alpha(P9win*, int on);
 void	p9win_awake(P9win*, int on);	/* a film is on: the screen isn't to lock */
 /* Have the keys that are the window manager's too, for a desktop in a window;
  * super-escape is the user's way to turn that off and on. */

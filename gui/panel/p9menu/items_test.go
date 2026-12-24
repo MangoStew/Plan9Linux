@@ -42,8 +42,8 @@ func TestSearch(t *testing.T) {
 	if m := search(items, "ffx"); !reflect.DeepEqual(m[0].at, []int{0, 4, 6}) {
 		t.Errorf("ffx at %v", m[0].at)
 	}
-	more := append([]item{{name: "tee", command: true}, {name: "Foot", also: []string{"Terminal"}}}, items...)
-	for q, first := range map[string]string{"te": "Foot", "tee": "tee"} {
+	more := append([]item{{name: "tee", command: true}, {name: "Kitty", also: []string{"Terminal"}}}, items...)
+	for q, first := range map[string]string{"te": "Kitty", "tee": "tee"} {
 		if m := search(more, q); m[0].item.name != first {
 			t.Errorf("%s: %s, want %s", q, m[0].item.name, first)
 		}

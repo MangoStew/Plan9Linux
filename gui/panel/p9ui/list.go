@@ -329,7 +329,33 @@ func (a *art) draw(c *panel.Canvas, o *op, k float64) error {
 				l = append(l, box(x0+b, y0+b, w-2*b, h-2*b, o.radius*k-b, true)...)
 			}
 		}
-		c.FillIn(around(l, 0), o.color, func(z panel.Path) { fill(l, z) })
+		// Only the corners need the outline: it goes through every pixel
+		// of what it is in. The rest is rectangles.
+		all := image.Rect(int(x0), int(y0), int(x1), int(y1)).Intersect(c.Bounds())
+		edge := int(math.Ceil(o.radius * k))
+		b := 0
+		if o.border > 0 {
+			b = int(max(1, whole(o.border*k)))
+			edge = max(edge, b)
+		}
+		top, bottom := int(y0)+edge, int(y1)-edge
+		if top >= bottom || max(math.Abs(x0), math.Abs(y0), math.Abs(x1), math.Abs(y1)) > 1e6 {
+			c.FillIn(around(l, 0), o.color, func(z panel.Path) { fill(l, z) })
+			return nil
+		}
+		if edge > 0 {
+			for _, r := range []image.Rectangle{
+				image.Rect(all.Min.X, int(y0), all.Max.X, top), image.Rect(all.Min.X, bottom, all.Max.X, int(y1)),
+			} {
+				c.FillIn(r, o.color, func(z panel.Path) { fill(l, z) })
+			}
+		}
+		if b == 0 || 2*b >= int(w) {
+			c.FillRect(image.Rect(int(x0), top, int(x1), bottom), o.color)
+		} else {
+			c.FillRect(image.Rect(int(x0), top, int(x0)+b, bottom), o.color)
+			c.FillRect(image.Rect(int(x1)-b, top, int(x1), bottom), o.color)
+		}
 	case "line", "path":
 		l := []seg{{kind: 'M', p: pt{x, y}}, {kind: 'L', p: pt{o.w * k, o.h * k}}}
 		if o.kind == "path" {

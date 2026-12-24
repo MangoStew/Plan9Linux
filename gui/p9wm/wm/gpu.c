@@ -60,7 +60,7 @@ static struct {
 	struct {		/* effects: made at their first use */
 		int made, bad;
 		GLuint prog, blur;
-		GLint mode, swap, src, dst, box, rad, alpha, opaque, c1, c2, dir, width, scale;
+		GLint mode, swap, src, dst, box, rad, alpha, opaque, c1, c2, dir, width, scale, org;
 		GLint bstep, bup, bscale;
 		struct Blur {	/* for two sizes of monitor, or each frame makes them anew */
 			GLuint tex[Maxblur+1], fbo[Maxblur+1];
@@ -117,7 +117,7 @@ static const char fxfrag[] =
 	"uniform int mode;\n"
 	"uniform bool swap, opaque;\n"
 	"uniform vec4 src, dst, box, c1, c2;\n"
-	"uniform vec2 dir, scale;\n"
+	"uniform vec2 dir, scale, org;\n"
 	"uniform float rad, alpha, width;\n"
 	"out vec4 c;\n"
 	"float shape(vec4 b, float r){\n"	/* distance to its edge, < 0 inside */
@@ -147,7 +147,7 @@ static const char fxfrag[] =
 	"		float f = 1.0 - smoothstep(-width, width, d);\n"
 	"		c = vec4(c1.rgb*c1.a, c1.a)*f*(1.0 - clamp(0.5 - shape(dst, rad), 0.0, 1.0));\n"
 	"	}else{\n"
-	"		c = vec4(texture(under, gl_FragCoord.xy*scale).rgb, 1.0)*m;\n"
+	"		c = vec4(texture(under, gl_FragCoord.xy*scale - org).rgb, 1.0)*m;\n"
 	"		if(opaque) c *= smoothstep(0.15, 0.35, pic().a);\n"
 	"	}\n"
 	"	c *= alpha;\n"
@@ -784,7 +784,7 @@ mkfx(void)
 #define U(f, n) g.fx.f = glGetUniformLocation(p, n)
 	U(mode, "mode"); U(swap, "swap"); U(src, "src"); U(dst, "dst"); U(box, "box");
 	U(rad, "rad"); U(alpha, "alpha"); U(opaque, "opaque"); U(c1, "c1"); U(c2, "c2");
-	U(dir, "dir"); U(width, "width"); U(scale, "scale");
+	U(dir, "dir"); U(width, "width"); U(scale, "scale"); U(org, "org");
 	glUseProgram(p);
 	glUniform1i(glGetUniformLocation(p, "under"), 1);
 	p = g.fx.blur;
@@ -851,7 +851,14 @@ gpu_shaped(Tex *t, const double *dst, const double *src, const Shape *s, int opa
 	c[1] = dst[1] > clip[1] ? (int)dst[1] : clip[1];
 	c[2] = dst[0]+dst[2] < clip[2] ? (int)(dst[0]+dst[2]+0.999) : clip[2];
 	c[3] = dst[1]+dst[3] < clip[3] ? (int)(dst[1]+dst[3]+0.999) : clip[3];
-	if(!fxbegin(Fpic, s, c))
+	gpu_shapedall(t, dst, src, s, opaque, c);
+}
+
+/* The same, and what of s is beyond dst is as dst's nearest edge. */
+void
+gpu_shapedall(Tex *t, const double *dst, const double *src, const Shape *s, int opaque, const int *clip)
+{
+	if(!fxbegin(Fpic, s, clip))
 		return;
 	fxpic(t, dst, src);
 	glUniform1i(g.fx.opaque, opaque);
@@ -944,19 +951,80 @@ blurpass(int from, int to, const int *r)
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
+/* Whether k is the blur for s in the target in use. */
+int
+gpu_blurkept(const Blurred *k, const Shape *s, int n)
+{
+	return k->ok && k->n == (n > Maxblur ? Maxblur : n)
+		&& k->box[0] == s->x0 && k->box[1] == s->y0 && k->box[2] == s->x1 && k->box[3] == s->y1
+		&& k->ox == g.ox && k->oy == g.oy && k->w == g.to->w && k->h == g.to->h && k->swap == g.to->swap;
+}
+
+void
+gpu_blurfree(Blurred *k)
+{
+	if(k->tex){
+		glDeleteFramebuffers(1, &k->fbo);
+		glDeleteTextures(1, &k->tex);
+	}
+	k->tex = k->fbo = 0;
+	k->ok = k->seen = 0;
+}
+
+/* Keep the blur just made of r. */
+static void
+blurkeep(Blurred *k, const Shape *s, int n, const int *r)
+{
+	int w, h;
+
+	w = (r[2]+1)/2 - r[0]/2;
+	h = (r[3]+1)/2 - r[1]/2;
+	if(k->tex == 0 || (k->r[2]+1)/2 - k->r[0]/2 != w || (k->r[3]+1)/2 - k->r[1]/2 != h){
+		gpu_blurfree(k);
+		k->tex = mktex();
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, w, h);
+		glGenFramebuffers(1, &k->fbo);
+		glBindFramebuffer(GL_FRAMEBUFFER, k->fbo);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, k->tex, 0);
+		if(glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE){
+			gpu_blurfree(k);
+			return;
+		}
+	}
+	glDisable(GL_SCISSOR_TEST);
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, g.fx.b->fbo[0]);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, k->fbo);
+	glBlitFramebuffer(r[0]/2, r[1]/2, r[0]/2 + w, r[1]/2 + h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	glEnable(GL_SCISSOR_TEST);
+	memcpy(k->r, r, sizeof k->r);
+	k->box[0] = s->x0; k->box[1] = s->y0; k->box[2] = s->x1; k->box[3] = s->y1;
+	k->n = n;
+	k->ox = g.ox; k->oy = g.oy;
+	k->w = g.to->w; k->h = g.to->h;
+	k->swap = g.to->swap;	/* its colours are in that order */
+	k->ok = 1;
+}
+
 /* What is drawn so far, blurred, where s is; with t, only where that, drawn
  * at tx ty, isn't (nearly) clear. n: how much, 1 to Maxblur; the blur takes
- * in gpu_blurreach(n) pixels around s, which must be drawn. */
+ * in gpu_blurreach(n) pixels around s, which must be drawn, unless k is it
+ * already (gpu_blurkept). It becomes that the second time in a row: what
+ * changes with each frame isn't worth a copy. */
 void
-gpu_blur(const Shape *s, int n, Tex *t, double tx, double ty, const int *clip)
+gpu_blur(const Shape *s, int n, Tex *t, double tx, double ty, const int *clip, Blurred *k)
 {
-	int i, m, r[4];
+	int i, m, kept, r[4];
 	double dst[4], src[4];
 
 	if(!mkfx())
 		return;
 	if(n > Maxblur)
 		n = Maxblur;
+	kept = gpu_blurkept(k, s, n);
+	if(kept)
+		goto draw;
 	m = gpu_blurreach(n);
 	/* whole pixels of the coarsest level, so that nothing shimmers */
 	r[0] = ((int)s->x0 - g.ox - m) & -(2<<n);
@@ -986,14 +1054,25 @@ gpu_blur(const Shape *s, int n, Tex *t, double tx, double ty, const int *clip)
 		blurpass(i, i+1, r);
 	for(i = n; i > 0; i--)
 		blurpass(i, i-1, r);
+	if(k->seen)
+		blurkeep(k, s, n, r);
+	k->seen = 1;
 	glBindFramebuffer(GL_FRAMEBUFFER, g.to->fbo);
 	glViewport(0, 0, g.to->w, g.to->h);
-
+draw:
 	glActiveTexture(GL_TEXTURE1);
-	glBindTexture(GL_TEXTURE_2D, g.fx.b->tex[0]);
+	glBindTexture(GL_TEXTURE_2D, kept ? k->tex : g.fx.b->tex[0]);
 	glActiveTexture(GL_TEXTURE0);
 	if(fxbegin(Fblur, s, clip)){
-		glUniform2f(g.fx.scale, 0.5f/g.fx.b->w[0], 0.5f/g.fx.b->h[0]);
+		if(kept){
+			i = (k->r[2]+1)/2 - k->r[0]/2;
+			m = (k->r[3]+1)/2 - k->r[1]/2;
+			glUniform2f(g.fx.scale, 0.5f/i, 0.5f/m);
+			glUniform2f(g.fx.org, (float)(k->r[0]/2)/i, (float)(k->r[1]/2)/m);
+		}else{
+			glUniform2f(g.fx.scale, 0.5f/g.fx.b->w[0], 0.5f/g.fx.b->h[0]);
+			glUniform2f(g.fx.org, 0, 0);
+		}
 		glUniform1i(g.fx.opaque, t != NULL);
 		if(t){
 			dst[0] = tx; dst[1] = ty; dst[2] = src[2] = t->w; dst[3] = src[3] = t->h;

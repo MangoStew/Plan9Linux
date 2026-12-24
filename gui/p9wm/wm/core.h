@@ -41,6 +41,7 @@ struct Conn {
 	Rectangle stale;	/* and what of it is out of date */
 	struct Buf *dma[4];	/* its GPU buffers (/wm/shm's dmabuf) */
 	struct Buf *dcur;	/* the one it shows, instead of screenimage */
+	struct Buf *dold;	/* that one, if its slot has another by now: it stays until the next show */
 	Conn	*next;
 };
 

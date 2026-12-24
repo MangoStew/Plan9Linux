@@ -21,7 +21,6 @@ What we did, as examples:
 |---+---+---|
 | mpv | =gui/ports/mpv/vo_p9.c=, an output like its X11 one | one struct of functions to fill in |
 | kitty | =gui/ports/kitty/p9_window.c=, a fourth module beside x11, wayland, cocoa | its GLFW has a fixed list of platform functions |
-| foot | =p9way foot= | Wayland is its design: about 15,000 lines use it |
 | emacs (pgtk) | =p9way emacs= | GTK draws and handles input; that would be a GDK back end |
 
 =guix build -f gui/ports/guix.scm= builds mpv and kitty. Elsewhere, run
@@ -31,8 +30,8 @@ build as usual. Outside p9wm both work as they always did.
 * p9way: unmodified programs
 
 #+begin_example
-p9way foot
 p9way emacs
+p9way icecat
 #+end_example
 
 starts a p9wl for this program alone and shows its windows through =/wm=.
@@ -52,7 +51,7 @@ with the program and gives its exit status. p9wm needs no =-wl=.
 
 | Wayland | =/wm= | =p9win.h= |
 |---+---+---|
-| =wl_display_connect= | are there =/wm/shm=, =mouse=, =kbd=, =wctl=, =winid=? | =p9win_here= |
+| =wl_display_connect= | are there =/wm/shm=, =mouse=, =kbd=, =wctl=, =winid=? A program that =wm.spawn= started has only =/wm/clone=, for new windows | =p9win_here=, =p9win_new= |
 | =xdg_toplevel=, the first | the window you were started in: it exists already | =p9win_open(0)= |
 | =xdg_toplevel=, others | open =clone=, read N; the files are in =win/N/=; close it: gone | =p9win_open(1)= |
 | =configure=, its size | an =r= record in =mouse=; then the size from =wctl=, or =shm= | =P9resize=, =p9win_size= |
@@ -65,7 +64,8 @@ with the program and gives its exit status. p9wm needs no =-wl=.
 | =wl_buffer.release= | the write returned: draw again | same |
 | frame callback | read =shm= after a =show= | =p9win_vsync= |
 | idle inhibitor | =awake 1= (or 0) to =shm=; it ends when =shm= is closed | =p9win_awake= |
-| scale | =/wm/scale=: a line a monitor, name and number; sizes stay pixels | |
+| scale | =/wm/scale=: a line a monitor, name and number; sizes stay pixels | =p9win_scale=, =P9scale= |
+| alpha in the pixels | =alpha 1= to =shm=, before the first =show= | =p9win_alpha= |
 | dmabuf | =dmabuf ...=, =show SLOT= to =shm= | =p9win_dmabuf=, =showbuf=; =p9gl= does it |
 | =wl_pointer= | =mouse=: =m x y buttons msec=; the wheel is buttons 8 and 16 | =P9mouse= |
 | =wl_keyboard= + xkbcommon | =kbd=: =k= / =K= keys now down, =c= a character | =P9key=, =P9text= |
@@ -118,8 +118,10 @@ no GPU or is another machine, it reads the frame back (=P9GL=readback=: always).
   =p9_window.c= does. Text can also come with no key: composed, or written
   by a script.
 - *Repeat* is p9wm's: =P9text= with =repeat= set. Don't run a timer.
-- *No scale yet.* Sizes are pixels; =/wm/scale= says how large to draw, and =p9win= does not read it.
-- *Pixels are opaque.* Blend with your background before showing.
+- *Sizes are pixels*, whatever the scale: =p9win_scale= says how large to draw, and =P9scale= that it may have changed
+  (another monitor, or a new number). kitty uses it; mpv, SDL and p9way don't yet.
+- *Pixels are opaque* unless you call =p9win_alpha=. Then they are premultiplied, and what is behind shows only if
+  the policy's =alpha= is on and p9wm draws on the GPU; else they look darker, as on black.
 - *One clipboard*, text only, and nothing says when it changes: read it
   when pasting. Keep an X-style primary selection inside the program.
 - *Shared memory needs the same machine.* Over the network =buf= fails;
@@ -153,7 +155,8 @@ stops if it doesn't find them (=gui/ports/patch-lib.sh=), and the rest in new fi
 
 - mpv: scaled by the CPU; no hardware decoding to the screen, no HDR. For
   large video use =p9wm -wl= and mpv's own outputs.
-- kitty: no panels, no IME, no transparent background.
+- kitty: no panels, no IME, no pointer shapes but the arrow and the beam. It is warren's terminal: native under =p9wm -ns=, else
+  the same program through p9wl. When p9wm closes its window it ends without asking.
 - p9gl: frames stay on the GPU only if p9wm draws on it too (=-gpu=), and may
   open our descriptors: with Yama's =ptrace_scope= 1 or more they are read back.
   It relies on the kernel's implicit sync: right for AMD and Intel, not NVIDIA.

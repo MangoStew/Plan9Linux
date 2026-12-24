@@ -186,15 +186,16 @@ type Panel struct {
 	dir   string        // panel/ID or win/ID
 	clone *client9p.Fid // a window's: it lasts as long as this
 
-	d    *Desk
-	ctl  *client9p.Fid
-	shm  *client9p.Fid // nil: no shared memory with p9wm
-	win  *client9p.Fid // then: images
-	mem  *os.File
-	c    *Canvas
-	data []byte // the mapping
-	quit chan struct{}
-	once sync.Once
+	d     *Desk
+	ctl   *client9p.Fid
+	shm   *client9p.Fid // nil: no shared memory with p9wm
+	win   *client9p.Fid // then: images
+	mem   *os.File
+	c     *Canvas
+	data  []byte // the mapping
+	sized bool   // it had a canvas before
+	quit  chan struct{}
+	once  sync.Once
 }
 
 // Panel makes one; the settings are lines for its ctl.
@@ -435,10 +436,20 @@ func (p *Panel) Canvas() (*Canvas, error) {
 	if err != nil {
 		return nil, err
 	}
+	return p.CanvasOf(w, h)
+}
+
+// Size is the size that Canvas would have. For who asks once and then has
+// CanvasOf: each question waits for p9wm, which is busy during a drag.
+func (p *Panel) Size() (w, h int, err error) { return p.size() }
+
+// CanvasOf is Canvas for a size already known.
+func (p *Panel) CanvasOf(w, h int) (*Canvas, error) {
+	var err error
 	if p.c != nil && p.c.W == w && p.c.H == h {
 		return p.c, nil
 	}
-	p.drop()
+	p.c = nil
 	if p.win == nil {
 		if err = p.share(w, h); err == nil {
 			return p.c, nil
@@ -459,24 +470,35 @@ func (p *Panel) Canvas() (*Canvas, error) {
 
 // share gets memory that p9wm maps too.
 func (p *Panel) share(w, h int) error {
-	f, err := memfd(4 * w * h)
-	if err != nil {
-		return err
+	n := 4 * w * h
+	if len(p.data) >= n && len(p.data) <= 8*n {
+		clear(p.data[:n]) // p9wm copied what it showed
+	} else {
+		p.drop()
+		room := n
+		if p.sized { // it changes size: more, for the next ones
+			room += n / 2
+		}
+		f, err := memfd(room)
+		if err != nil {
+			return err
+		}
+		p.mem = f
+		if p.data, err = syscall.Mmap(int(f.Fd()), 0, room, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED); err != nil {
+			return err
+		}
 	}
-	p.mem = f
-	if p.data, err = syscall.Mmap(int(f.Fd()), 0, 4*w*h, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED); err != nil {
-		return err
-	}
-	m := fmt.Sprintf("buf %d %d %d %d %d", os.Getpid(), f.Fd(), w, h, 4*w)
+	m := fmt.Sprintf("buf %d %d %d %d %d", os.Getpid(), p.mem.Fd(), w, h, 4*w)
 	if _, err := p.shm.WriteAt(context.Background(), []byte(m), 0); err != nil {
 		return err
 	}
-	if p.clone != nil {
+	if p.clone != nil && !p.sized { // once does
 		if _, err := p.shm.WriteAt(context.Background(), []byte("alpha 1"), 0); err != nil {
 			return err
 		}
 	}
-	p.c = &Canvas{Pix: p.data, W: w, H: h}
+	p.sized = true
+	p.c = &Canvas{Pix: p.data[:n], W: w, H: h}
 	return nil
 }
 

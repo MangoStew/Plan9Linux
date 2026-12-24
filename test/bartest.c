@@ -1,6 +1,7 @@
 /* For step7-wayland.sh: a bar or wallpaper of one colour, or a
- * menu: at the top, with the keyboard; f, o, return end it with 0, escape with 1.
- * bartest top|bottom|left|right|wall|menu SIZE ZONE RRGGBB */
+ * menu: at the top, with the keyboard; k, i, return end it with 0, escape with 1.
+ * half: a bar at the top that takes the mouse in its left half only.
+ * bartest top|half|bottom|left|right|wall|menu SIZE ZONE RRGGBB */
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <stdlib.h>
@@ -18,6 +19,7 @@ static struct zwlr_layer_shell_v1 *shell;
 static struct wl_surface *surf;
 static struct wl_seat *seat;
 static uint32_t color;
+static int half;
 
 static void
 global(void *d, struct wl_registry *r, uint32_t name, const char *i, uint32_t v)
@@ -51,6 +53,12 @@ configure(void *d, struct zwlr_layer_surface_v1 *l, uint32_t serial, uint32_t w,
 	pool = wl_shm_create_pool(shm, fd, 4*w*h);
 	wl_surface_attach(surf, wl_shm_pool_create_buffer(pool, 0, w, h, 4*w, WL_SHM_FORMAT_ARGB8888), 0, 0);
 	wl_surface_damage(surf, 0, 0, w, h);
+	if(half){
+		struct wl_region *g = wl_compositor_create_region(comp);
+		wl_region_add(g, 0, 0, w/2, h);
+		wl_surface_set_input_region(surf, g);
+		wl_region_destroy(g);
+	}
 	wl_surface_commit(surf);
 	wl_shm_pool_destroy(pool);
 	close(fd);
@@ -61,15 +69,15 @@ static const struct zwlr_layer_surface_v1_listener lst = { configure, closed };
 static void
 key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t t, uint32_t code, uint32_t down)
 {
-	static int n;	/* of "fo" typed */
+	static int n;	/* of "ki" typed */
 
 	if(!down)
 		return;
 	switch(code){	/* evdev's */
 	case 1: exit(1);
 	case 28: if(n == 2) exit(0); break;
-	case 33: n = 1; break;
-	case 24: n = n == 1 ? 2 : 0; break;
+	case 37: n = 1; break;
+	case 23: n = n == 1 ? 2 : 0; break;
 	}
 }
 static void keymap(void *d, struct wl_keyboard *k, uint32_t f, int fd, uint32_t n) { close(fd); }
@@ -93,12 +101,13 @@ main(int argc, char **argv)
 	size = atoi(argv[2]);
 	color = strtoul(argv[4], NULL, 16);
 	wall = strcmp(argv[1], "wall") == 0;
+	half = strcmp(argv[1], "half") == 0;
 	surf = wl_compositor_create_surface(comp);
 	l = zwlr_layer_shell_v1_get_layer_surface(shell, surf, NULL,
 		wall ? ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND : ZWLR_LAYER_SHELL_V1_LAYER_TOP, "bartest");
 	/* all edges but the one opposite; top 1 bottom 2 left 4 right 8 */
 	a = 15;
-	if(strcmp(argv[1], "top") == 0 || strcmp(argv[1], "menu") == 0) a &= ~2;
+	if(half || strcmp(argv[1], "top") == 0 || strcmp(argv[1], "menu") == 0) a &= ~2;
 	if(strcmp(argv[1], "bottom") == 0) a &= ~1;
 	if(strcmp(argv[1], "left") == 0) a &= ~8;
 	if(strcmp(argv[1], "right") == 0) a &= ~4;

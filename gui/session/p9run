@@ -1,15 +1,14 @@
 #!/bin/sh
 # Run p9wm on this VT: p9d, then p9wm -b kms with any arguments given here.
 #   p9run [-ns] [-init FILE] [-wl=false] ...
-# Wayland programs are on (-wl): super-return is foot, super-p p9menu.
+# Wayland programs are on (-wl): super-return is kitty, super-p p9menu.
 # X programs work too, given xwayland-satellite and Xwayland (-x=false: no).
 # Installed by guix.scm, which fills in @PLAN9@; see run.sh.
 # Ctrl-Alt-Backspace quits (not while locked). Exit status 3: log out. Logs: ~/.local/state/p9/{p9wm,p9d}.log
 bin=$(dirname "$(readlink -f "$0")")
 export PLAN9=@PLAN9@
-# foot and the X server come last: your own, if installed, win
-export PATH="$bin:$bin/9:$PATH:$PLAN9/bin:@WLBIN@"
-export TERMINFO_DIRS="$TERMINFO_DIRS:@FOOT@/share/terminfo"	# the first, empty, is the default place
+# our kitty comes first: another would go through Wayland. The X server comes last: your own, if installed, wins
+export PATH="$bin:$bin/9:@KITTY@$PATH:$PLAN9/bin:@WLBIN@"
 # Wayland needs this directory; a login without logind (Alpine's) doesn't make it
 if [ -z "$XDG_RUNTIME_DIR" ]; then
 	export XDG_RUNTIME_DIR="/tmp/xdg-$(id -u)"

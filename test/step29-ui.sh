@@ -184,6 +184,18 @@ check "the last one, by the user: it ends well" t 'none && waitfor "grep -qx 0 $
 p9ui "$T/w.lua" two float >"$T/ev" 2>"$T/err" & Q=$!
 check "a size at once"          t 'is 305 255 ff0000 && is 495 345 000080 && is 290 300 $bare'
 p9msg key c; check "p:close()"  t 'none && waitfor "! kill -0 $Q" && said closed'
+cat >"$T/every.lua" <<'E'
+local p = window{ title = "every" }
+function p.key(k) if k == "c" then p:close() end end
+every(100, function() io.write "tick\n" io.stdout:flush() end)
+E
+p9ui "$T/every.lua" >"$T/ev" & Q=$!
+waitfor '[ -n "$(wins)" ]'; p9msg -w win/$(wins)/ctl delete
+check "closed by the user, a timer doesn't keep it" t 'none && waitfor "! kill -0 $Q"'
+p9ui "$T/every.lua" >"$T/ev" & Q=$!
+waitfor '[ -n "$(wins)" ]'; sleep 0.2; p9msg key c; none; : >"$T/ev"
+check "closed by itself, it does" t 'waitfor "grep -q tick $T/ev" && kill -0 $Q'
+kill $Q
 p9ui "$T/w.lua" two >"$T/ev" 2>"$T/err" & Q=$!
 waitfor '[ -n "$(wins)" ]'; w=$(wins); is 400 300 000080
 check "no panel's settings"     t '! p9msg -w ui/$w/ctl layer top && ! p9msg -w ui/$w/ctl size 5'

@@ -15,7 +15,6 @@
              (gnu packages lua)
              (gnu packages pkg-config)
              (gnu packages plan9)
-             (gnu packages terminals)
              (gnu packages wm)
              (gnu packages xdisorg)
              (gnu packages xorg))
@@ -24,6 +23,10 @@
 
 (define plan9linux-tools
   (load (string-append %source-dir "/guix-tools.scm")))
+
+;; kitty with p9wm windows of its own (gui/ports/kitty/)
+(define kitty-plan9
+  (cadr (load (string-append %source-dir "/gui/ports/guix.scm"))))
 
 (define (source-file? file stat)
   ;; Only what the build needs: no bin/, no editor or VCS litter, no docs.
@@ -88,9 +91,8 @@
               (copy-file "src/plan9linux/gui/session/p9run" run)
               (substitute* run
                 (("@PLAN9@") #$(file-append plan9port "/plan9"))
-                (("@FOOT@") #$foot)
-                (("@WLBIN@") (string-append #$(file-append foot "/bin") ":"
-                                            #$(file-append xwayland-satellite "/bin") ":"
+                (("@KITTY@") #$(file-append kitty-plan9 "/bin:"))
+                (("@WLBIN@") (string-append #$(file-append xwayland-satellite "/bin") ":"
                                             #$(file-append xorg-server-xwayland "/bin") ":"
                                             ;; for the volume and brightness keys (p9ui :osd)
                                             #$(file-append wireplumber "/bin") ":"
@@ -98,7 +100,7 @@
               (chmod run #o555)))))))
   (native-inputs (list pkg-config wayland wayland-protocols wlr-protocols))
   (inputs (list plan9linux-tools plan9port linux-pam pixman lua-5.4 libdrm mesa libseat libinput eudev libxkbcommon
-                wayland foot xwayland-satellite xorg-server-xwayland wireplumber brightnessctl))
+                wayland kitty-plan9 xwayland-satellite xorg-server-xwayland wireplumber brightnessctl))
   (home-page "https://example.invalid/plan9linux")
   (synopsis "Plan 9 namespaces and file servers on top of Linux")
   (description

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Step-23 test, headless: the XFCE desktop (gui/desktops/xfce/, gui/p9wm/wm/lua/xfwm.lua), with
-# XFCE's own unmodified programs, a foot and a Plan 9 window.
+# XFCE's own unmodified programs, a kitty and a Plan 9 window.
 #   ./dev.sh ./build.sh && ./dev.sh test/step23-xfce.sh
 # XFCE comes from Guix (gui/desktops/xfce/programs.scm). SHOTS=DIR keeps pictures.
 cd "$(dirname "$0")/.." || exit 1
@@ -67,21 +67,24 @@ key $((F+1)) $CTL
 check "ctl-f1 goes back"         waitfor '[ "$(status | cut -c1-2)" = 1/ ]'
 
 echo "--- a program with its own title bar"
-foot -W 80x24 2>/dev/null &
+kitty --config NONE -o remember_window_size=no -o initial_window_width=80c -o initial_window_height=24c -o confirm_os_window_close=0 2>/dev/null &
 waitfor '[ "$(nwin)" = 2 ]'; G=$(last); sleep 1
 set -- $(rect $G); w=$(($3-$1)) h=$(($4-$2)) x=$1 y=$2
-check "foot chose its size"      test $w -ge 400 -a $h -ge 300 -a $w -lt 1200
+check "kitty chose its size"     test $w -ge 400 -a $h -ge 300 -a $w -lt 1200
 check "in the middle"            test $((x+w/2)) -ge 638 -a $((x+w/2)) -le 642
 type "echo hi >$T/typed"
 check "typing reaches it"        waitfor "[ -s $T/typed ]"
-click $((x+w-44)) $((y+16))
+shot titlebar
+click $((x+w-39)) $((y+16))
 check "its button maximizes"     waitfor '[ "$(win $G)" = 1+ ]'
-click $((1280-44)) 43
+click $((1280-39)) 43
 check "and restores"             waitfor '[ "$(rect $G)" = "'"$x $y $((x+w)) $((y+h))"'" ]'
-click $((x+w-70)) $((y+16))
+c mouse $((x+100)) $((y+200)) 0; sleep 0.2	# kitty takes its title for dragged until the pointer leaves it
+click $((x+w-63)) $((y+16))
 check "its button minimizes"     waitfor '[ "$(win $G)" = 1- ]'
 key 9 $ALT; click 400 12
 check "the taskbar shows it"     waitfor '[ "$(win $G)" = 1 ]'
+sleep 0.6	# or it is a double click
 c mouse $((x+60)) $((y+16)) 0; c mouse $((x+60)) $((y+16)) 1; sleep 0.3
 c mouse $((x+90)) $((y+56)) 1; sleep 0.1; c mouse $((x+160)) $((y+76)) 1; sleep 0.1; c mouse $((x+160)) $((y+76)) 0
 check "dragging its title moves it" waitfor '[ "$(rect $G | cut -d" " -f1)" -gt '"$((x+20))"' ]'
@@ -91,7 +94,7 @@ key $((F+9)) $ALT; waitfor '[ "$(win $N)" = 1- ]'; b=$(status)
 c reload; sleep 0.5
 check "a reload forgets nothing" test "$(status)" = "$b"
 check "nor starts XFCE again"    test "$(pgrep -s 0 -c -x xfce4-session)" = 1
-shot foot
+shot kitty
 key $((F+4)) $ALT
 check "alt-f4 closes"            waitfor '[ "$(nwin)" = 1 ]'
 

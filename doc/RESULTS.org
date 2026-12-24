@@ -626,8 +626,9 @@ machines (so rcpu's =/mnt/term= was seen on this one only), 9front.
   input regions, so every click went there. It keeps them now (=s_input=,
   =pick=). Reproduced, then fixed, with the real icecat: page and menu. By
   script: =wltest input= in step 11 (with the sanitizers too).
-  Not done: a click on an overlay (a menu, a bar) outside its input region
-  doesn't pass to what is below, since p9wm finds overlays by rectangle.
+  A click on an overlay (a menu, a bar) outside its input region went nowhere, since p9wm found overlays by
+  rectangle. Since 2026-12-23 p9wl tells it the region (=takes=, =ext.c=), and the click is for what is below
+  (step 7; headless only, tty2 untried). Under p9way it is still by rectangle.
 - p9wl puts "p9wl " before a window's title, so labels tell which programs
   aren't native: Wayland and X ones, and those under =p9way=.
 
@@ -973,3 +974,182 @@ Costs are of one core of two; 60 Hz animations in a private headless p9wm at
 - Every resize flashed white: devdraw gives the window a new, white image, and that was on the screen until the
   program drew. Of a program that shows pictures by =shm= the old one now stays, and what is new has the colour
   of its last corner. Plan 9 programs still start from white. Measured: 30 of 40 frames had white, now none.
+- Resizing by a drag lagged on a Celeron N4020: 60 resizes in a second, and the pictures came up to 1.9 s late.
+  A plain background went through the outline code, 50 to 118 ms a picture; every size was drawn, also old
+  ones; and p9ui asked p9wm for size, place and monitors several times for each, waiting its turn every time.
+  Now rectangles are filled directly (4 ms), only the last size counts, one question a resize, and the shared
+  memory is used again. Without the GPU 51 pictures instead of 36, at most 48 ms late; with it 48 instead of 35,
+  at most 163 ms (headless; the rest is waiting for p9wm's frames).
+
+** Programs to strain p9panel and p9ui (=gui/showcase/=; 2026-12-23; headless only, tty2 and the laptop's own screen untried)
+
+- Three p9ui windows (=orrery=, =procmap=, =kaleido=) and three scripts of p9panels (=ledwall=, 25 panels; =almanac=,
+  13; =pulse=, up to 20 and more), all sh, awk and Lua. =gui/showcase/install.sh [USER@HOST]= puts them in =~/.local/bin=.
+- On a Celeron N4020, 1366x768 without a screen, orrery, 330 commands a picture, got 5 pictures a second of the 20
+  it asks for, and 6 with the rectangles filled directly. Script and server waited for each other, each half of
+  one core. Fixed since: 15 to 18 there, before 4 to 5, side by side (2026-12-24, headless). On two cores of
+  the desktop, asked for all it can, 93 instead of 36 (=-gpu off=):
+  - The script took most, not the outlines: 18 ms a picture, much of it =gsub= and =format= in =ui.lua=. The
+    command lines are made in Go now (=line=, =script.go=): 7.8 ms, nearly all of it the script's own.
+  - A script makes its next picture while the last one is drawn; one at most is on its way. An error in drawing
+    still ends the script. =wm.read= and =wm.write= wait for it first.
+  - =panel/raster.go= instead of x/image/vector: it knows which cells have an edge, so a large thin ring costs its
+    line and not its square; and a stroke is one outline, not one for each piece. 8.5 to 6.4 ms a picture.
+    Tests compare both with what was there.
+- ledwall there: 25 p9panels take 0.7 % each and 8 MB; the most is its awk (28 %).
+- Memory there (PSS, so that what is shared counts once; after 3 to 9 s, not a long run): orrery 25 MB, procmap 35,
+  kaleido 32, of which 19 to 27 are the p9ui server, one for all scripts, and 7 to 8 the script. The server still
+  had 24 MB when the last script had ended. pulse 6 MB, 39 with its drawer; almanac 35; ledwall 108: each p9panel has
+  some 4 MB of its own, so many rows are better as one p9ui picture.
+- Every new size of text cost an fc-match, in the server and in =textwidth=. Now one does for all sizes, and the
+  font's file is read once. A font installed later is seen by programs started after that.
+- What awk starts in the background keeps the pipes to its p9panels (busybox's does; gawk closes them), which then
+  stay until that ends: pulse's stayed 3.4 s with 6 s between readings. ledwall and pulse now have the loop that
+  sleeps after awk, in a pipeline, and awk prints how long: the panels go at once.
+
+** Slow machine, headless stress, CPU and GPU (2026-12-24; headless only)
+
+Celeron N4020 (2 cores), 3.7 GB RAM, eweOS; the installed p9wm, driven by p9mcp
+over ssh while a =-b kms= session ran beside it. Headless 1024x768, 6 foot windows,
+=seq 200000= in the smallest, 3 drags, 6 workspace switches. One run.
+
+- No crash, no drawing faults in the screenshots, clean exit.
+- p9wm: 0.63 s CPU over about 10 s (6% of a core), 29 MB RSS at most; p9wl: 0.10 s, 22 MB.
+- =seq 200000=: 2.8 s real. Screenshot: 0.7 s idle, 1.6 s during the output.
+- Not covered: real display output, and sustained load.
+- On the GPU too (=P9WM_GPU=on=; UHD 600, 1366x768, 4 foot windows, the same kind of load, one run each; load average
+  already 3 to 4): p9wm 1.18 s CPU over about 10 s and 101 MB with warren's look; drawn by the CPU, 0.67 s and 35 MB,
+  but without blur, shadows, corners and transparency, so not like for like. =seq 200000= 1.6 s and 1.7 s.
+- =ctl gpucheck=: with blur, shadow, alpha, radius and anim off, 9 of 9 agree (the empty screen; 8 with
+  windows: tiled, after output, drags and workspace switches). With warren's look 93% of pixels differ, as the CPU doesn't draw those effects: it can't check them.
+- To look at: after a drag and =super-2 super-1=, focus was on a tiled window
+  partly under the dragged ones (now floating), not on the one dragged last.
+
+** kitty instead of foot (2026-12-24; works on glados's own screen, the user says; the desktop's tty2 untried)
+
+- warren's terminal, the launcher's, the package's and the tests' is now our kitty (=gui/ports/kitty/=). Without a
+  kitty warren runs 9term: eweOS has no package of it. What is said of foot further up was measured with foot.
+- =wm.spawn= gives a program =/wm/clone= but no window of its own, so the port took itself to be outside p9wm and
+  used Wayland. It now clones its first window too. That is better than starting it in a window: =wsysid= stays
+  =/new=, and an acme started in it doesn't take its window.
+- kitty asks before it closes a window in which something runs. p9wm's is gone by then, so it asked in none and stayed
+  for ever. The port now closes at once.
+- p9run puts our kitty before those in =PATH=: a plain one would go through Wayland.
+- What is behind shows through it, blurred, as it did with foot: =shm= already took =alpha 1=, for p9ui's windows. With
+  frames in GPU memory and read back alike (step 13 compares the colours).
+- The monitor's scale: kitty is told it as X11 programs are, by the dpi: as many pixels, larger letters. A window sent
+  from a monitor at 1 to one at 2 changed at once. =/wm/event= has no line for a scale, but =output change= comes with it.
+- p9wm's screen dumps have no pointer: no test sees the beam.
+- It builds on eweOS too (musl, clang, no X11): =gui/ports/kitty/build.sh=. There, headless on the Celeron: native,
+  see-through, typing, and mod-shift-c. eweOS lacks only simde's headers and a =gl.pc=; its static libintl wants =-flto=.
+- Resizes flashed white, on the user's screen: the earlier cure was for =shm='s =buf= only, and kitty shows GPU buffers.
+  p9wm put white beside a picture smaller than its window, and white in its place when the program gave its slots new
+  buffers before it showed one. Now the old picture stays until the next =show=, on black if it isn't see-through
+  (step 13 stops kitty, and =test/slottest.c=, in between).
+- It was slow to start: Python, mostly. One kitty now makes all windows (=-1=), a hidden one that warren starts:
+  no window of it shows, and it ends with p9wm. From the key to the first picture, headless, three times each:
+
+  | | kitty alone | one kitty | foot |
+  |---+---+---+---|
+  | the Celeron, at 800 MHz | 2.1 to 2.2 s | 0.44 to 0.47 s | 0.29 to 0.31 s |
+  | the desktop | 0.16 to 0.17 s | 0.04 to 0.05 s | 0.03 s |
+
+  The price: about 100 MB from the start, and if that kitty dies, all its windows go. After a change of colours the
+  next one starts alone, slowly.
+
+** Stress on the Celeron N4020 (2026-12-24; private headless p9wm by p9mcp, 1366x768; its real screen untried)
+
+34d319b as installed, against the tree with the faster p9ui; the same scripts, one after the other.
+
+| Load | 34d319b | now |
+|---+---+---|
+| orrery alone, pictures a second (of 20) | 4 to 5 | 15 to 18 |
+| orrery after 150 resizes in a row | 1 to 3 | 9 to 12 |
+| the 150 resizes | 2.6 to 3.0 s | 3.2 to 4.1 s |
+| 24 windows opened and closed, half of them foot | 5.5 to 5.6 s | 5.7 to 6.1 s |
+| orrery, kaleido, procmap, ledwall and pulse at once: orrery | 1 | 3 |
+| a read of =/wm/ctl= meanwhile, median | 7 to 10 ms | 12 to 20 ms |
+
+- Nothing crashed or hung, no window was lost or left. After two rounds of 150 resizes, 24 windows and 250 random
+  clicks, drags and keys, p9wm (25 to 29 MB), p9wl and p9ui have no more memory or open files than before.
+- With both cores full p9wm answers later than before: a script and its server no longer wait for each other, so
+  they leave it less. All five programs together are too much for that machine.
+- =p9mcp='s private p9wm isn't private in all: p9menu's history (=~/.cache/p9menu=) and the shell's are the user's.
+  Random keys with super-p and return start real programs. Leave super-p out, or give it an =XDG_CACHE_HOME= and
+  =HISTFILE=.
+
+** Where the time goes on the Celeron (2026-12-24; 34d319b on its real screen, input by =/wm/ctl=)
+
+Per cent of one core, and of the GPU. The processor stood at 800 MHz of its 2800 all the time, here and in the
+section above: the kernel's default governor is =userspace=, and nothing there sets another.
+
+| What | p9wm | GPU | others |
+|---+---+---+---|
+| at rest, one foot | 1 | 2 | p9ui 15 to 20: see "closed", below |
+| the pointer moves, 100/s | 9 | 0 to 2 | |
+| a foot changes one digit, 20/s | 6 | 18 | |
+| a window is dragged, 100/s | 45 | 57 | p9ui +12, p9panel +7, p9notify, p9session, p9settings 2.5 each |
+| a foot is resized, 60/s | 34 | 44 | foot 52, p9wl 21 |
+| foot prints without end | 12 | 29 | foot 55, p9wl 6 |
+
+A foot's window comes in 97 to 164 ms, the orrery's in 35 to 65. A 9P open, read and close: 1.3 ms.
+
+- *Closed, and still at work*: a p9ui script with an =every= doesn't end when its last window is closed, as =h.timer=
+  counts as something it has (=script.go=, =run=). Three procmaps closed long ago polled =/proc= each 2 s, 5 to 7%
+  of a core each.
+- *gopher-lua never forgets a key*: =t[k] = nil= leaves k in =keys= and =k2i= (a TODO in =table.go=). In procmap the
+  keys are pids cut from the text of =/proc=, and each keeps that whole text: 26 MB after 5 minutes, 94 after 33, 120
+  after 46. The same headless here, window open or closed. Any script whose tables come and go has it.
+- *A blur is drawn anew for each change of the window above it*: =blurgrow= makes one digit the whole window and what
+  is around it. Headless on that GPU, a digit 20/s: GPU 19% and p9wm 7%; with =blur = 0= 1.3% and 2.3%. The
+  shadow costs next to nothing. What is under the window didn't change: its blur could be kept.
+- *Each step of a drag is told to all*: =reshape= sends =geom=, and every reader of =/wm/event= wakes. Only the policy,
+  which has it directly, and =view.go= use it. Of p9wm's time in a drag about 12% of a core is the loop that draws;
+  the rest is other threads, up to 9% of it the input by 9P.
+- There is no way to ask p9wm for its frame times (=doc/RENDER.org=, §9), nor can perf be used there
+  (=perf_event_paranoid=). These numbers are from =/proc= and i915's =fdinfo=. Not known: pictures a second on the panel.
+
+*** Since fixed (2026-12-24; headless only, tty2 and the laptop's screen untried)
+
+Side by side on the same machine, headless on its GPU, still at 800 MHz, twice each:
+
+| What | 34d319b | now |
+|---+---+---|
+| a foot changes a digit, 20/s: GPU, p9wm | 19%, 7% | 1 to 1.5%, 2% |
+| a window dragged, 100/s: lines in =/wm/event= in 4 s | 255 | 40 |
+| the same: other programs, p9wm, GPU | 10%, 38%, 71% | 2.5%, 34%, 75% |
+| procmap, 10 times as fast, after 15 s | 12 to 15 MB, growing | 13 to 14 MB, not |
+| procmap after its window is closed | goes on | ends |
+
+- A window's blur is kept (=Blurred=, =gpu.c=) while nothing under it changes: =damageover= says who drew, =changed=
+  forgets the blurs over that. It is copied only the second time it is needed, so a drag has no copies to pay.
+  Its colours are in the order of the target it was made in: another target (a dump, with KMS) makes its own.
+- A digit in a window's top row costs more (GPU 8%): it is within reach of the bar's blur, which does change.
+- A drag is as dear as before for p9wm and the GPU, and =blur = 0= hardly helps (33%, 70%): it is the redrawing.
+- A window made larger showed a gap (black, or what is behind) until its program had drawn for the new size: seen on
+  the laptop, where that takes long. Now the edge of the old picture goes on into it (=gpu_shapedall=), for 1.5 s at
+  most: a program of one size gets its margin then. Without effects it is one colour, the last corner's, and black for a
+  GPU buffer. p9ui's server also waits longer (600 ms, it was 100) before it draws the old commands at the new size.
+- =test/step32-blur.sh= compares the screen with one whose blurs are all new, after random changes: no pixel differs.
+  With =changed= broken on purpose it fails. =dump= alone (step 12) wouldn't see a wrong blur: it uses the same.
+
+** All tests, and p9mcp on the slow machine (2026-12-24; headless only, tty2 untried)
+
+- The working tree as of 03:38: go test, and all 32 step scripts, 7, 11, 25 and 31 also with the sanitizers, 11 of them
+  also with =P9WM_GPU=on=, step 1 also with =-i=: 1851 checks pass, 2 fail, both in step 18 with FAR=aperture:
+  - "import /net, and connect from there" wants the address it reached; that machine has two and connects from the other.
+  - "rcpu: our files there": its p9mountd takes only a p9d that root owns; the test copies one to the home directory.
+- p9mcp there (the p9wm installed on 2026-12-23), every tool, warren's layouts, most of its keys, two monitors, a reload: no crash.
+  Not tried: lock, quit, volume and brightness keys, swipes.
+- Bugs found, and fixed, each with a check that fails on the old code (steps 15, 27, 5, 7):
+  - warren: a workspace came back with the last window in tiling order focused, not the one that was: =warren.view=
+    forgot it, and unhiding raises each window in turn. Each workspace now remembers its own (=mons[..].sel=).
+  - Bar: with two monitors the second's workspaces were at the right, over the layout's name. In p9panel =%{r}= holds
+    past =%{S:}= (its test says so), so warren now starts each monitor with =%{l}=.
+  - p9mcp: =start= with =ns= gave no =/wm=: "9P server p9wm is not p9d". It now starts a p9d too: =$P9D=, else the one
+    beside it; p9mountd must trust that one.
+  - p9wl: =rune= and =key= of a letter on no key (ü, ✓) typed nothing. It now gets a spare key in the keymap (=addkey=),
+    and keeps it, as X programs may read the keymap late. The usual keymap has 17; then it starts over. 219 new
+    letters in a row reached kitty in order, in about 5 s: each new one is a new keymap for the program to read.
+- After the fixes, all steps but 18 again: all pass, but 21 (a time-out) and 30 (one check) failed once with many
+  at the same time; alone 5 of 5 pass, as on the old code. 18 was not run again.

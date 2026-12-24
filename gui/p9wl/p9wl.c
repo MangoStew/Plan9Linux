@@ -196,6 +196,7 @@ struct Surf {
 	uint32_t anchor, kbd;
 	int mt, mr, mb, ml, lw, lh, lout;
 	int zone, under, reconf;	/* under: below the windows */
+	char *takes;			/* where p9wm was told it takes the mouse; NULL: everywhere */
 	uint32_t edge;
 	/* the image shared with p9wm */
 	uint32_t *map;
@@ -243,6 +244,7 @@ static struct xkb_context *xkb;
 static struct xkb_keymap *keymap;
 static struct xkb_state *xstate;
 static int kmfd = -1, kmsize;
+static char *basemap;			/* keymap's text, before addkey */
 static uint32_t down[64];		/* keys the focused client has down */
 static int ndown;
 static unsigned char pressed[768];	/* as xstate knows */
@@ -1052,6 +1054,46 @@ runesym(int r)
 	return xkb_utf32_to_keysym(r);
 }
 
+static void setkeymap(const char*);
+static void usekeymap(struct xkb_keymap*, int);
+
+/* Give a key that types nothing the symbol want, for a letter that is on no key.
+ * It keeps it: a program may read the keymap long after the key. */
+static int
+addkey(xkb_keysym_t want)
+{
+	struct xkb_keymap *m;
+	xkb_keycode_t c;
+	const char *name;
+	char sym[64], *s, *t, *p, *q;
+	size_t n;
+
+	if(want == XKB_KEY_NoSymbol || xkb_keysym_get_name(want, sym, sizeof sym) <= 0)
+		return 0;
+	/* not above 255: X programs can't have those */
+	for(c = 255; c > 8; c--)
+		if(xkb_keymap_key_get_name(keymap, c) && xkb_keymap_num_layouts_for_key(keymap, c) == 0)
+			break;
+	if(c == 8)
+		return 0;
+	name = xkb_keymap_key_get_name(keymap, c);
+	if((s = xkb_keymap_get_as_string(keymap, XKB_KEYMAP_FORMAT_TEXT_V1)) == NULL)
+		return 0;
+	m = NULL;
+	n = strlen(s) + sizeof sym + 64;
+	if((p = strstr(s, "xkb_symbols")) && (p = strchr(p, '{')) && (t = malloc(n))){
+		q = p+1;
+		snprintf(t, n, "%.*s\n\tkey <%s> { [ %s ] };%s", (int)(q-s), s, name, sym, q);
+		m = xkb_keymap_new_from_string(xkb, t, XKB_KEYMAP_FORMAT_TEXT_V1, 0);
+		free(t);
+	}
+	free(s);
+	if(m == NULL)
+		return 0;
+	usekeymap(m, 1);
+	return 1;
+}
+
 /* Type rune r with p9wm's modifiers mods, as if on the keyboard. */
 static void
 onrune(int r, int mods)
@@ -1062,11 +1104,13 @@ onrune(int r, int mods)
 	const xkb_keysym_t *syms;
 	xkb_keysym_t want;
 	xkb_keycode_t c;
-	int i, l, n;
+	int i, l, n, added;
 
 	if(keymap == NULL)
 		return;
 	want = runesym(r);
+	added = 0;
+again:
 	/* first the keys X programs can have, up to 255: newer keymaps give
 	 * $ a second one, 442 */
 	for(n = 0; n < 4; n++)
@@ -1085,6 +1129,16 @@ onrune(int r, int mods)
 					onkey(mk[i].code, 0, 0);
 			return;
 		}
+	if(!added++){
+		if(addkey(want))
+			goto again;
+		if(basemap){	/* all spare keys taken: start over */
+			setkeymap(basemap);
+			sendmods();
+			if(addkey(want))
+				goto again;
+		}
+	}
 	fprintf(stderr, "p9wl: no key types U+%04X\n", r);
 }
 
@@ -1093,9 +1147,6 @@ setkeymap(const char *text)
 {
 	struct xkb_keymap *m;
 	struct xkb_rule_names names;
-	struct wl_resource *k;
-	char *s;
-	void *p;
 
 	memset(&names, 0, sizeof names);
 	m = text ? xkb_keymap_new_from_string(xkb, text, XKB_KEYMAP_FORMAT_TEXT_V1, 0) :
@@ -1104,13 +1155,42 @@ setkeymap(const char *text)
 		fprintf(stderr, "p9wl: bad keymap\n");
 		return;
 	}
-	if(xstate)
-		xkb_state_unref(xstate);
+	usekeymap(m, 0);
+	free(basemap);
+	basemap = xkb_keymap_get_as_string(m, XKB_KEYMAP_FORMAT_TEXT_V1);
+}
+
+/* Take m, and tell the clients. keep: it has the old one's keys, so what is
+ * held and locked stays so. */
+static void
+usekeymap(struct xkb_keymap *m, int keep)
+{
+	struct xkb_state *old;
+	struct wl_resource *k;
+	char *s;
+	void *p;
+	int i;
+
+	old = xstate;
+	xstate = xkb_state_new(m);
+	if(keep && old && xstate){
+		for(i = 0; i < nelem(pressed); i++)
+			if(pressed[i])
+				xkb_state_update_key(xstate, i+8, XKB_KEY_DOWN);
+		xkb_state_update_mask(xstate,
+			xkb_state_serialize_mods(old, XKB_STATE_MODS_DEPRESSED),
+			xkb_state_serialize_mods(old, XKB_STATE_MODS_LATCHED),
+			xkb_state_serialize_mods(old, XKB_STATE_MODS_LOCKED),
+			xkb_state_serialize_layout(old, XKB_STATE_LAYOUT_DEPRESSED),
+			xkb_state_serialize_layout(old, XKB_STATE_LAYOUT_LATCHED),
+			xkb_state_serialize_layout(old, XKB_STATE_LAYOUT_LOCKED));
+	}else
+		memset(pressed, 0, sizeof pressed);
+	if(old)
+		xkb_state_unref(old);
 	if(keymap)
 		xkb_keymap_unref(keymap);
 	keymap = m;
-	memset(pressed, 0, sizeof pressed);
-	xstate = xkb_state_new(m);
 	s = xkb_keymap_get_as_string(m, XKB_KEYMAP_FORMAT_TEXT_V1);
 	if(kmfd >= 0)
 		close(kmfd);
@@ -1125,6 +1205,8 @@ setkeymap(const char *text)
 	if(kmfd >= 0)
 		wl_resource_for_each(k, &keyboards)
 			wl_keyboard_send_keymap(k, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, kmfd, kmsize);
+	if(keep)
+		sendmods();
 }
 
 static void
@@ -1298,6 +1380,8 @@ unmap(Surf *s)
 {
 	if(s->mapped || s->sentnew)
 		tell("del %d", s->id);
+	free(s->takes);
+	s->takes = NULL;
 	settree(s, NULL, 0);
 	s->tw = s->th = 0;
 	s->mapped = s->sentnew = s->configured = s->awake = 0;
@@ -1412,6 +1496,73 @@ tellover(Surf *s)
 	tell("over %d %d %d %d %d %d %d %d", s->id, b.x0, b.y0, b.x1-b.x0, b.y1-b.y0,
 		s->role == Layer ? (int)s->kbd : s->grab, s->pparent ? s->pparent->id : 0,
 		s->role == Icon ? 2 : s->role == Layer && s->under);
+}
+
+/* Where s and its subsurfaces take the mouse (as pick has it), into g. */
+static void
+takes(Surf *s, int x, int y, pixman_region32_t *g)
+{
+	Surf *k;
+	pixman_region32_t r;
+
+	wl_list_for_each(k, &s->kids, klink)
+		takes(k, clampadd(x, k->sx), clampadd(y, k->sy), g);
+	if(!hascontent(s))
+		return;
+	pixman_region32_init_rect(&r, 0, 0, s->w, s->h);
+	if(s->in)
+		pixman_region32_intersect(&r, &r, s->in);
+	pixman_region32_translate(&r, x, y);
+	pixman_region32_union(g, g, &r);
+	pixman_region32_fini(&r);
+}
+
+/* Tell p9wm where overlay s takes the mouse, if that is new: a click beside
+ * it is for what is below. */
+static void
+telltakes(Surf *s)
+{
+	enum { Most = 256 };
+	pixman_region32_t g;
+	pixman_box32_t *b;
+	Box o;
+	char *m;
+	int i, n, k, len;
+
+	if(s->role != Popup && s->role != Layer || !s->mapped)
+		return;
+	o = s->role == Popup ? geomof(s) : (Box){0, 0, s->ow, s->oh};
+	k = kof(s);
+	pixman_region32_init(&g);
+	takes(s, 0, 0, &g);
+	pixman_region32_translate(&g, -o.x0, -o.y0);
+	pixman_region32_intersect_rect(&g, &g, 0, 0, s->ow, s->oh);
+	b = pixman_region32_rectangles(&g, &n);
+	if(n > Most){		/* too fine: all round them */
+		b = pixman_region32_extents(&g);
+		n = 1;
+	}
+	m = NULL;
+	if(n != 1 || b->x1 > 0 || b->y1 > 0 || b->x2 < s->ow || b->y2 < s->oh){
+		m = malloc(16 + 48*n);
+		if(m == NULL){
+			pixman_region32_fini(&g);
+			return;
+		}
+		len = sprintf(m, "%d", n);
+		for(i = 0; i < n; i++)
+			len += sprintf(m+len, " %d %d %d %d", px(b[i].x1, k), px(b[i].y1, k),
+				b[i].x2 < s->ow ? px(b[i].x2, k) : 1<<20,	/* the last pixels: see layerbox */
+				b[i].y2 < s->oh ? px(b[i].y2, k) : 1<<20);
+	}
+	pixman_region32_fini(&g);
+	if(m == NULL ? s->takes == NULL : s->takes && strcmp(m, s->takes) == 0){
+		free(m);
+		return;
+	}
+	free(s->takes);
+	s->takes = m;
+	tell("takes %d %s", s->id, m ? m : "-1");
 }
 
 /* Place a layer surface in b, part of a monitor: from its corner, in a
@@ -1916,6 +2067,7 @@ apply(Surf *s, Commit *m)
 	}
 	rolecommit(s);
 	root = rootof(s);
+	telltakes(root);
 	origin(s, &x, &y);
 	if(b.x1 > b.x0)
 		compose(root, (Box){clampadd(b.x0, px(x, k)), clampadd(b.y0, px(y, k)), clampadd(b.x1, px(x, k)), clampadd(b.y1, px(y, k))});
@@ -2171,6 +2323,7 @@ surfgone(struct wl_resource *r)
 	wl_list_remove(&s->link);
 	freeregion(s->in);
 	freeregion(s->pin);
+	free(s->takes);
 	free(s->pix);
 	free(s->title);
 	free(s->app);

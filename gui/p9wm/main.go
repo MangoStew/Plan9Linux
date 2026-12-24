@@ -17,7 +17,8 @@
 //	                      unfocus | dump file.ppm | redraw | reload | quit |
 //	                      lock (then only the user's password unlocks: lock.go)
 //	event          read: one line per event, from the open on: new N,
-//	               close N, focus N, label N text, geom N x0 y0 x1 y1,
+//	               close N, focus N, label N text, geom N x0 y0 x1 y1 (in a
+//	               drag at most ten times a second, and at its end),
 //	               panel new N, panel close N, hide N, unhide N, locked 0|1, nolock WHY, lid 1|0 (closed, open), output add|change|del NAME WxH x y
 //	outputs        one line per monitor: name minx miny maxx maxy, then 1
 //	               if the pointer is on it, else 0
@@ -106,7 +107,7 @@ var (
 	drawname = flag.String("name", "p9wm", "devdraw socket name in plan9port's namespace dir")
 	term     = flag.String("term", "9term", "command New runs in a window")
 	ns       = flag.Bool("ns", false, "run each window's program in its own namespace, the window's files on /wm (no setuid programs there: sudo won't work)")
-	wl       = flag.Bool("wl", false, "run Wayland programs too, through p9wl; warren's terminal is then foot")
+	wl       = flag.Bool("wl", false, "run Wayland programs too, through p9wl; warren's terminal is then kitty")
 	xwl      = flag.Bool("x", true, "with -wl, X programs too, if "+xsat+" and Xwayland are installed")
 	auth     = flag.String("auth", "", "program that checks the password to unlock (default: p9auth)")
 	lockFile = flag.String("lockfile", "", "file that exists while the screen is locked; with it there, start locked")

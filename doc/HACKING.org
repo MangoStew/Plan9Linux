@@ -39,11 +39,12 @@ it doesn't move.
 - =gui/p9wm/wm/core.c=: windows, compositing (pixman), menu, gestures, requests.
 - =gui/p9wm/wm/lua.c=, =policy.h=: Lua host; =gui/p9wm/wm/lua/{prelude,warren,xfwm}.lua=.
 - =gui/p9wm/panel.go=, =core.c= "panels": bars and wallpapers, windows that aren't in =wins=;
-  use =anywin= for what concerns both. =gui/panel/=: the Go client, with drawing and fonts;
+  use =anywin= for what concerns both. =gui/panel/=: the Go client, with drawing (=raster.go= fills outlines) and fonts;
   =gui/panel/p9panel=: for scripts, and warren's bar. =gui/panel/p9menu=: the launcher.
 - =gui/panel/p9ui=: =/wm/ui=. =serve.go= the files, =list.go= the drawing commands, =path.go= outlines and
   strokes, =script.go= and =ui.lua= the Lua side, a client of those files; =power.lua= the power menu, =osd.lua= notifications and levels.
   A window is =panel.Desk.Window=: the same type as a panel, from =/wm/clone=.
+- =gui/showcase/=: large programs for p9ui (Lua) and p9panel (sh and awk), to strain them; =install.sh= there.
 - =vendor/=: golang.org/x/image and what it needs, gopher-lua (Lua 5.1 in Go, for p9ui) (=go mod vendor=); guix-tools.scm leaves it out.
 - =gui/p9wm/wm/ext.c=: the socket to p9wl (=$NAMESPACE/p9wm.wl=) and its messages;
   =core.c= "p9wl's surfaces" shows them (=Ext=: window or overlay).
@@ -75,6 +76,10 @@ it doesn't move.
 
 * Pitfalls
 
+- gopher-lua in =vendor/= is changed (=forget=, =table.go=: deleted keys were kept for ever). =go mod vendor= undoes it;
+  =TestForget= then fails. Its licence is MIT.
+- What changes the screen calls =damage=, or =damageover(who, r)= if only who's own picture did: a wrong who leaves an
+  old blur in the windows over or under it (=test/step32-blur.sh=).
 - gopher-lua (p9ui) gets =t[#t + 1], x = x, y= wrong: x is already y. One at a time.
 - plan9port headers rename libc names (listen, bind, ...) and clash with
   =Menu=, =font=, =menuhit=: socket code lives in =sock.c=; core names

@@ -7,6 +7,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -62,8 +63,8 @@ func flg(d string) obj { return obj{"type": "boolean", "description": d} }
 var tools = []tool{
 	{"start", "Start a private headless p9wm (warren policy) and attach to it, replacing one started before.", obj{
 		"size":    str("screen size, default 1024x768"),
-		"wayland": flg("run the Wayland bridge too (foot); default true"),
-		"ns":      flg("run programs in namespaces with /wm (needs p9d and p9mountd)"),
+		"wayland": flg("run the Wayland bridge too (kitty); default true"),
+		"ns":      flg("run programs in namespaces with /wm (needs p9mountd, and a p9d it trusts: $P9D, default the one beside p9mcp)"),
 		"term":    str("command for new Plan 9 windows, default 9term"),
 		"init":    str("policy file instead of the built-in warren"),
 	}, nil, start},
@@ -180,6 +181,7 @@ var (
 	conn *client9p.Conn
 	root *client9p.Fid
 	proc *exec.Cmd // ours, if start made it
+	nsd  *exec.Cmd // its p9d, with ns
 	dead chan struct{}
 	dir  string // its files, and the screenshots'
 )
@@ -245,7 +247,23 @@ func start(a *args) ([]obj, error) {
 	if a.Init == "" { // the built-in policy, not the user's
 		c.Env = append(c.Env, "XDG_CONFIG_HOME="+dir+"/cfg")
 	}
+	if a.Ns { // p9wm's programs mount /wm through it
+		d := exec.Command(cmp.Or(os.Getenv("P9D"), filepath.Join(bin, "p9d")), "-srv", dir+"/srv")
+		d.Stdout, d.Stderr, d.Env = lf, lf, c.Env
+		if err := d.Start(); err != nil {
+			stop(nil)
+			return nil, err
+		}
+		nsd = d
+		for i := 0; i < 40; i++ {
+			if _, err := os.Stat(dir + "/srv/p9d"); err == nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
 	if err := c.Start(); err != nil {
+		stop(nil)
 		return nil, err
 	}
 	proc, dead = c, make(chan struct{})
@@ -296,10 +314,14 @@ func stop(*args) ([]obj, error) {
 	if conn != nil {
 		conn.Close()
 	}
+	if nsd != nil {
+		nsd.Process.Kill()
+		nsd.Wait()
+	}
 	if dir != "" {
 		os.RemoveAll(dir)
 	}
-	proc, conn, root, dir = nil, nil, nil, ""
+	proc, nsd, conn, root, dir = nil, nil, nil, nil, ""
 	return text("stopped"), nil
 }
 

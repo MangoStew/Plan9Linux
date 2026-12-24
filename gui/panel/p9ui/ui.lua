@@ -42,8 +42,8 @@
 --	size = {W, H}		to float, this large; else it is tiled as others are
 --	full = true		the whole monitor (p:set)
 --	color = theme.bg	behind what you draw; false: nothing
--- When it is closed, by you or by the user, the script goes on without; it
--- ends if that was all it had.
+-- When it is closed the script goes on without, and ends if that was all it
+-- had. If it was the user who closed the last one, timers don't count.
 
 local sys = ...
 
@@ -73,37 +73,33 @@ end
 local canvas = {}
 canvas.__index = canvas
 
-local function quoted(s)
-	return '"' .. tostring(s):gsub("[\r\n]", " "):gsub('[\\"]', "\\%0") .. '"'
-end
-
 -- A misspelt option is an error, where the script has it.
-local function known(what, t, names)
-	for k in pairs(t or {}) do
-		if not (" " .. names .. " "):find(" " .. tostring(k) .. " ", 1, true) then
-			error(("%s has no %q (it has %s)"):format(what, tostring(k), names), 4)	-- 4: gopher-lua counts error too
+local names = {}	-- of options: "a b" as { a = true, b = true }
+local function known(what, t, has)
+	if not t then return end
+	local set = names[has]
+	if not set then
+		set = {}
+		for k in has:gmatch("%S+") do set[k] = true end
+		names[has] = set
+	end
+	for k in pairs(t) do
+		if not set[k] then
+			error(("%s has no %q (it has %s)"):format(what, tostring(k), has), 4)	-- 4: gopher-lua counts error too
 		end
 	end
 end
 
-local function put(c, words, opts, names)
-	for _, k in ipairs(names) do
-		local v = opts[k]
-		if v == true then
-			words = words .. " " .. k
-		elseif type(v) == "table" then
-			words = words .. " " .. k .. " " .. table.concat(v, " ")
-		elseif v then
-			words = words .. " " .. k .. " " .. (type(v) == "string" and quoted(v) or v)
-		end
-	end
-	c[#c + 1] = words
-end
+-- line(kind, options, their names, which value is text, values...) is a
+-- command. It is in Go: a picture has hundreds.
+local line = sys.line
+local rectopts, textopts = { "radius", "color", "border" }, { "color", "size", "font", "align", "width" }
+local imageopts, lineopts, pathopts = { "cover" }, { "color", "width" }, { "at", "scale", "color", "width" }
 
 function canvas:rect(x, y, w, h, o)
 	known("rect", o, "color radius border click")
 	o = o or {}
-	put(self, ("rect %s %s %s %s"):format(x, y, w, h), o, { "radius", "color", "border" })
+	self[#self + 1] = line("rect", o, rectopts, 0, x, y, w, h)
 	if o.click then self:click(x, y, w, h, o.click) end
 end
 
@@ -117,9 +113,9 @@ end
 function canvas:text(x, y, s, o)
 	known("text", o, "color size font align width click")
 	o = o or {}
-	put(self, ("text %s %s %s"):format(x, y, quoted(s)),
+	self[#self + 1] = line("text",
 		{ color = o.color or theme.fg, size = o.size, font = o.font or theme.font, align = o.align, width = o.width },
-		{ "color", "size", "font", "align", "width" })
+		textopts, 3, x, y, s)
 	if o.click then
 		local size, w = o.size or 14, o.width or 100
 		local left = o.align == "center" and w / 2 or o.align == "right" and w or 0
@@ -130,22 +126,22 @@ end
 function canvas:image(x, y, w, h, file, o)
 	known("image", o, "cover click")
 	o = o or {}
-	put(self, ("image %s %s %s %s %s"):format(x, y, w, h, quoted(file)), o, { "cover" })
+	self[#self + 1] = line("image", o, imageopts, 5, x, y, w, h, file)
 	if o.click then self:click(x, y, w, h, o.click) end
 end
 
 function canvas:line(x0, y0, x1, y1, o)
 	known("line", o, "color width")
-	put(self, ("line %s %s %s %s"):format(x0, y0, x1, y1), o or {}, { "color", "width" })
+	self[#self + 1] = line("line", o, lineopts, 0, x0, y0, x1, y1)
 end
 
 function canvas:path(d, o)
 	known("path", o, "at scale color width")
-	put(self, "path " .. quoted(d), o or {}, { "at", "scale", "color", "width" })
+	self[#self + 1] = line("path", o, pathopts, 1, d)
 end
 
 function canvas:click(x, y, w, h, name)
-	self[#self + 1] = ("click %s %s %s %s %s"):format(x, y, w, h, quoted(name))
+	self[#self + 1] = line("click", nil, nil, 5, x, y, w, h, name)
 end
 
 local panels = {}	-- by number

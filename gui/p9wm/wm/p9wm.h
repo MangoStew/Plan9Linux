@@ -151,9 +151,23 @@ struct Shape {
 enum { Maxblur = 5 };
 int gpu_effects(void);
 void gpu_shaped(Tex *t, const double *dst, const double *src, const Shape *s, int opaque, const int *clip);
+void gpu_shapedall(Tex *t, const double *dst, const double *src, const Shape *s, int opaque, const int *clip);
 void gpu_ring(const Shape *s, double width, uint32_t c1, uint32_t c2, double dx, double dy, const int *clip);
 void gpu_shadow(const Shape *s, double size, double dx, double dy, uint32_t color, const int *clip);
-void gpu_blur(const Shape *s, int n, Tex *t, double tx, double ty, const int *clip);
+/* A blur, kept while what is under it stays as it is. */
+typedef struct Blurred Blurred;
+struct Blurred {
+	unsigned tex, fbo;	/* half as large as r */
+	int r[4];		/* what of the target it is */
+	double box[4];		/* key: whose, */
+	int n, ox, oy, w, h, swap;	/* how much, and in which target */
+	int ok;			/* it is as it should be */
+	int seen;		/* drawn once since that changed: worth keeping */
+	int again, was;		/* the core's: it changed since the last frame; there was one */
+};
+int gpu_blurkept(const Blurred *k, const Shape *s, int n);
+void gpu_blurfree(Blurred *k);
+void gpu_blur(const Shape *s, int n, Tex *t, double tx, double ty, const int *clip, Blurred *k);
 int gpu_blurreach(int n);
 Tex *target_tex(Target *t);
 int gpu_fence(void);	/* a new fd: all drawing so far is done; -1: it is */
@@ -233,6 +247,7 @@ void core_exthello(void);
 void core_extgone(void);
 void core_extnew(int s);
 void core_extover(int s, int x, int y, int w, int h, int kbd, int parent, int under);
+void core_exttakes(int s, int n, const int *r);
 void core_extuse(int out, int x0, int y0, int x1, int y1);
 void core_extbuf(int s, uint32_t *pix, size_t len, int w, int h, int stride);	/* takes pix */
 void core_extshm(int b, uint32_t *pix, size_t len, int w, int h, int stride);	/* takes pix */

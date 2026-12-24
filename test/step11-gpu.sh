@@ -7,11 +7,11 @@ cd "$(dirname "$0")/.." || exit 1
 . ./cc.sh
 ls /dev/dri/renderD* >/dev/null 2>&1 || { echo "SKIP: no render node"; exit 0; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
-mkdir -p "$T/ns" "$T/srv" "$T/cfg/foot" "$T/run" "$T/bin"
+mkdir -p "$T/ns" "$T/srv" "$T/cfg/kitty" "$T/run" "$T/bin"
 chmod 700 "$T/run"
 unset WAYLAND_DISPLAY DISPLAY P9WM_GPU
 export NAMESPACE=$T/ns P9SRV=$T/srv XDG_CONFIG_HOME=$T/cfg XDG_RUNTIME_DIR=$T/run XDG_CACHE_HOME=$T/cache T
-printf 'shell=/bin/sh\n' >"$T/cfg/foot/foot.ini"
+printf 'shell /bin/sh\nshell_integration disabled\nconfirm_os_window_close 0\n' >"$T/cfg/kitty/kitty.conf"
 export ENV= PS1='$ ' SHELL=/bin/sh
 for f in p9wm p9wl p9; do ln -s "$PWD/bin/$f" "$T/bin/"; done
 if [ -n "$P9WL_ASAN" ]; then
@@ -90,12 +90,12 @@ check "windows closed"             same
 # Wayland, shared memory
 D=$(sed -n 's/.*Wayland display \(wayland-[0-9]*\).*/\1/p' $T/log | tail -1)
 export WAYLAND_DISPLAY=$D
-foot 2>>$T/foot.log & F=$!
-check "foot"                       waitfor "[ -n \"\$(wins)\" ]"
+LIBGL_ALWAYS_SOFTWARE=1 kitty 2>>$T/kitty.log & F=$!
+check "kitty"                      waitfor "[ -n \"\$(wins)\" ]"
 sleep 0.7
 c key 'ls -l /
 '; sleep 0.5
-check "foot is the same too"       same
+check "kitty is the same too"      same
 check "in memory p9wl shares"      grep -q memfd:p9wl /proc/$(pgrep -P $P p9wl)/maps
 kill $F; waitfor "[ -z \"\$(wins)\" ]"
 

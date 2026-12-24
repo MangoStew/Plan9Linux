@@ -15,6 +15,9 @@
  *					above all, x y from the pointer, which it
  *					follows, and it gets no input (what is
  *					being dragged)
+ *	takes S n x0 y0 x1 y1 ...	overlay S takes the mouse only there, from its
+ *					corner; beside that it is for what is below.
+ *					n -1: everywhere, as at first
  *	drag				a program drags something: until the buttons
  *					are up the mouse goes to the surface that is
  *					under it, not to where they went down. Ends
@@ -269,6 +272,23 @@ bad:
 }
 
 static void
+takes(char *m)
+{
+	enum { Most = 256 };
+	int s, n, i, k, r[4*Most];
+
+	if(sscanf(m, "%d %d%n", &s, &n, &k) != 2 || n > Most)
+		return;
+	m += k;
+	for(i = 0; i < 4*n; i += 4){
+		if(sscanf(m, "%d %d %d %d%n", r+i, r+i+1, r+i+2, r+i+3, &k) != 4)
+			return;
+		m += k;
+	}
+	core_exttakes(s, n, r);
+}
+
+static void
 run(char *m, int *fds, int nfd)
 {
 	int s, a, b, c, d, e, f, g, n, fd;
@@ -281,6 +301,8 @@ run(char *m, int *fds, int nfd)
 		core_extnew(s);
 	else if(sscanf(m, "over %d %d %d %d %d %d %d %d", &s, &a, &b, &c, &d, &e, &f, &g) == 8)
 		core_extover(s, a, b, c, d, e, f, g);
+	else if(strncmp(m, "takes ", 6) == 0)
+		takes(m+6);
 	else if(sscanf(m, "use %d %d %d %d %d", &s, &a, &b, &c, &d) == 5)
 		core_extuse(s, a, b, c, d);
 	else if(sscanf(m, "buf %d %d %d %d", &s, &a, &b, &c) == 4){

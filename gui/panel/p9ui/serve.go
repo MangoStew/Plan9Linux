@@ -28,7 +28,9 @@ type server struct {
 	art              art
 	mu               sync.Mutex
 	all              map[int]*canvas
-	focus            int // the window that has the keyboard
+	focus            int            // the window that has the keyboard
+	outs             []panel.Output // the monitors, or nil: not known now
+	outsn            int            // changes at each event about them
 }
 
 func serve() error {
@@ -56,8 +58,37 @@ func serve() error {
 	return wmsrv.Serve(w, "ui", s, nil)
 }
 
-// told is given p9wm's events: which window has the keyboard.
+// outputs asks only after a change: a window has to know at every resize.
+func (s *server) outputs() ([]panel.Output, error) {
+	s.mu.Lock()
+	outs, n := s.outs, s.outsn
+	s.mu.Unlock()
+	if outs != nil {
+		return outs, nil
+	}
+	outs, err := s.desk.Outputs()
+	s.mu.Lock()
+	if err == nil && s.outsn == n {
+		s.outs = outs
+	}
+	s.mu.Unlock()
+	return outs, err
+}
+
+// told is given p9wm's events: which window has the keyboard, and new monitors.
 func (s *server) told(line string) {
+	if strings.HasPrefix(line, "output ") {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.outs = nil
+		s.outsn++
+		for _, c := range s.all {
+			if c.window {
+				go c.rescale()
+			}
+		}
+		return
+	}
 	var id int
 	if n, _ := fmt.Sscanf(line, "focus %d", &id); n != 1 {
 		return
@@ -121,6 +152,7 @@ type canvas struct {
 	begun bool   // that was in here
 	drawn int    // how often it was
 	gone  bool
+	w, h  int // pixels
 }
 
 // focus tells a window whether it has the keyboard, if that is new. With
@@ -189,9 +221,14 @@ func (h *cloneHandle) Close() error {
 
 // scale finds the scale of the monitor called name; "" is the panel's own.
 func (c *canvas) scale(name string) error {
-	outs, err := c.s.desk.Outputs()
+	outs, err := c.s.outputs()
 	if err != nil {
 		return err
+	}
+	other := func(o panel.Output) bool { return o.Scale != outs[0].Scale }
+	if name == "" && len(outs) > 0 && !slices.ContainsFunc(outs, other) {
+		c.k = outs[0].Scale // wherever it is
+		return nil
 	}
 	var at image.Point
 	if name == "" {
@@ -213,15 +250,41 @@ func (c *canvas) scale(name string) error {
 func (c *canvas) state() (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	v, err := c.p.Canvas()
-	if err != nil {
+	if err := c.resized(); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s\nscale %g\n%s", c.size(v), c.k, strings.Join(append(slices.Clone(c.set), ""), "\n")), nil
+	return fmt.Sprintf("%s\nscale %g\n%s", c.size(), c.k, strings.Join(append(slices.Clone(c.set), ""), "\n")), nil
 }
 
-func (c *canvas) size(v *panel.Canvas) string {
-	return fmt.Sprintf("size %g %g", round(float64(v.W)/c.k), round(float64(v.H)/c.k))
+func (c *canvas) size() string {
+	return fmt.Sprintf("size %g %g", round(float64(c.w)/c.k), round(float64(c.h)/c.k))
+}
+
+// rescale: the monitors changed, and perhaps a window's scale.
+func (c *canvas) rescale() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	was := c.k
+	if c.gone || c.scale("") != nil || c.k == was || c.w == 0 {
+		return
+	}
+	c.ev.send(c.size())
+	c.show()
+}
+
+// resized asks for the size; canvas is the picture, as large as it was then.
+func (c *canvas) resized() (err error) {
+	c.w, c.h, err = c.p.Size()
+	return err
+}
+
+func (c *canvas) canvas() (*panel.Canvas, error) {
+	if c.w == 0 || !c.window {
+		if err := c.resized(); err != nil {
+			return nil, err
+		}
+	}
+	return c.p.CanvasOf(c.w, c.h)
 }
 
 func round(v float64) float64 {
@@ -336,7 +399,7 @@ func (c *canvas) show() error {
 	if c.text == "" {
 		return nil
 	}
-	v, err := c.p.Canvas()
+	v, err := c.canvas()
 	if err == nil {
 		err = errors.Join(c.s.art.paint(v, c.ops, c.k), c.p.Show())
 	}
@@ -348,24 +411,44 @@ func (c *canvas) show() error {
 	return err
 }
 
+// drawsoon is how long a program has to draw its window at a new size. Until
+// then p9wm shows the old picture, continued; after it, we draw that anew.
+const drawsoon = 600 * time.Millisecond
+
 // run turns the panel's events into ours, until it is gone.
 func (c *canvas) run() {
-	for e := range c.p.Events {
+	var next *panel.Event
+	for {
+		var e panel.Event
+		if next != nil {
+			e, next = *next, nil
+		} else {
+			var ok bool
+			if e, ok = <-c.p.Events; !ok {
+				break
+			}
+		}
+		// in a drag they come faster than pictures: only the last size matters
+		for e.Kind == panel.Resize && next == nil && len(c.p.Events) > 0 {
+			if n, ok := <-c.p.Events; ok && n.Kind != panel.Resize {
+				next = &n
+			}
+		}
 		c.mu.Lock()
 		switch e.Kind {
 		case panel.Resize:
 			if c.window { // perhaps on another monitor
 				c.scale("")
 			}
-			v, err := c.p.Canvas()
+			err := c.resized()
 			if err == nil {
-				if s := c.size(v); s != "size 1 1" || c.text != "" || c.window {
+				if s := c.size(); s != "size 1 1" || c.text != "" || c.window {
 					c.ev.send(s)
 				}
 				if n := c.drawn; c.window && n > 0 {
 					// it is about to be drawn for the new size; if not,
 					// this will do
-					time.AfterFunc(100*time.Millisecond, func() {
+					time.AfterFunc(drawsoon, func() {
 						c.mu.Lock()
 						defer c.mu.Unlock()
 						if c.drawn == n && !c.gone {
@@ -405,13 +488,9 @@ func orNone(s string) string {
 }
 
 func (c *canvas) mouse(e panel.Event) {
-	v, err := c.p.Canvas()
-	if err != nil {
-		return
-	}
 	at := pt{round(float64(e.At.X) / c.k), round(float64(e.At.Y) / c.k)}
 	moved := at != c.at
-	c.at, c.in = at, e.At.In(v.Bounds())
+	c.at, c.in = at, e.At.In(image.Rect(0, 0, c.w, c.h))
 	where := fmt.Sprintf("%g %g", at.x, at.y)
 	switch {
 	case e.Buttons == 8 || e.Buttons == 16:

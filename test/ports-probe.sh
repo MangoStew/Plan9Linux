@@ -5,7 +5,7 @@ f=$1
 size() { echo "size $(stty size)" >>"$f"; }
 trap size WINCH
 printf '\033]2;probe\a\033[?1000h\033[?1006h'
-sleep 0.5	# foot allows this when it has the focus
+sleep 0.5	# some allow this when it has the focus
 printf '\033]52;c;%s\a' "$(printf 'from the terminal' | base64)"
 size
 stty raw -echo
