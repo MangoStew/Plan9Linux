@@ -174,6 +174,9 @@ func (x *node) Walk(name string) (srv9p.Node, error) {
 	return nil, srv9p.ErrNotFound
 }
 
+// Endless: see srv9p.
+func (x *node) Endless() bool { return x.kind == kData }
+
 func (x *node) Open(ctx context.Context, mode uint8) (srv9p.Handle, error) {
 	switch x.kind {
 	case kCs:

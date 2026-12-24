@@ -24,7 +24,7 @@ echo "key proto=dp9ik dom=test user=glenda !password=wrong" >"$T/bad/conf/keys"
 printf '/net rw glenda\n/srv/wsys rw glenda\n%s ro glenda\n%s rw glenda\n' "$T/pub" "$T/pub/sub" >"$T/far/conf/exports"
 echo hello >"$T/pub/hello"; head -c 3000000 /dev/urandom >"$T/pub/big"
 ln -s /etc/passwd "$T/pub/leak"
-PORT=$((20000 + $$ % 20000))
+PORT=$((20000 + $$ % 10000 * 2)) # and the next one
 $P9D -srv "$T/far/srv" -conf "$T/far/conf" -listen "tcp!127.0.0.1!$PORT" 2>"$T/far/log" & F=$!
 $P9D -srv "$T/near/srv" -conf "$T/near/conf" 2>"$T/near/log" & N=$!
 $P9D -srv "$T/bad/srv" -conf "$T/bad/conf" 2>"$T/bad/log" & H=$!

@@ -57,6 +57,17 @@ elif what == "refused":
     sys.exit("no reset")
 elif what == "own":
     s = socket.create_server(("127.0.0.1", 0)); socket.create_connection(s.getsockname(), 3).sendall(b"x"); assert s.accept()[0].recv(1) == b"x"
+elif what == "files":  # /net without vnet: small answers after a large write, and a large buffer
+    def rd(f, n): return os.read(f, n)
+    for size in (4096, 131072, 1 << 20):
+        ctl = os.open("/net/tcp/clone", os.O_RDWR); n = os.read(ctl, 32).decode().strip(); os.write(ctl, f"connect {ip}!{port}".encode())
+        r = os.open(f"/net/tcp/{n}/data", os.O_RDONLY); w = os.open(f"/net/tcp/{n}/data", os.O_WRONLY)
+        d = random.randbytes(300000); os.write(w, b"300000\n" + d); g = b""
+        while len(g) < 64: g += rd(r, size)
+        assert g == hashlib.sha256(d).hexdigest().encode(); os.write(w, b"seen\n"); g = b""
+        while len(g) < len(d):  # exactly the rest: an empty read would be a false end
+            b = rd(r, len(d) - len(g)); assert b, "a false end"; g += b
+        assert g == d
 elif what == "noname":
     try: socket.getaddrinfo("nosuch.invalid", 80)
     except socket.gaierror: sys.exit(0)
@@ -71,6 +82,9 @@ for n in 10 5000 100000 3000000; do check "$n bytes there and back" v python3 "$
 check "12 connections at once" v python3 "$T/near.py" many
 check "a refused connection is reset" v python3 "$T/near.py" refused
 check "127.0.0.1 is its own" v python3 "$T/near.py" own
+new() { case $(uname -r) in [0-6].*|7.[0-2].*|7.3.[0-6]|7.3.[0-6][!0-9]*) return 1;; esac; }
+if new; then check "files without vnet: small answers after a large write" timeout 20 python3 "$T/near.py" files
+else echo "SKIP files without vnet: needs Linux 7.3.7"; fi
 check "a name there isn't" v python3 "$T/near.py" noname
 check "lookups go to us" v sh -c '[ "$(cat /etc/resolv.conf)" = "nameserver 127.0.0.1" ]'
 check "outside, resolv.conf is as it was" sh -c '[ "$(cat /etc/resolv.conf)" != "nameserver 127.0.0.1" ]'

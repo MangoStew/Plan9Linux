@@ -78,7 +78,8 @@ type Handle interface {
 // would block until more data arrives. For fids attached with aname
 // KernelAname, the server answers that continuation Tread (offset = previous
 // offset + n, count = previous count - n) with 0 bytes, which ends the
-// kernel's loop and gives the program its short read, as on Plan 9. Other
+// kernel's loop and gives the program its short read, as on Plan 9 (an
+// Endless file takes two of them: v9fs.go). Other
 // clients (Plan 9, plan9port) never see this: for them a 0 would be EOF.
 type Stream interface{ IsStream() }
 
@@ -246,8 +247,9 @@ type conn struct {
 	roots  []Detacher
 	dead   bool
 	sawV   bool
-	verS   bool        // the client speaks proto.VersionS
-	kernel atomic.Bool // a Linux kernel mount attached (aname KernelAname)
+	verS   bool            // the client speaks proto.VersionS
+	kernel atomic.Bool     // a Linux kernel mount attached (aname KernelAname)
+	told   map[uint64]told // by qid path (v9fs.go)
 }
 
 type fid struct {
@@ -267,6 +269,8 @@ type fid struct {
 	// last read on a Stream handle, to recognise v9fs continuation reads
 	lastOff          uint64
 	lastCount, lastN uint32
+	again            bool   // the same Tread comes once more (v9fs.go)
+	qpath            uint64 // set by open, for a kernel mount
 }
 
 // order is the queues of an Ordered: each request waits for the one before.
@@ -683,6 +687,10 @@ func (c *conn) open(ctx context.Context, f *proto.Fcall) (*proto.Fcall, error) {
 		}
 	}
 	fd.open, fd.omode = true, f.Mode
+	if fd.kernel {
+		fd.qpath = q.Path
+		c.opened(q.Path)
+	}
 	unit := c.iounit()
 	if h, ok := fd.h.(Ordered); ok && h.Ordered() {
 		c.mu.Lock()
@@ -754,10 +762,11 @@ func (c *conn) read(ctx context.Context, f *proto.Fcall) (*proto.Fcall, error) {
 	_, stream := h.(Stream)
 	stream = stream && fd.kernel
 	if stream {
-		cont := fd.lastN > 0 && fd.lastN < fd.lastCount &&
-			f.Offset == fd.lastOff+uint64(fd.lastN) && f.Count == fd.lastCount-fd.lastN
+		first, second := fd.topUp(f, c.iounit())
 		fd.lastOff, fd.lastCount, fd.lastN = f.Offset, f.Count, 0
-		if cont { // v9fs topping up a short read: end it here
+		again := c.asksAgain(fd.qpath, f.Offset)
+		fd.again = first && again
+		if first || second && again { // v9fs topping up a short read: end it here
 			fd.mu.Unlock()
 			return &proto.Fcall{Type: proto.Rread}, nil
 		}
@@ -900,6 +909,7 @@ func (c *conn) stat(f *proto.Fcall) (*proto.Fcall, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.tell(fd, n, &d)
 	return &proto.Fcall{Type: proto.Rstat, Stat: proto.MarshalDir(d)}, nil
 }
 
@@ -921,6 +931,11 @@ func (c *conn) wstat(f *proto.Fcall) (*proto.Fcall, error) {
 	}
 	if err := ws.WStat(d); err != nil {
 		return nil, err
+	}
+	if fd.kernel && d.Length != ^uint64(0) {
+		if q, err := qidOf(n); err == nil {
+			c.cut(q.Path)
+		}
 	}
 	return &proto.Fcall{Type: proto.Rwstat}, nil
 }

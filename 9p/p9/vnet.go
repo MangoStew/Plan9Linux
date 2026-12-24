@@ -270,11 +270,9 @@ func vnetCall(c *net.TCPConn) {
 }
 
 // farRead reads a data file far beyond any end the kernel may think it has.
-// After a short read v9fs asks for the rest, which p9d answers with nothing
-// (srv9p.Stream). That ends the read only if it was at the file's end, and a
-// write moves that: after a large one, small answers would stay in the kernel.
-// Where a stream is read doesn't matter to /net. Reads of more than one
-// message (128 kB) would hang all the same.
+// Before Linux 7.3.7 a read below that end stays in the kernel when the answer
+// is small, and a large write moves the end (srv9p/v9fs.go; from 7.3.7 on p9d
+// sees to it). Where a stream is read doesn't matter to /net.
 type farRead struct{ f *os.File }
 
 func (r farRead) Read(p []byte) (int, error) {

@@ -32,7 +32,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 | Locks when idle (=/wm/idle=, =session/idle=, 10 minutes) unless a film is on, and before suspend (logind's delay inhibitor, =gui/session/p9session/sleep.go=) | headless only (step 24; the sleep signal against a pretend logind, a real one gave the inhibitor); without a logind when the lid closes (faked in step 24) and on waking up (=wake.go=, tried in a VM); a real lid and suspend untried |
 | X programs (=-wl=, through xwayland-satellite, started when first used) | done headless; tty2 untried |
 | =import -ssh= (=p9 exportfs= at the other end) | done on one machine (step 35); to the slow machine =/net=, at 80% of the speed of =ssh -L= (doc/RESULTS.org, step 35); no display involved |
-| =p9 vnet=: any program by an imported =/net=, without root | prototype: TCP and names over IPv4, tried with curl through the slow machine (doc/RESULTS.org, step 35); browsers untried. Open: small answers stuck in v9fs after a large write, for programs that read =/net= themselves |
+| =p9 vnet=: any program by an imported =/net=, without root | prototype: TCP and names over IPv4, tried with curl through the slow machine (doc/RESULTS.org, step 35), and with Brave and IceCat without a window. |
 | =rcpu=, =rexport=, imports that reconnect | done Linux to Linux, between two machines too (step 18); 9front untried |
 | =/srv/res= (cores, load, memory, GPUs, disks) and =rcpu -h any=, the least busy machine | done on one machine (step 26); between real ones untried; no display involved |
 | =p9desk HOST=: another machine's desktop in a window here, with our sound; =p9wm -b win= | headless only, two p9d's on one machine (step 30); tty2, two real machines and real sound untried |

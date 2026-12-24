@@ -1386,13 +1386,24 @@ connection there was from its address, not this one's. 10 MB in 0.6 s by Wi-Fi.
 - Name lookups: a DNS server in there asks =/net/dns=. nscd has to be hidden, else libc asks it, here.
 - Missing: UDP but for DNS, IPv6. A refused connection looks like one that was made and then reset.
 - A =data= file is opened twice: Linux doesn't read and write one open file at once.
-- *A v9fs bug, older than vnet and open for other programs*: after a large write to a =data= file, small answers don't
-  reach a =read= of it. v9fs asks for the rest of a short read; p9d answers 0 bytes (=srv9p.Stream=), but that ends the
-  read only at the file's end, and the write has moved the end that the kernel remembers. So it asks again, and that
-  waits. HTTP/2 uploads over 64 kB hung. p9d can't tell the second request from a program's own. vnet reads at offset
-  1<<40, past any end (=farRead=). Reads with a buffer over 128 kB hang even so.
-- =test/step36-vnet.sh=: 11 checks, against a server of its own. By hand with curl, here and through the slow machine:
-  HTTP/2 with 100 kB and 3 MB uploads. Browsers untried.
+- *A v9fs bug, older than vnet; mended 2026-12-24 for Linux 7.3.7 and later*: after a large write to a =data= file,
+  small answers didn't reach a =read= of it by another descriptor, and HTTP/2 uploads over 64 kB hung. v9fs asks for the
+  rest of a short read; p9d answers 0 bytes. Below the file's size v9fs then asks once more, and writes move that size,
+  so p9d couldn't tell this from a program that wants the rest. Now =tcp/N/data= and =udp/N/data= say they are 1 GB
+  long (=srv9p.StreamLen=): writes don't move that, and v9fs always asks twice. =9p/srv9p/v9fs.go= has the rules.
+  - Following the size in p9d instead was tried: on a busy machine 9 false ends of file in 300 streams. This way: 300
+    of 300 right, with writes kept near the place of the read. Reads with buffers over 128 kB hung too; no more.
+  - The price: =ls -l= shows 1073778688, and =wc -c FILE= answers from that. cat, head, tail, grep, dd, cp and Python's
+    =read()= are as before. Other 9P clients are still told 0.
+  - As it was: before Linux 7.3.7 (there a second 0 makes the read fail), with an older p9d at the far end of an
+    import, after => data= (it cuts the length to 0) until the next stat, and past 1 GB of reading.
+  - vnet reads at offset 1<<40, past any end (=farRead=), so it doesn't need this.
+- =test/step36-vnet.sh=: 12 checks, against a server of its own. By hand with curl, here and through the slow machine:
+  HTTP/2 with 100 kB and 3 MB uploads.
+- Browsers, without a window, by =/net= of the slow machine (2026-12-24): Brave and IceCat loaded Wikipedia, Debian, GitHub,
+  BBC, OpenStreetMap and YouTube, one run each, 0.7 to 3.0 s; directly 0.4 to 2.3 s. What failed was the browser's own
+  blocking. They fall back from HTTP/3 to HTTP/2. 19 s of YouTube at 480p: no frame dropped, 20 to 37 s
+  buffered, as directly. In a window untried.
 
 ** The bar and the wallpaper in Lua: p9ui :bar and :wall instead of p9panel (headless only, tty2 untried)
 
