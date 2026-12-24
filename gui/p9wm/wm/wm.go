@@ -21,11 +21,13 @@ package wm
 import "C"
 
 import (
-	"embed"
+	_ "embed"
 	"errors"
 	"runtime"
 	"strings"
 	"unsafe"
+
+	"plan9linux/gui/lua"
 )
 
 // Run runs the core on the calling goroutine's locked OS thread until it
@@ -34,9 +36,7 @@ import (
 func Run(backend string, w, h int, drawname, arg string) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if err := addModules(); err != nil {
-		return err
-	}
+	addModules()
 	cb, cd, ca := C.CString(backend), C.CString(drawname), C.CString(arg)
 	defer C.free(unsafe.Pointer(cb))
 	defer C.free(unsafe.Pointer(cd))
@@ -77,32 +77,27 @@ func Event() (string, bool) {
 	return s, true
 }
 
-// The policy modules built into p9wm: prelude (always run first), warren
-// (the default) and xfwm. A file of the same name in ~/.config/p9wm wins.
-//
-//go:embed lua/*.lua
-var modules embed.FS
+//go:embed prelude.lua
+var prelude string
 
-func addModules() error {
-	ents, err := modules.ReadDir("lua")
-	if err != nil {
-		return err
-	}
-	for _, e := range ents {
-		src, err := modules.ReadFile("lua/" + e.Name())
-		if err != nil {
-			return err
-		}
-		cn := C.CString(strings.TrimSuffix(e.Name(), ".lua"))
-		cs := C.CString(string(src))
+// The policy modules built into p9wm: prelude (always run first) and warren
+// (the default). A file of the same name in ~/.config/p9wm wins.
+var modules = map[string]string{"prelude": prelude, "warren": lua.Warren}
+
+func addModules() {
+	for name, src := range modules {
+		cn, cs := C.CString(name), C.CString(src)
 		C.policy_addmodule(cn, cs)
 		C.free(unsafe.Pointer(cn))
 		C.free(unsafe.Pointer(cs))
 	}
-	return nil
 }
 
 // Module returns a built-in policy module's source (for p9wm -module).
-func Module(name string) ([]byte, error) {
-	return modules.ReadFile("lua/" + name + ".lua")
+func Module(name string) (string, error) {
+	src, ok := modules[name]
+	if !ok {
+		return "", errors.New("no module " + name + " built in")
+	}
+	return src, nil
 }

@@ -24,7 +24,6 @@ package main
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -42,11 +41,9 @@ import (
 	"time"
 
 	"plan9linux/9p/srv9p"
+	"plan9linux/gui/lua"
 	"plan9linux/gui/wmsrv"
 )
-
-//go:embed init.lua
-var policy []byte
 
 type choice struct{ name, cmd string }
 
@@ -268,7 +265,7 @@ func (g *greeter) run(conn net.Conn, backend, size, init, ui, wallpaper string, 
 	os.Remove(filepath.Join(srv, "wsys")) // the last one's, if it was killed
 	if init == "" {
 		init = filepath.Join(srv, "greet.lua")
-		if err := os.WriteFile(init, policy, 0600); err != nil {
+		if err := os.WriteFile(init, lua.Greet, 0600); err != nil {
 			log.Print(err)
 			return 1
 		}

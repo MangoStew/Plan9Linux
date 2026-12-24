@@ -38,21 +38,25 @@ it doesn't move.
   =9p/dev/remote= =Link=: reconnecting. =9p/dev/{media,proc,sd,res}=: the devices.
 - =9p/p9d/any.go=: =rcpu -h any=: asks each machine for =/res/cpu=, counts our jobs.
 - =gui/p9wm/xwayland.go=: holds the X sockets, starts xwayland-satellite.
-- =gui/p9wm/wm/wm.go=, =wm.h=: Go API (Run, Request, Event); embeds =gui/p9wm/wm/lua/*.lua=.
+- =gui/p9wm/wm/wm.go=, =wm.h=: Go API (Run, Request, Event); has =prelude.lua= and =gui/lua/warren.lua= built in.
 - =gui/p9wm/wm/loop.c=: the core thread's poll loop; requests in by eventfd, event
   lines out; picks the backend; runs the policy between rounds.
 - =gui/p9wm/wm/core.c=: windows, compositing (pixman), menu, gestures, requests.
-- =gui/p9wm/wm/lua.c=, =policy.h=: Lua host; =gui/p9wm/wm/lua/{prelude,warren,xfwm}.lua=.
+- =gui/p9wm/wm/lua.c=, =policy.h=: Lua host; =prelude.lua=: =wm.*=, for policies.
+- =gui/lua/=: the desktop's own scripts, all in one folder; =lua.go= embeds them. For p9wm (Lua 5.4): =warren.lua=, and
+  =greet.lua=, the login screen's policy. For p9ui (Lua 5.1), as =p9ui :NAME=: =menu= the launcher (awk and find look for
+  programs), =bar= a bar for scripts and warren, =wall= the wallpaper, =power= the power menu, =osd= notifications and levels,
+  =lock=, =login=.
 - =gui/p9wm/panel.go=, =core.c= "panels": bars and wallpapers, windows that aren't in =wins=;
   use =anywin= for what concerns both. =gui/panel/=: the Go client, with drawing (=raster.go= fills outlines) and fonts.
 - =gui/panel/p9ui=: =/wm/ui=. =serve.go= the files, =list.go= the drawing commands, =path.go= outlines and
-  strokes, =script.go= and =ui.lua= the Lua side, a client of those files; =menu.lua= the launcher (awk and find look for programs), =bar.lua= a bar for scripts and warren, =wall.lua= the wallpaper, =power.lua= the power menu, =osd.lua= notifications and levels.
+  strokes, =script.go= and =ui.lua= the Lua side, a client of those files.
   A window is =panel.Desk.Window=: the same type as a panel, from =/wm/clone=.
-- =gui/showcase/=: large programs for p9ui (Lua, and :bar by sh and awk), to strain them; =install.sh= there.
+- Large programs for p9ui, to strain it: https://github.com/MangoStew/p9wm-showcase (was =gui/showcase/=).
 - =vendor/=: golang.org/x/image and what it needs, gopher-lua (Lua 5.1 in Go, for p9ui) (=go mod vendor=); guix-tools.scm leaves it out.
 - =gui/p9wm/wm/ext.c=: the socket to p9wl (=$NAMESPACE/p9wm.wl=) and its messages;
   =core.c= "p9wl's surfaces" shows them (=Ext=: window or overlay).
-- =gui/desktops/xfce/=, =gui/p9wm/wm/lua/xfwm.lua=, =gui/p9wl/desktop.c=: XFCE; see =doc/PORTING.org=.
+- =gui/p9wl/desktop.c=: what taskbars and pagers need of Wayland; see =doc/PORTING.org=, "XFCE on p9wm".
 - =gui/p9wl/p9wl.c=: the Wayland server. =gui/p9wm/wayland.go= keeps it
   running, gives programs WAYLAND_DISPLAY, runs =wm.spawn= commands.
 - =gui/ports/sdl/SDL_plan9video.c=: SDL's driver; =gui/ports/sdl/patch.sh= puts it in an SDL 3
@@ -67,10 +71,10 @@ it doesn't move.
   a slow program harmless.
 - =gui/p9wm/services.go=, =gui/wmsrv=: other programs' trees in =/wm=: =gui/session/p9session=
   (=notify.go=, =settings.go=, the rest is =/wm/session=). The lock: =gui/p9wm/lock.go=, =gui/session/p9auth=; its looks:
-  =gui/panel/p9ui/lock.lua=, by =/wm/lockstate= and the panel layer =lock= (=lockdraw= in =core.c=).
+  =gui/lua/lock.lua=, by =/wm/lockstate= and the panel layer =lock= (=lockdraw= in =core.c=).
   =gui/session/p9run= starts it all on a VT.
 - =gui/session/p9greet=: the login screen's program, =/wm/login=; =greetd.go=: greetd, which does what needs root. The
-  screen is =gui/panel/p9ui/login.lua=. =etc/p9wm.desktop=: p9wm for other login managers.
+  screen is =gui/lua/login.lua=. =etc/p9wm.desktop=: p9wm for other login managers.
 - =gui/tools/p9mcp=: the MCP server, a client of the =/wm= files.
 - =gui/p9wm/wm/draw.c=, =sock.c=, =p9p-*=: devdraw server; plan9port's devdraw
   vendored (MIT), single-threaded, replies queued per client.
@@ -134,7 +138,7 @@ it doesn't move.
   =contrib/= and more at the top); headless only, tty2 untried since.
 - 2026-12-23: warren (Glenda's rooms) is the default policy, with a dark look:
   a dark blue for what has the focus, and for nothing else. No windows on
-  several tags, no "view all", no several masters. The only other one is xfwm, for XFCE; the rio policy and the
+  several tags, no "view all", no several masters. It is the only one: xfwm, for XFCE, went on 2026-12-24; the rio policy and the
   honeycomb rice are gone, and what the rice had of its own (=/wm/settings=,
   p9session) is warren's.
 - 2026-12-21: policy language is Lua 5.4, embedded (not a separate

@@ -4,12 +4,14 @@ import (
 	"testing"
 
 	lua "github.com/yuin/gopher-lua"
+
+	scripts "plan9linux/gui/lua"
 )
 
 // bar.lua's language, without a screen: what a line has it draw, and what the
 // clicks there say.
 func TestBar(t *testing.T) {
-	src, err := builtin.ReadFile("bar.lua")
+	src, err := scripts.UI.ReadFile("bar.lua")
 	if err != nil {
 		t.Fatal(err)
 	}

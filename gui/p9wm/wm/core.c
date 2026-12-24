@@ -9,7 +9,7 @@
  * so moving a window needs no client redraw.
  *
  * Mechanism only: what a click or a key does, where a window goes and
- * what the menu holds is policy (lua.c: warren.lua, xfwm.lua). The core
+ * what the menu holds is policy (lua.c, gui/lua/warren.lua). The core
  * offers the gestures (menu, sweep, pick, move, edge drag), reports
  * events, and without a policy opens windows centred and focuses on click.
  */

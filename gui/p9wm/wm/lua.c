@@ -4,7 +4,7 @@
  * Loads the embedded prelude (the wm.* helpers), then the user's
  * init.lua ($P9WM_INIT, else ~/.config/p9wm/init.lua), else the built-in
  * warren with its keys. Modules come from ~/.config/p9wm/ first, then the ones
- * built into p9wm (warren, xfwm).
+ * built into p9wm (warren).
  *
  * The C side of the `wm` table:
  *	wm.req(s)		a core request (as /wm files use); reply or nil, err

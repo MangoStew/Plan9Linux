@@ -33,7 +33,7 @@ wm.bind("super-x", function() wm.tell("bound") end)
 wm.bind("super-shift-l", wm.lock)
 wm.on("new", function() end)
 X
-grep -q 'function wm.on' gui/p9wm/wm/lua/prelude.lua || sed -i '/wm.on/d' "$T/init.lua"
+grep -q 'function wm.on' gui/p9wm/wm/prelude.lua || sed -i '/wm.on/d' "$T/init.lua"
 chmod +x "$T/auth"
 start() { p9wm -b headless -gpu ${GPU:-off} -size 800x600 -init "$T/init.lua" "$@" 2>>"$T/log" & P=$!; waitfor 'p9msg -r locked'; }
 

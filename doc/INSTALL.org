@@ -47,7 +47,6 @@ answer beforehand.
 | terminal | yes | kitty; where there is no package of it (eweOS), 9term |
 | X programs | yes | Xwayland, xwayland-satellite |
 | screen lock | yes | =p9auth=, with PAM |
-| XFCE | no | started with =p9xfce= |
 | seatd or elogind | seatd | only if neither, nor systemd, runs |
 | udev | yes | only if none runs, as on a plain Alpine; without it no keyboard or mouse |
 
@@ -562,7 +561,7 @@ again when it ends (=Restart=always=, =restart = true=): it ends if the login sc
 - Sessions offered: p9wm, and those in =wayland-sessions/=. More: =p9greet -session 'Name=command'=.
   =-wallpaper=, =-users= and =theme.accent=5891d5= go there too.
 - Suspend, restart and shut down, without a login, are by logind. Where there is none, by sudo: rules for the user
-  p9greet, as at the top of =gui/panel/p9ui/power.lua=.
+  p9greet, as at the top of =gui/lua/power.lua=.
 - The logs: greetd's, and =~p9greet/.local/state/p9/greet.log=.
 
 ** When it goes wrong

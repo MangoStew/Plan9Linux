@@ -28,7 +28,7 @@ import (
 //
 // How it looks can be another program's: a panel of the layer "lock" shows only
 // while it is locked, in place of the core's own words, and /wm/lockstate says
-// what to draw (gui/panel/p9ui/lock.lua). It gets no key and never the
+// what to draw (gui/lua/lock.lua). It gets no key and never the
 // password; if it dies the core's words are back.
 //
 // While it is locked, the file -lockfile exists. A p9wm that finds it starts

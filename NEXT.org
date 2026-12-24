@@ -26,7 +26,6 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 | Effects (=wm.style=), the warren window manager, =p9msg= | done headless (=test/step15-warren.sh=); tty2 untried |
 | Services: other programs' trees as =/wm/NAME= (=gui/p9wm/services.go=, =wmsrv/=): =p9session= is =/wm/session=, =/wm/settings= (colours, wallpaper) and =/wm/notify= (three programs until 2026-12-24; one since, headless only, tty2 untried); warren follows the settings, and starts it | done headless (=test/step19-services.sh=, =step20-notify.sh=); settings on a kernel mount too; tty2 has run p9settings, looks unconfirmed; p9notify untried there |
 | Screen lock in p9wm's core, password by PAM (=gui/session/p9auth/p9auth.c=, =gui/p9wm/lock.go=); =p9session= (=/wm/session=): lock, log out, keeps programs running; =p9run= restarts a p9wm that dies locked | the user says the lock works on a laptop's own screen (2026-12-23); glenda's tty2 untried; a right password through the real =login= service untried |
-| XFCE 4.20, unmodified, on p9wm: panel, desktop, taskbar, pager, settings, notifications, log out (=doc/PORTING.org=, "XFCE on p9wm") | headless only (=test/step23-xfce.sh=), tty2 untried |
 | sudo in the windows of =p9wm -ns=: =p9view=, setuid root, mounts =/wm= without a user namespace; falls back on rfork | headless only (=test/step34-view.sh=, a VM), tty2 and glados untried |
 | Login screen: =p9greet= (=/wm/login=) and =p9ui :login=, under greetd, from the system's packages; doc/INSTALL.org | headless, with the real greetd in a VM (step 34); and on glados's real screen since 2026-12-24 (the user says it works); the desktop untried. Before with a =p9login= of ours |
 | Scales: =/wm/scale=, =wm.scale= in init.lua, a number per monitor, fractions too; Wayland programs draw at it, Plan 9's by their display's dpi, menus and lock screen too | done; the user confirmed it on a laptop's own screen (2026-12-23, doc/RESULTS.org, "A weak laptop"); two monitors untried |
@@ -57,8 +56,6 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    before the sockets were general and after. Not looked into.
 - [ ] 1v. The bar and the wallpaper, =p9ui :bar= and =:wall= (=p9panel= until 2026-12-24), on tty2 (needs you): clicks and
    the date on the bar, =p9msg do wallpaper FILE=, two monitors, another scale. Headless only, tty2 untried.
-- [ ] 1u. =step23-xfce.sh= hangs at "log out": =xfce4-session-logout --logout --fast= never returns (2026-12-24). The commit
-   before (fbec372) does the same. All before it passes. Not looked into.
 - [X] 1b. warren on tty2: the user says it works (2026-12-23).
 - [ ] 1f. warren with p9session, on tty2 (needs you): =p9msg -w settings/colors accent=5891d5=,
    the lock after 10 idle minutes. They were the rice's until 2026-12-23. Headless only, tty2 untried.
@@ -78,7 +75,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    scrolling for Plan 9 windows, workspaces that follow the fingers.
 - [ ] 1g. Drags move and resize the window itself, not an outline, on tty2 (needs you): super-button1,
    super-button3, between two monitors as well. Headless only, tty2 untried.
-- [ ] 1h. =gui/showcase/=, six programs that strain p9ui, on a real screen (needs you): orrery, procmap,
+- [ ] 1h. https://github.com/MangoStew/p9wm-showcase (was =gui/showcase/=), six programs that strain p9ui, on a real screen (needs you): orrery, procmap,
    kaleido, ledwall, almanac, pulse. Headless only, tty2 untried. The orrery has
    15 to 18 pictures a second on the laptop, headless, before 5 (=doc/RESULTS.org=, "Stress on the Celeron").
 - [ ] 1i. A click beside the input region of a Wayland menu or bar (a GTK menu's shadow) is for what is below, on
@@ -154,12 +151,10 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
     =ease(anim0) == 0= holds only in its first millisecond;
   - the SDL driver's fullscreen resizes over the monitor instead of =full 1=;
   - kms.c and nested.c each have the keyboard code, and differ on Linefeed;
-  - =step23-xfce.sh= hangs at =xfce4-session-logout= here, before the clean-up too.
 - [X] 5b'. =/wm/session=: lock, log out. It locks when idle and before
    suspend: try closing the lid on tty2 (needs you), and a film longer than
    =session/idle=. Without a logind it locks when the lid closes, and on
-   waking up (needs you: the lid, on the laptop). Left: the screen isn't switched off when idle; XFCE's
-   session doesn't run p9session, so it has no idle lock; D-Bus
+   waking up (needs you: the lid, on the laptop). Left: the screen isn't switched off when idle; D-Bus
    notifications in =/wm/notify/log=; a nicer lock screen.
 - [X] 5b''. Plan 9 programs started from kitty or another Wayland program get a p9wm window of
    their own (=wsysid=p9wm/new=). Headless only (step 7), tty2 untried.
@@ -199,8 +194,6 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 - [ ] 5h. Devices for real (needs you): =cat /n/dev/cam/frame=, =/n/dev/audio=,
    a disk. Missing: v4l2loopback and pipe-source on the importing side tried
    out, H.264, X screens.
-- [ ] 5i. XFCE on tty2 (needs you): =gui/desktops/xfce/start=; menus, taskbar, pager, title bars,
-   ctl-alt-l, log out. Missing: =doc/PORTING.org=, "XFCE on p9wm".
 - [ ] 6. p9d at login for gunter (glenda's session already starts it): a Guix
    Home service.
 - [ ] 7. The core, not done: =/net/ipifc= and =ether=; =/dev/cons= for a tty (a
@@ -223,7 +216,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 |---+---|
 | 3 | GLES compositing (doc/RENDER.org), pixel tests against the CPU's (done) |
 | 4 | p9wl: xdg-shell, wl_shm (done); dmabuf, direct scanout, explicit sync (done) |
-| 5 | Desktop protocols (rest of layer-shell, foreign-toplevel, ...): XFCE (done headless, 5i); LXQt; Mango-style effects |
+| 5 | Desktop protocols (rest of layer-shell, foreign-toplevel, ...): XFCE (done headless, removed 2026-12-24); LXQt; Mango-style effects |
 | 6 | Import and export (done but for 9front), then /dev/draw over 9P = remote display |
 | 7 | Devices MVP (README): done (5h) |
 
@@ -279,7 +272,6 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step20-notify.sh= | =/wm/notify= | 15 |
 | =step21-rio.sh= | a window's files against rio(4), raw 9P | 66 |
 | =step22-lock.sh= | the lock, its looks (=p9ui :lock=), p9auth, p9session, p9run's restarts | 42 |
-| =step23-xfce.sh= | XFCE's programs on p9wm | 27 |
 | =step24-daily.sh= | scales, on the CPU and the GPU; idle and its lock | 49 |
 | =step25-rude.sh= | Wayland and devdraw clients that break the rules | 11 |
 | =step26-any.sh= | =/srv/res=, =rcpu -h any=, =make -j= with it; run as step 9 | 11, without p9mountd 9 |

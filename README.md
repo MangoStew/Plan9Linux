@@ -31,7 +31,7 @@ elsewhere.
 |---|---|
 | [INSTALL.org](doc/INSTALL.org) | installing, by script or by hand; checking; setting up other machines |
 | [POLICY.org](doc/POLICY.org) | configuring p9wm: keys, layouts, looks, in Lua |
-| [PORTING.org](doc/PORTING.org) | making a Wayland program use p9wm's files; the XFCE desktop on p9wm |
+| [PORTING.org](doc/PORTING.org) | making a Wayland program use p9wm's files |
 | [DESIGN.org](doc/DESIGN.org) | design of the core: p9d, namespaces, import/export |
 | [RENDER.org](doc/RENDER.org) | design of the renderer |
 | [NEXT.org](NEXT.org) | state, open items, tests |
@@ -195,7 +195,7 @@ Wayland as an optional bridge (as Xwayland is for X11).
 p9wm (core, no Wayland linked)                p9wl (optional, on demand)
 ├ DRM/KMS + GBM/EGL/GLES (Mesa), libinput     ├ libwayland-server
 ├ devdraw: plan9port socket, /dev/draw (9P)   ├ one wsys window per toplevel
-├ policy: Lua (warren.lua, xfwm.lua)   ◄─wsys─►├ desktop protocols (panels, taskbar)
+├ policy: Lua (warren.lua)             ◄─wsys─►├ desktop protocols (panels, taskbar)
 └ /wm + per-window wsys files                 └ Xwayland on top, if wanted
 ```
 
@@ -262,11 +262,11 @@ socket, still has it all.
 ### Mechanism vs policy
 
 The core only does mechanism; where windows go is policy, replaceable
-without touching the core. "Being warren" or "being XFCE's" is a policy choice.
+without touching the core. "Being warren" is a policy choice.
 
 | Core (mechanism) | Policy (replaceable) |
 |---|---|
-| outputs, rendering, damage, planes | layout: tiled (warren), floating (xfwm) |
+| outputs, rendering, damage, planes | layout: tiled, floating |
 | create, move, resize, stack, hide | workspaces, rules (app id -> workspace) |
 | input routing to the focused window | focus model, keys, mouse gestures |
 | /wm and wsys files, events | menus, borders, effects (Mango-style) |
@@ -283,7 +283,7 @@ without touching the core. "Being warren" or "being XFCE's" is a policy choice.
 - **External programs**, any language, via `/wm/event` + `/wm/ctl`: slower
   but restartable; for taskbars, pagers, rule daemons.
 - Shipped: `warren.lua` (the default: workspaces, dwindle, master, monocle,
-  scratchpad, a bar) and `xfwm.lua` (for XFCE). With no policy: windows open centred, click to focus.
+  scratchpad, a bar), in `gui/lua/`. With no policy: windows open centred, click to focus.
 
 ### Wayland bridge (p9wl)
 
@@ -314,8 +314,8 @@ Desktop protocols in p9wl map onto `/wm`:
 | ext-session-lock, ext-idle-notify | lock, screensaver | core lock, idle |
 | wlr-screencopy, ext-image-copy-capture | screenshots | `/wm/screen` |
 
-- XFCE 4.20 runs unmodified (`doc/PORTING.org`): panels via layer-shell, a p9wm
-  policy replaces its WM.
+- XFCE 4.20 ran unmodified, with a p9wm policy in place of its WM; removed since
+  (`doc/PORTING.org`).
 - Viable: LXQt 2.x the same way, Waybar/fuzzel/swaylock/mako, KDE and GNOME apps.
 - Not viable: KDE Plasma shell (needs KWin), GNOME Shell (part of Mutter).
 - Plan 9 way: a taskbar is a small program reading `/wm/event`, in a panel

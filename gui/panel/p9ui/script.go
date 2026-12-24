@@ -3,7 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
-	"embed"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,14 +19,12 @@ import (
 
 	"plan9linux/9p/client9p"
 	"plan9linux/9p/proto"
+	scripts "plan9linux/gui/lua"
 	"plan9linux/gui/panel"
 )
 
 //go:embed ui.lua
 var library string
-
-//go:embed power.lua osd.lua login.lua lock.lua menu.lua bar.lua wall.lua
-var builtin embed.FS
 
 // host runs a script. It is a client of /wm's files like any other; ui.lua
 // makes the functions the script sees from the few in here (sys).
@@ -47,7 +45,7 @@ func run(file string, args []string) error {
 	var src []byte
 	var err error
 	if name, ok := strings.CutPrefix(file, ":"); ok {
-		src, err = builtin.ReadFile(name + ".lua")
+		src, err = scripts.UI.ReadFile(name + ".lua")
 	} else {
 		src, err = os.ReadFile(file)
 	}

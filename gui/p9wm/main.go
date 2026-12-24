@@ -4,8 +4,8 @@
 // sam): on a VT (-b kms), in a window of another p9wm by its files on /wm
 // (-b win; that p9wm may be another machine's: p9desk), nested in a Wayland
 // desktop (-tags nested) or headless. Its policy (menus, keys, placement, layout)
-// is Lua: ~/.config/p9wm/init.lua, else the built-in warren; xfwm, for
-// XFCE, is built in too (see -module).
+// is Lua: ~/.config/p9wm/init.lua, else the built-in warren
+// (see -module).
 //
 // It posts its file tree in the srv directory as "wsys":
 //
@@ -133,7 +133,7 @@ func main() {
 	probe := flag.Bool("probe", false, "kms: list the outputs, try the GPU, and exit, showing nothing")
 	timeout := flag.Duration("timeout", 0, "quit after this long (a safety net when trying -b kms)")
 	init := flag.String("init", "", "policy file instead of ~/.config/p9wm/init.lua (none: no policy)")
-	module := flag.String("module", "", "print a built-in policy module (prelude, warren, xfwm) and exit")
+	module := flag.String("module", "", "print a built-in policy module (prelude, warren) and exit")
 	flag.Parse()
 
 	if *module != "" {
@@ -141,7 +141,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("no built-in module %s", *module)
 		}
-		os.Stdout.Write(src)
+		os.Stdout.WriteString(src)
 		return
 	}
 	if *init != "" {

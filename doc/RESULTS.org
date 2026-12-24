@@ -1411,3 +1411,9 @@ connection there was from its address, not this one's. 10 MB in 0.6 s by Wi-Fi.
 - A wallpaper is decoded without the lock on fonts and images, so other panels draw meanwhile (=once=).
 - p9ui's server gave a press to the region where the pointer had been before, if it came there with the button down (a tap).
 - gopher-lua's =os.date("%a")= is always "mon".
+
+** The desktop's Lua in gui/lua/; XFCE and the showcase gone from here (headless only, tty2 untried)
+
+- =gui/lua/= has warren, p9ui's seven scripts and the login screen's policy; each program embeds only what it runs.
+  =prelude.lua= and =ui.lua= stay by the C and Go they belong to.
+- XFCE is deleted (last in df4d420); the showcase is https://github.com/MangoStew/p9wm-showcase.

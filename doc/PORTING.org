@@ -176,44 +176,12 @@ stops if it doesn't find them (=gui/ports/patch-lib.sh=), and the rest in new fi
 
 * XFCE on p9wm
 
-Built 2026-12-23. *Headless only, tty2 untried.* XFCE 4.20's own programs run
-unmodified on p9wm, which takes the place of xfwm4 (or of xfwl4, XFCE's own
-Wayland compositor).
+XFCE 4.20's own programs ran unmodified on p9wm, headless, with a policy in
+xfwm4's place. Removed 2026-12-24: nobody used it, and its test hung at log out.
+The last commit with it is df4d420 (=gui/desktops/xfce/=, =xfwm.lua=,
+=test/step23-xfce.sh=, and this section, with what was missing).
 
-#+begin_example
-gui/desktops/xfce/start                               # builds, and says what to type on tty2
-gui/desktops/xfce/start -b nested -size 1600x900      # a window in a desktop, to try it
-#+end_example
-
-| Part |  |
-|---+---|
-| =gui/p9wm/wm/lua/xfwm.lua= | the window manager, a policy like warren: floating windows, workspaces, xfwm4's keys (listed at its top) |
-| =gui/desktops/xfce/init.lua=, =session.sh= | the policy with XFCE's colours; starts =xfce4-session= |
-| =gui/desktops/xfce/programs.scm=, =guix.scm=, =start= | which XFCE programs; the command =p9xfce= with them; build and run |
-| =gui/p9wl/desktop.c= | what XFCE needs of Wayland: =xdg-output=, =wlr-foreign-toplevel-management= (taskbar), =ext-workspace= (pager) |
-| =gui/p9wm/wm/core.c=, =gui/p9wm/wm/ext.c= | requests =desk= and =task=, event =ask= (=doc/POLICY.org=, "A desktop") |
-| =test/step23-xfce.sh= | the test |
-
-XFCE is GPL: its programs are run, nothing is copied from them.
-
-** How it is
-
-- Every window is in the taskbar, Plan 9's too, and is still files in =/wm=.
-- Programs draw their own title bars. A Plan 9 window has none: move it by its
-  border (button 3) or with alt-button1, resize with button 1 or alt-button3.
-- "Log out" ends p9wm. xfce4-session would run =loginctl terminate-session=;
-  =XFCE4_SESSION_COMPOSITOR= in =session.sh= keeps it from that.
-- "Lock screen" and ctl-alt-l are p9wm's own lock.
-- Notifications are xfce4-notifyd's, so =/wm/notify= has none.
-
-** Missing
-
-- Which window is on which workspace isn't told to XFCE: the taskbar shows the
-  windows of all workspaces, and the pager can't move them. It would take
-  XFCE's private protocol, which may change in 4.22.
-- Display settings (=wlr-output-management=): use =wm.arrange=.
-- The keyboard and mouse settings do nothing: p9wm sets those.
-- Snapping when dragged to an edge, showing windows while alt-tab goes through
-  them, "always on top", "on all workspaces".
-- Layers are above or below the windows, with no order between the two on each side.
-- LXQt: untried; it wants much the same protocols.
+What it needed is still there, now without a test: =gui/p9wl/desktop.c=
+(=wlr-foreign-toplevel-management= for taskbars, =ext-workspace= for pagers;
+=xdg-output=, which others use too), and the requests =desk= and =task= and the
+event =ask= (=doc/POLICY.org=, "A desktop").

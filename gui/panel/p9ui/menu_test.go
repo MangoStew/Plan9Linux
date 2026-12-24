@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	lua "github.com/yuin/gopher-lua"
+
+	scripts "plan9linux/gui/lua"
 )
 
 // menuState is menu.lua without a screen: with desktop files and commands of
@@ -36,7 +38,7 @@ func menuState(t *testing.T, apps map[string]string, commands ...string) *lua.LS
 	for _, n := range append(commands, ".hidden") {
 		put(d+"/bin/"+n, "")
 	}
-	src, err := builtin.ReadFile("menu.lua")
+	src, err := scripts.UI.ReadFile("menu.lua")
 	if err != nil {
 		t.Fatal(err)
 	}

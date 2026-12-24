@@ -10,7 +10,7 @@
 #   ./setup-wm.sh --reinstall    remove p9wm first, and build it all again
 #   ./setup-wm.sh --uninstall    remove p9wm, leaving the tools
 #
-#   --parts LIST    terminal,x,lock,xfce; or none
+#   --parts LIST    terminal,x,lock; or none
 #                   (default: terminal,x,lock)
 #   --seat NAME     seatd or elogind, if neither runs (default: seatd);
 #                   none: leave that to me
@@ -62,7 +62,7 @@ check_options
 [ "$parts" != none ] || parts=
 parts=$(echo "$parts" | tr , ' ')
 for p in $parts; do
-	case $p in terminal|x|lock|xfce) ;; *) die "no part $p (see --help)";; esac
+	case $p in terminal|x|lock) ;; *) die "no part $p (see --help)";; esac
 done
 case $seat in ''|seatd|elogind|none) ;; *) die "--seat is seatd, elogind or none";; esac
 share=$prefix/share/plan9linux
@@ -84,7 +84,6 @@ ask() {	# ask QUESTION y|n: the second is what return means
 # distribution has no such package.
 package_names() {
 	fam= need= nice= terminal="kitty" x= lock= seatd=seatd elogind= compiler=gcc
-	xfce="xfce4-session xfce4-panel xfce4-settings xfce4-appfinder xfce4-notifyd xfce4-terminal adwaita-icon-theme"
 	case $like in
 	*" debian "*|*" ubuntu "*)
 		fam=debian
@@ -92,8 +91,7 @@ package_names() {
 			libdrm-dev libgbm-dev libegl-dev libgles-dev libgl1-mesa-dri libseat-dev libinput-dev libudev-dev
 			libxkbcommon-dev libwayland-dev libwayland-bin wayland-protocols"
 		nice="wlr-protocols fonts-dejavu-core"
-		x="xwayland xwayland-satellite" lock=libpam0g-dev elogind="elogind libpam-elogind"
-		xfce="$xfce xfdesktop4 thunar dbus";;
+		x="xwayland xwayland-satellite" lock=libpam0g-dev elogind="elogind libpam-elogind";;
 	*" fedora "*|*" rhel "*)
 		fam=rpm
 		need="git pkgconf-pkg-config perl procps-ng which pixman-devel libdrm-devel mesa-libgbm-devel libglvnd-devel
@@ -102,24 +100,21 @@ package_names() {
 		# not compat-lua-devel: that is 5.1
 		if dnf -q list lua5.4-devel >/dev/null 2>&1; then need="$need lua5.4-devel"; else need="$need lua-devel"; fi
 		nice="wlr-protocols-devel dejavu-sans-mono-fonts"
-		x="xorg-x11-server-Xwayland xwayland-satellite" lock=pam-devel
-		xfce="$xfce xfdesktop Thunar dbus-daemon";;
+		x="xorg-x11-server-Xwayland xwayland-satellite" lock=pam-devel;;
 	*" arch "*)
 		fam=arch
 		need="git pkgconf perl procps-ng which pixman lua54 libdrm mesa libglvnd seatd libinput libxkbcommon
 			wayland wayland-protocols wlr-protocols"
 		nice="ttf-dejavu"
 		x="xorg-xwayland xwayland-satellite" lock=pam elogind=elogind
-		[ "$init" = systemd ] || { seatd="seatd seatd-$init"; elogind="elogind elogind-$init"; }	# Artix
-		xfce="$xfce xfdesktop thunar dbus";;
+		[ "$init" = systemd ] || { seatd="seatd seatd-$init"; elogind="elogind elogind-$init"; };;	# Artix
 	*" suse "*|*" opensuse "*)
 		fam=suse
 		need="git pkgconf perl procps which libpixman-1-0-devel lua54-devel libdrm-devel libgbm-devel
 			Mesa-libEGL-devel Mesa-libGLESv3-devel Mesa-dri seatd-devel libinput-devel libudev-devel
 			libxkbcommon-devel wayland-devel wayland-protocols-devel"
 		nice="wlr-protocols-devel dejavu-fonts"
-		x="xwayland xwayland-satellite" lock=pam-devel
-		xfce="$xfce xfdesktop thunar dbus-1-daemon";;
+		x="xwayland xwayland-satellite" lock=pam-devel;;
 	*" alpine "*)
 		fam=alpine
 		need="musl-dev linux-headers git perl pkgconf procps-ng pixman-dev lua5.4-dev libdrm-dev mesa-dev
@@ -128,18 +123,14 @@ package_names() {
 		x="xwayland xwayland-satellite" lock=linux-pam-dev
 		seatd="seatd seatd-openrc"
 		# busybox's login knows nothing of PAM, which is what starts a session
-		elogind="elogind elogind-openrc dbus dbus-openrc util-linux-login"
-		# no xfce4-notifyd: Alpine's has no Wayland in it, and says so at each start
-		xfce="xfce4-session xfce4-panel xfce4-settings xfce4-appfinder xfce4-terminal adwaita-icon-theme
-			xfdesktop thunar dbus";;
+		elogind="elogind elogind-openrc dbus dbus-openrc util-linux-login";;
 	*" void "*)
 		fam=void
 		need="git pkg-config perl procps-ng which pixman-devel lua54-devel libdrm-devel libgbm-devel
 			libglvnd-devel mesa-dri libseat-devel libinput-devel eudev-libudev-devel libxkbcommon-devel
 			wayland-devel wayland-protocols"
 		nice="wlr-protocols dejavu-fonts-ttf"
-		x="xorg-server-xwayland xwayland-satellite" lock=pam-devel elogind="elogind dbus"
-		xfce="$xfce xfdesktop Thunar dbus";;
+		x="xorg-server-xwayland xwayland-satellite" lock=pam-devel elogind="elogind dbus";;
 	*" ewe "*)	# eweOS: pacman, with names of its own; musl, clang and no gcc
 		fam=arch
 		# base-devel has the linker, which clang's package doesn't ask for
@@ -147,7 +138,7 @@ package_names() {
 		need="base-devel git perl pkgconf pixman lua54 libdrm mesa libglvnd seatd libinput libxkbcommon
 			wayland wayland-protocols linux-uapi-headers"
 		nice="ttf-dejavu" lock=pam
-		xfce= terminal=;;	# no kitty there: 9term
+		terminal=;;	# no kitty there: 9term
 	esac
 	# a compiler, unless there is one already, or $CC names one
 	if [ -z "${CC:-}" ] && ! have cc && ! have clang && ! have gcc; then need="$compiler $need"; fi
@@ -222,7 +213,6 @@ report() {
 	part_line terminal "$terminal"
 	part_line x "$x"
 	part_line lock "$lock"
-	part_line xfce "$xfce"
 }
 
 questions() {
@@ -232,7 +222,6 @@ questions() {
 		! ask "A terminal (kitty)?" y || parts="$parts terminal"
 		no_x || ! ask "X programs (Xwayland)?" y || parts="$parts x"
 		! ask "A screen lock, with your password (PAM)?" y || parts="$parts lock"
-		! ask "The XFCE desktop (starts with p9xfce)?" n || parts="$parts xfce"
 	fi
 	if wants x && no_x; then
 		[ -z "$asked" ] || warn "no X programs: this distribution doesn't package Xwayland"
@@ -274,7 +263,6 @@ plan() {	# what will be done; sets pkgs, extra
 	! wants terminal || optional="$optional $terminal"
 	! wants x || optional="$optional $x"
 	! wants lock || optional="$optional $lock"
-	! wants xfce || optional="$optional $xfce"
 	required=$need
 	case $seat in seatd) required="$required $seatd";; elogind) required="$required $elogind";; esac
 	if [ -n "$fam" ]; then pkgs=$(missing $required) extra=$(missing $optional); fi
@@ -398,10 +386,6 @@ install_files() {	# under $destdir
 	put 4755 out/p9view "$destdir$bin/p9view"	# setuid root: /wm in windows where sudo works
 	! wants lock || put 755 out/p9auth "$destdir$bin/p9auth"
 	desktop_file
-	if wants xfce; then
-		for f in init.lua session.sh; do put 644 gui/desktops/xfce/$f "$destdir$share/xfce/$f"; done
-		command_file p9xfce "p9run with the XFCE desktop" xfce
-	fi
 	if [ -n "$p9src" ]; then
 		step "Installing plan9port in $destdir$plan9"
 		new=$destdir$plan9.new
@@ -416,17 +400,6 @@ desktop_file() {	# p9wm in the list of gdm, sddm, lightdm and others: not all lo
 	t=$(mktemp)
 	sed "s|/usr/local/bin/|$bin/|" etc/p9wm.desktop >"$t"
 	put 644 "$t" "$destdir$session_file"
-	rm -f "$t"
-}
-
-command_file() {	# command_file NAME WHAT DIR
-	t=$(mktemp)
-	cat >"$t" <<-X
-		#!/bin/sh
-		# $2; the arguments are p9run's. Made by setup-wm.sh.
-		exec $bin/p9run -init $share/$3/init.lua "\$@"
-	X
-	put 755 "$t" "$destdir$bin/$1"
 	rm -f "$t"
 }
 
@@ -503,7 +476,7 @@ root_stage() {	# run this script's root part
 # ---- main ----
 
 if on_guix && [ -z "$destdir" ] && [ $mode != build ]; then
-	die "on Guix System the package has it all: ./install.sh --wm, or gui/desktops/xfce/guix.scm for XFCE"
+	die "on Guix System the package has it all: ./install.sh --wm"
 fi
 check_machine
 
@@ -538,5 +511,4 @@ step "Done"
 ! pgrep -x p9wm >/dev/null 2>&1 || say "The p9wm that is running is still the old one: quit it (Ctrl-Alt-Backspace) and start it again."
 [ "$seat$udev" = noneno ] || say "Log out and in again first (if it doesn't start then: reboot)."
 say "On a text console (Ctrl-Alt-F2), run p9run. Ctrl-Alt-Backspace quits."
-! wants xfce || say "With XFCE: p9xfce"
 say "What is missing, if anything: ./setup-wm.sh --check"

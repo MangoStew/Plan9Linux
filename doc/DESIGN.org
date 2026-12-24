@@ -71,14 +71,14 @@ Folders:
   dev/                ipnet (/net) ufs export union remote proc res sd media
   internal/           dp9ik ed448pak tlspsk ccpoly rcscript mountapi fdmsg
 gui/                  the window system (./setup-wm.sh, guix.scm); uses 9p/, never the reverse
-  p9wm/               the window system: its files; wm/ is the C core and the Lua policies
+  p9wm/               the window system: its files; wm/ is the C core
   p9wl/               Wayland programs in p9wm
+  lua/                the desktop's Lua: warren, and p9ui's bar, menu, lock and others
   panel/              Go package for bars and launchers; p9ui/
   session/            p9run p9desk p9session p9greet p9auth
   tools/              p9msg p9mcp
   wmsrv/              Go package: p9wm's socket, and services in /wm
   ports/              p9way, mpv, kitty, sdl/
-  desktops/           xfce/
 #+end_example
 
 Use our own 9P codec rather than a library: =hugelgupf/p9= is

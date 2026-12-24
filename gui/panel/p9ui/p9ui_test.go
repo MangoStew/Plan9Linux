@@ -274,7 +274,7 @@ func BenchmarkBackground(b *testing.B) {
 	}
 }
 
-// A large window of thin outlines, as in gui/showcase/orrery.lua.
+// A large window of thin outlines, as in orrery.lua of p9wm-showcase.
 func BenchmarkOutlines(b *testing.B) {
 	var ops []op
 	add := func(f string, a ...any) {

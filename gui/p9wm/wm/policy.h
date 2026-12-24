@@ -22,5 +22,5 @@ int	core_move(int id);		/* follow the buttons now held */
 int	core_edge(int id);
 void	core_cancelgesture(void);
 
-/* For Go: embedded Lua modules (prelude, warren, xfwm). */
+/* For Go: embedded Lua modules (prelude, warren). */
 void	policy_addmodule(const char *name, const char *src);
