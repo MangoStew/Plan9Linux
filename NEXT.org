@@ -47,7 +47,8 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 - [ ] 1p. kitty's few ms a turn and p9gl's modifiers, on a real screen (needs you): the slow machine's session runs
    them since 2026-12-24 (=~/Plan9Linux/out/start=, which its =.bash_profile= starts; the build before is =out.old=, and
    =/usr/local/bin= is still of 2026-12-23). A large kitty: type, scroll, =seq 200000=, type in one while two
-   others print; then p9wm.log must not say "can't use a ... buffer". Headless only.
+   others print; then p9wm.log must not say "can't use a ... buffer". On the slow machine's own screen
+   the user can't tell native from Wayland (2026-12-24), and its log has no such line. The desktop's tty2 untried.
 - [ ] 1o. =step32-blur.sh= fails now and then ("as if all blurs were new", largest difference 119): 1 run in 3 or 4,
    before the sockets were general and after. Not looked into.
 - [X] 1b. warren on tty2: the user says it works (2026-12-23).

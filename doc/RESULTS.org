@@ -1226,7 +1226,7 @@ kitty, the Celeron, three rounds one after the other (two for the printing ones)
   Step 32 fails now and then, on the tree before this too (NEXT.org, 1o).
 - To measure again: =~/kgen= on the slow machine, =remote.sh= and =remote2.sh=; =old/= there is the one socket.
 
-** Why kitty was faster by Wayland: large windows (2026-12-24; headless only, tty2 untried)
+** Why kitty was faster by Wayland: large windows (2026-12-24; measured headless; on glados's own screen the user sees no difference; the desktop's tty2 untried)
 
 The tables above say "level", but were measured in windows of 320x100. In large ones native was still far slower: every
 frame went through memory. Mesa (26.3.2, the Celeron's Intel GPU) gives a wrong modifier, what was on its stack, for a GBM
