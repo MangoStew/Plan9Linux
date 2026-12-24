@@ -545,6 +545,17 @@ user = "p9greet"
 Turn off the login manager there is, enable greetd, and reboot. Keep a getty on another VT. Init must start greetd
 again when it ends (=Restart=always=, =restart = true=): it ends if the login screen does.
 
+- The user p9greet needs a shell: =chsh -s /bin/sh p9greet= if it was made without.
+- With dinit, if the package has no service, =/etc/dinit.d/greetd=, and a link to it in =boot.d/=:
+
+  #+begin_src conf
+  type = process
+  command = /usr/bin/greetd
+  restart = true
+  stop-timeout = 15
+  depends-on: rc.target
+  depends-on: seatd
+  #+end_src
 - Guix System has =greetd-service-type=: a =greetd-terminal-configuration= with that =default-session-command=. Untried.
 - PAM's service is =greetd=.
 - A wrong =XKB_DEFAULT_LAYOUT= makes a right password wrong. The session gets the same one.
