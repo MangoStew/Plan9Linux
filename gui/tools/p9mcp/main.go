@@ -18,7 +18,6 @@ import (
 	"image/png"
 	"io"
 	"log"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -178,31 +177,16 @@ func handle(r *request) (any, int, error) {
 // ---- the session ----
 
 var (
-	conn *client9p.Conn
-	root *client9p.Fid
+	desk *wmsrv.WM
 	proc *exec.Cmd // ours, if start made it
 	nsd  *exec.Cmd // its p9d, with ns
 	dead chan struct{}
 	dir  string // its files, and the screenshots'
 )
 
-func dial(srv string) error {
-	c, err := net.Dial("unix", filepath.Join(srv, "wsys"))
-	if err != nil {
-		return err
-	}
-	n, err := client9p.Dial(c)
-	if err != nil {
-		c.Close()
-		return err
-	}
-	r, err := n.Attach(os.Getenv("USER"), "")
-	if err != nil {
-		n.Close()
-		return err
-	}
-	conn, root = n, r
-	return nil
+func dial(srv string) (err error) {
+	desk, err = wmsrv.DialAt(srv)
+	return err
 }
 
 func start(a *args) ([]obj, error) {
@@ -301,7 +285,7 @@ func attach(a *args) ([]obj, error) {
 
 func stop(*args) ([]obj, error) {
 	if proc != nil {
-		if root != nil {
+		if desk != nil {
 			write("ctl", "quit")
 		}
 		select {
@@ -311,8 +295,8 @@ func stop(*args) ([]obj, error) {
 			<-dead
 		}
 	}
-	if conn != nil {
-		conn.Close()
+	if desk != nil {
+		desk.Close()
 	}
 	if nsd != nil {
 		nsd.Process.Kill()
@@ -321,21 +305,21 @@ func stop(*args) ([]obj, error) {
 	if dir != "" {
 		os.RemoveAll(dir)
 	}
-	proc, nsd, conn, root, dir = nil, nil, nil, nil, ""
+	proc, nsd, desk, dir = nil, nil, nil, ""
 	return text("stopped"), nil
 }
 
 var errNone = errors.New("no p9wm: use start or attach first")
 
 func open(path string, mode uint8) (*client9p.Fid, context.Context, context.CancelFunc, error) {
-	if root == nil {
+	if desk == nil {
 		return nil, nil, nil, errNone
 	}
 	if path == "event" || strings.HasSuffix(path, "/event") {
 		return nil, nil, nil, errors.New("event blocks; use windows")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	f, err := root.OpenPath(ctx, path, mode)
+	f, err := desk.Root.OpenPath(ctx, path, mode)
 	if err != nil {
 		cancel()
 		return nil, nil, nil, fmt.Errorf("%s: %w", path, err)
@@ -370,7 +354,7 @@ func write(path, s string) error {
 // ---- tools ----
 
 func screenshot(a *args) ([]obj, error) {
-	if root == nil {
+	if desk == nil {
 		return nil, errNone
 	}
 	time.Sleep(time.Duration(min(a.Wait, 20000)) * time.Millisecond)

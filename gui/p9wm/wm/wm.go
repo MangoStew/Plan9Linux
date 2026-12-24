@@ -7,8 +7,6 @@
 // Build with plan9port's headers and libraries ($PLAN9, see build.sh):
 //
 //	CGO_CFLAGS=-I$PLAN9/include CGO_LDFLAGS=-L$PLAN9/lib
-//
-// The nested Wayland backend (development only) needs -tags nested.
 package wm
 
 /*
@@ -31,7 +29,7 @@ import (
 )
 
 // Run runs the core on the calling goroutine's locked OS thread until it
-// quits. backend is "kms", "win", "nested" or "headless"; drawname names the devdraw
+// quits. backend is "kms", "win" or "headless"; drawname names the devdraw
 // socket in plan9port's namespace directory; arg is passed to the backend.
 func Run(backend string, w, h int, drawname, arg string) error {
 	runtime.LockOSThread()

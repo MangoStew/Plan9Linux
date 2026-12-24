@@ -143,43 +143,6 @@ check "p9wl starts again"          waitfor "[ \$(grep -c 'Wayland display waylan
 key 0xA $SUPER
 check "and kitty works"            waitfor "[ -n \"\$(wins)\" ]"
 
-# p9wm nested in p9wm: there the keys are physical ones, as on a VT
-if grep -q . "$T/bin/p9wm" && [ -z "$NONEST" ]; then
-	key 0x63 $((SUPER|SHIFT)); waitfor "[ -z \"\$(wins)\" ]"
-	mkdir -p $T/in/srv $T/in/ns $T/in/cfg/p9wm
-	warren 'e.mod = "alt";' >$T/in/cfg/p9wm/init.lua
-	cat >$T/bin/inner <<-X
-		#!/bin/sh
-		export NAMESPACE=$T/in/ns P9SRV=$T/in/srv P9WM_INIT=$T/in/cfg/p9wm/init.lua
-		exec p9wm -b nested -wl -term 'sleep 600' 2>$T/in/log
-	X
-	chmod +x $T/bin/inner
-	c new $T/bin/inner
-	ALT=4 V="9p -a unix!$T/in/srv/wsys"
-	check "nested: p9wm is a window"   waitfor "[ \"\$(wins)\" = '4 5' ] || [ \$($W ls win | wc -l) = 2 ]"
-	waitfor "grep -q 'Wayland display wayland-' $T/in/log"; sleep 0.5
-	key 0xA $ALT
-	check "nested: alt-return, kitty"  waitfor "[ \"\$($V ls win)\" = 1 ]"
-	sleep 0.7
-	typ 'echo "Deep $WAYLAND_DISPLAY" >$T/out6'
-	check "nested: keys, shift"        waitfor "grep -qx 'Deep wayland-1' $T/out6"
-	key 0x70 $ALT; sleep 0.7; c key ki; key 0xA
-	check "nested: menu starts kitty"  waitfor "[ \$($V ls win | wc -l) = 2 ]"
-	sleep 0.5
-	key 0x64 $CTL
-	check "nested: ctrl-d ends it"     waitfor "[ \$($V ls win | wc -l) = 1 ]"
-	echo 'new sleep 600' | $V write ctl
-	N=$($V ls win | sort -n | tail -1)
-	$V read win/$N/kbd >$T/kb & KB=$!
-	sleep 0.4
-	c key A
-	# shift down, a down (unshifted), A typed, both up
-	check "nested: kbd, real keys"     waitfor "[ \"\$(tr '\\0' ' ' <$T/kb | od -An -tx1 | tr -d ' \n')\" = 6bef8096206bef809661206341204bef8096204b20 ]"
-	od -An -c $T/kb >$T/kb.txt; [ $fail = 0 ] || cat $T/kb.txt
-	kill $KB; wait $KB 2>/dev/null
-	echo quit | $V write ctl
-	sleep 0.3
-fi
 # bars and wallpapers
 for i in $($W ls win); do echo delete | $W write win/$i/ctl; done
 waitfor "[ -z \"\$(wins)\" ]"

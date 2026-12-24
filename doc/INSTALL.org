@@ -143,6 +143,39 @@ p9d's PATH.
 p9wm and p9mountd. If its =p9desk= isn't in a login shell's PATH: =-p /its/path=.
 For sound that machine needs =pactl= and a sound server that runs for that user.
 
+** One program of another machine
+
+A browser that runs on FAST, in a window of OLD's p9wm: FAST's processor, memory
+and network, OLD's screen and keyboard. By ssh from FAST, so that no port is open.
+OLD runs =p9run -ns=; both have p9mountd, and FAST has icecat.
+
+Once, on FAST:
+
+#+begin_src sh
+echo 'cpu rw glenda' >>~/.config/p9/exports      # the user in ~/.config/p9/keys, not the login's
+ssh me@OLD 'mkdir -p ~/.config/p9' && scp -p ~/.config/p9/keys me@OLD:.config/p9/keys
+mkdir -p ~/.icecat-old      # a profile: icecat doesn't make the folder
+#+end_src
+
+Each time, on FAST, until ctrl-c:
+
+#+begin_src sh
+p9d -srv $XDG_RUNTIME_DIR/p9far -listen 'tcp!127.0.0.1!17019' & ssh -N -R 17019:127.0.0.1:17019 me@OLD; kill $!
+#+end_src
+
+And on OLD:
+
+#+begin_src sh
+p9msg new p9 rcpu -h 127.0.0.1 -c /path/on/FAST/p9way icecat --no-remote --profile /home/me/.icecat-old
+#+end_src
+
+- =p9msg new= gives it a window of its own. kitty takes its window for itself: "no window files in /wm".
+- p9way's path: the login shell there may not have it in PATH.
+- =--profile=: with FAST's path, not ~, which is OLD's home. One that is in use on FAST's own screen can't be used twice.
+- While it runs, FAST can read and write your files on OLD.
+- Pictures aren't compressed, and sound stays on FAST. For sound here: =p9desk=.
+- X programs don't work with p9way; =p9desk= has them.
+
 * Who to put in group p9
 
 Treat the group as the security boundary: add only users you would trust to

@@ -59,8 +59,7 @@
             (with-directory-excursion (string-append "src/" import-path)
               (setenv "CGO_ENABLED" "0")
               (invoke "go" "install" "-trimpath" "./gui/tools/p9mcp" "./gui/tools/p9msg" "./gui/panel/p9ui" "./gui/session/p9session" "./gui/session/p9desk" "./gui/session/p9greet")
-              ;; p9wm: cgo, linking plan9port's libraries; KMS and
-              ;; headless backends (nested is for development only).
+              ;; p9wm: cgo, linking plan9port's libraries.
               (let ((plan9 #$(file-append plan9port "/plan9")))
                 (setenv "CGO_ENABLED" "1")
                 (setenv "CGO_CFLAGS" (string-append "-I" plan9 "/include -O2"))

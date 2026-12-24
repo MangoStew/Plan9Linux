@@ -2,8 +2,7 @@
 
 /*
  * Run the window system on the calling thread until it quits.
- * backend: "kms", "nested" or "headless"; w, h: initial size (headless, nested
- * hint); drawname: devdraw socket name in plan9port's namespace dir
+ * backend: "kms", "win" or "headless"; w, h: initial size (headless); drawname: devdraw socket name in plan9port's namespace dir
  * (clients use wsysid=drawname/N); arg: backend argument (headless: PPM
  * path written after each frame, or "").
  * Returns 0 on a clean quit.

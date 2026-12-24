@@ -218,9 +218,7 @@ wm_main(const char *bname, int w, int h, const char *drawname, const char *arg)
 	uint64_t v;
 	const char *gpu;
 
-	if(&nested_backend != NULL && strcmp(bname, "nested") == 0)
-		backend = &nested_backend;
-	else if(strcmp(bname, "kms") == 0)
+	if(strcmp(bname, "kms") == 0)
 		backend = &kms_backend;
 	else if(strcmp(bname, "win") == 0)
 		backend = &win_backend;

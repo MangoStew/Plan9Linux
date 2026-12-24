@@ -13,12 +13,9 @@ import (
 	"flag"
 	"io"
 	"log"
-	"net"
 	"os"
-	"path/filepath"
 	"strings"
 
-	"plan9linux/9p/client9p"
 	"plan9linux/9p/proto"
 	"plan9linux/gui/wmsrv"
 )
@@ -33,39 +30,23 @@ func main() {
 	if (*read == "" && *follow == "") == (flag.NArg() == 0) {
 		log.Fatal("usage: p9msg MESSAGE... | -r FILE | -f FILE | -w FILE TEXT...")
 	}
-	nc, err := net.Dial("unix", filepath.Join(wmsrv.SrvDir(), "wsys"))
+	w, err := wmsrv.Dial(nil)
 	if err != nil {
 		log.Fatal(err)
 	}
-	c, err := client9p.Dial(nc)
-	if err != nil {
-		log.Fatal(err)
-	}
-	root, err := c.Attach(os.Getenv("USER"), "")
-	if err != nil {
-		log.Fatal(err)
-	}
-	ctx := context.Background()
 	if *read == "" && *follow == "" {
-		f, err := root.OpenPath(ctx, *write, proto.OWRITE)
-		if err == nil {
-			_, err = f.WriteAt(ctx, []byte(strings.Join(flag.Args(), " ")), 0)
-		}
-		if err == nil {
-			err = f.Clunk()
-		}
-		if err != nil && flag.Arg(0) != "quit" { // it hangs up on us
+		if err := w.Write(*write, strings.Join(flag.Args(), " ")); err != nil && flag.Arg(0) != "quit" { // it hangs up on us
 			log.Fatal(err)
 		}
 		return
 	}
-	f, err := root.OpenPath(ctx, *read+*follow, proto.OREAD)
+	f, err := w.Open(*read+*follow, proto.OREAD)
 	if err != nil {
 		log.Fatal(err)
 	}
 	buf := make([]byte, 8000)
 	for off := int64(0); ; {
-		n, err := f.ReadAt(ctx, buf, off)
+		n, err := f.ReadAt(context.Background(), buf, off)
 		if n > 0 {
 			off += int64(n)
 			if _, err := os.Stdout.Write(buf[:n]); err != nil {

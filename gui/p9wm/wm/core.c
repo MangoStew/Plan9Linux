@@ -4660,7 +4660,7 @@ tomouse(Win *w, Point p, int b, uint ms)
 /*
  * A program moves the pointer to p in its window, as acme does and games
  * that turn with the mouse. Only in the current window, and not while the
- * pointer does something else. Wayland (nested) can't.
+ * pointer does something else.
  */
 char*
 core_warp(Win *w, Point p)

@@ -1417,3 +1417,13 @@ connection there was from its address, not this one's. 10 MB in 0.6 s by Wi-Fi.
 - =gui/lua/= has warren, p9ui's seven scripts and the login screen's policy; each program embeds only what it runs.
   =prelude.lua= and =ui.lua= stay by the C and Go they belong to.
 - XFCE is deleted (last in df4d420); the showcase is https://github.com/MangoStew/p9wm-showcase.
+
+** One connection to p9wm in Go, no -b nested, and a browser of another machine (headless only, tty2 untried)
+
+- p9msg, p9mcp, =gui/panel= and =gui/wmsrv= each had the code that connects to p9wm. Now it is wmsrv's. The old wmsrv read
+  8000 bytes of a file at most, and took an event line that came in two reads for two lines.
+- IceCat of the desktop in a window of the slow machine (private headless p9wm there, 1366x768, by Wi-Fi in an ssh tunnel):
+  =rcpu -c p9way icecat=. The page is there after 4.2 to 5 s; a letter typed after 0.6 s; a whole new page after 1.1 s, 9
+  seen in 8 s when it changes all the time. ssh alone sends 22 MB/s there, so 3.7 MB of picture could take 0.2 s; a
+  round trip takes 50 ms on average. p9way seems to wait for each piece (not looked into).
+- From a kitty window it fails: kitty has the window, and gives its programs only =/wm/clone=. =p9msg new= works.

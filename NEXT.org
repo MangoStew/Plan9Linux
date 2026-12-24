@@ -11,12 +11,12 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 |---+---|
 | 9P codec + server, =/net=, namespaces (=p9 rfork/bind/mount/...=), p9mountd | done |
 | p9mountd Shepherd service, =p9= group, user glenda on tty2 | installed via =~/.config/guix/p9.scm= |
-| p9wm stage 1: windows, rio UI, devdraw for plan9port programs, snarf | done; headless, nested, and KMS on tty2 (smooth) |
+| p9wm stage 1: windows, rio UI, devdraw for plan9port programs, snarf | done; headless, and KMS on tty2 (smooth) |
 | p9wm stage 2: Lua policy (warren default), =/wm/event=, button bindings | done headless; tty2 untried |
 | Per-window view of =/wm= (=p9wm -ns=, p9d relay) | done, mount tested as gunter; glenda reports errors (Open 2) |
 | Several monitors, hotplug, workspaces and layouts per monitor | done headless; KMS untried with two |
 | Each window as files: mouse, cons, consctl, kbd, cursor, draw/, window, winname; =/wm/screen=; attach =new= makes a window | done headless, on a kernel mount too; tty2 untried |
-| p9wl: Wayland programs under =p9wm -wl=; kitty in warren without =-ns=; labels start with "p9wl" | done headless and nested; on tty2 icecat got no clicks: fixed headless only, tty2 untried |
+| p9wl: Wayland programs under =p9wm -wl=; kitty in warren without =-ns=; labels start with "p9wl" | done headless; on tty2 icecat got no clicks: fixed headless only, tty2 untried |
 | p9mcp: an MCP server so Claude can see and drive p9wm | done; =.mcp.json= registers it |
 | =p9 import=, =p9d -listen= (dp9ik, TLS-PSK, exports): =/net=, =/wm=, files | done Linux to Linux, between two machines too (step 18); 9front untried |
 | =/wm/shm= (pictures in shared memory), SDL 3 and SDL 2 programs on it (=gui/ports/sdl/=), OpenGL without a copy in memory (read-back without a GPU) | done headless; tty2 untried |
@@ -123,8 +123,6 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    machine: rio, acme, sam, mothra, page, colors, ktrans. What it took is in
    =doc/RESULTS.org=, "9front in a virtual machine". Headless only, tty2
    untried; no script does it (it needs 9front's ISO).
-- [ ] 4. Nested window by hand: typing, repeat, Alt compose, wheel, cursors,
-   clipboard both ways (Wayland input is untested by scripts).
 - [ ] 5. KMS with a second monitor (needs you; only the panel has been
    plugged in here): start with it plugged in, plug and unplug while
    running, and while on another VT. Written, and tested headless above
@@ -150,7 +148,6 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
   - =Aopen= means to wait 700 ms for a window's first picture, but
     =ease(anim0) == 0= holds only in its first millisecond;
   - the SDL driver's fullscreen resizes over the monitor instead of =full 1=;
-  - kms.c and nested.c each have the keyboard code, and differ on Linefeed;
 - [X] 5b'. =/wm/session=: lock, log out. It locks when idle and before
    suspend: try closing the lid on tty2 (needs you), and a film longer than
    =session/idle=. Without a logind it locks when the lid closes, and on
@@ -180,11 +177,14 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    display), super-e on a window, a VT switch, a second monitor. If the
    screen is wrong: =p9run -gpu off=.
    Missing: overlay planes; NVIDIA untried; devdraw drawing on the GPU (doc/RENDER.org says
-   why not); nested reads the GPU's picture back.
+   why not).
 - [ ] 5f'. kitty, native, is warren's terminal since 2026-12-24; foot is gone. All works on glados's own screen, the
    user says (2026-12-24, =~/kitty-try/start=, resizing and the quick start too). The desktop's tty2 untried
    (needs you): super-return, resizing, scrolling, copy and paste, super-shift-c on one that runs something, 9term
    from it, larger letters on a monitor with a scale. Missing: other pointer shapes, colour in them; input methods.
+- [ ] 5j. A browser of this machine in a window of the slow one (=doc/INSTALL.org=, "One program of another machine"): works,
+   on a private headless p9wm there; its real screen untried (needs you). Slow: 0.6 s for a letter, 1.1 s for a whole new page.
+   Probably since p9way waits for each piece of a picture to arrive, 50 ms by that Wi-Fi; send them without waiting.
 - [ ] 5f. Ports on tty2 (needs you): =p9way emacs=, mpv and kitty
    from =gui/ports/guix.scm=; then over an import between two machines. Missing:
    menus taller than their window. =ctl key= with more than
@@ -224,8 +224,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 
 Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 
-- Build: =./dev.sh ./build.sh= (go vet, static tools, then p9wm with cgo
-  and =-tags nested=). Packages: =guix build -f guix.scm=
+- Build: =./dev.sh ./build.sh= (go vet, static tools, then p9wm with cgo). Packages: =guix build -f guix.scm=
   (all) or =guix-tools.scm= (p9, p9d, p9mountd only). See =doc/INSTALL.org=.
 - Compiler: =cc.sh= picks =$CC= (else cc, clang, gcc) and =$PKG_CONFIG=; every
   build script, and test that compiles, sources it. =Makefile=: the same as targets, for GNU
@@ -235,7 +234,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
   and prints the command to type there (=gui/session/p9run=, linked in
   =/var/guix/profiles/per-user/gunter/p9=). Flags go to p9wm: with =-ns=,
   glenda gets =/wm= through the installed p9mountd, no sudo needed.
-- Run nested in the desktop: =./dev.sh bin/p9wm=. Headless:
+- Headless:
   =bin/p9wm -b headless -o frame.ppm=. KMS (a free VT only):
   =bin/p9wm -b kms=; =bin/p9wm -probe= lists outputs and tries GPU buffers, showing nothing.
 - Tests: =go test ./...=, and the scripts below: headless, and independent
@@ -256,7 +255,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step4-policy.sh= | policy and events | 44 |
 | =step5-wsys.sh= | window views, =-ns=; see its top for p9mountd | 18 with p9mountd, 13 without |
 | =step6-outputs.sh= | monitors, faked with =ctl outputs A 800x600 B 1000x700= | 32 |
-| =step7-wayland.sh= | real kitty; a menu and bars | 53 |
+| =step7-wayland.sh= | real kitty; a menu and bars | 48 |
 | =step8-files.sh= | window files; run as step 5 | 55 with p9mountd |
 | =step9-import.sh= | import/export between two p9d; run as step 5. =P9D= from =guix build -f guix-tools.scm= if the installed one is older | 17 |
 | =step10-sdl.sh= | SDL, OpenGL, chocolate-doom; run as step 5 | 33, on the GPU 35 |

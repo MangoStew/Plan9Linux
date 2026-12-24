@@ -1,9 +1,6 @@
 /bin/
 /out/
 /.claude/
-# made by build.sh with wayland-scanner
-/gui/p9wm/wm/xdg-shell-client-protocol.h
-/gui/p9wm/wm/xdg-shell-protocol.c
 # editors
 *~
 \#*#

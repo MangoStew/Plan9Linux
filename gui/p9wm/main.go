@@ -2,10 +2,9 @@
 
 // Command p9wm is a window system for plan9port programs (9term, acme,
 // sam): on a VT (-b kms), in a window of another p9wm by its files on /wm
-// (-b win; that p9wm may be another machine's: p9desk), nested in a Wayland
-// desktop (-tags nested) or headless. Its policy (menus, keys, placement, layout)
-// is Lua: ~/.config/p9wm/init.lua, else the built-in warren
-// (see -module).
+// (-b win; that p9wm may be another machine's: p9desk) or headless. Its policy
+// (menus, keys, placement, layout) is Lua: ~/.config/p9wm/init.lua, else the
+// built-in warren (see -module).
 //
 // It posts its file tree in the srv directory as "wsys":
 //
@@ -31,7 +30,7 @@
 //	lockstate      for a lock screen's program, a line each time it changes:
 //	               open, typing N (characters so far), checking, wrong, broken
 //	status         a line the policy keeps for bars (warren: JSON)
-//	snarf          the snarf buffer (nested: the desktop's clipboard)
+//	snarf          the snarf buffer
 //	win/N/ctl      read: minx miny maxx maxy current|notcurrent visible|hidden
 //	               write: move x y | resize minx miny maxx maxy | top |
 //	                      bottom | current | hide | unhide | show | delete |
@@ -125,8 +124,8 @@ func namespace() string {
 }
 
 func main() {
-	backend := flag.String("b", defaultBackend(), "backend: kms (own a VT), win (the p9wm window on /wm; implies -ns), nested (Wayland window) or headless")
-	size := flag.String("size", "1024x768", "screen size (headless; first nested size)")
+	backend := flag.String("b", "headless", "backend: kms (own a VT), win (the p9wm window on /wm; implies -ns) or headless")
+	size := flag.String("size", "1024x768", "screen size (headless)")
 	out := flag.String("o", "", "headless: write each frame to this PPM file")
 	srvDir := flag.String("srv", wmsrv.SrvDir(), "directory to post wsys in")
 	gpu := flag.String("gpu", cmp.Or(os.Getenv("P9WM_GPU"), "auto"), "draw on the GPU: auto (kms only, if it has one), on, off; default: $P9WM_GPU")

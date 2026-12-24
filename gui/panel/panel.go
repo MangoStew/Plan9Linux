@@ -20,9 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"net"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -35,95 +33,16 @@ import (
 )
 
 // Desk is a connection to p9wm.
-type Desk struct {
-	c    *client9p.Conn
-	root *client9p.Fid
-}
+type Desk struct{ *wmsrv.WM }
 
 // Dial connects to the p9wm of this session. told, if not nil, is given each
 // line of its event file, one after another; it mustn't wait for a panel.
 func Dial(told func(line string)) (*Desk, error) {
-	nc, err := net.Dial("unix", filepath.Join(wmsrv.SrvDir(), "wsys"))
+	w, err := wmsrv.Dial(told)
 	if err != nil {
 		return nil, err
 	}
-	d, err := New(nc, told)
-	if err != nil {
-		nc.Close()
-	}
-	return d, err
-}
-
-// New is Dial on a connection there is, to wsys.
-func New(nc net.Conn, told func(line string)) (*Desk, error) {
-	c, err := client9p.Dial(nc)
-	if err != nil {
-		return nil, err
-	}
-	root, err := c.Attach(os.Getenv("USER"), "")
-	if err != nil {
-		return nil, err
-	}
-	d := &Desk{c, root}
-	if told == nil {
-		return d, nil
-	}
-	ev, err := d.open("event", proto.OREAD)
-	if err != nil {
-		return nil, err
-	}
-	go func() {
-		buf := make([]byte, 64*1024)
-		part := ""
-		for {
-			n, err := ev.ReadAt(context.Background(), buf, 0)
-			if err != nil || n == 0 {
-				return
-			}
-			part += string(buf[:n])
-			for {
-				l, rest, ok := strings.Cut(part, "\n")
-				if !ok {
-					break
-				}
-				told(l)
-				part = rest
-			}
-		}
-	}()
-	return d, nil
-}
-
-// Done is closed when p9wm is gone.
-func (d *Desk) Done() <-chan struct{} { return d.c.Done() }
-func (d *Desk) Close() error          { return d.c.Close() }
-
-func (d *Desk) open(name string, mode uint8) (*client9p.Fid, error) {
-	return d.root.OpenPath(context.Background(), name, mode)
-}
-
-// Open opens one of p9wm's files.
-func (d *Desk) Open(name string, mode uint8) (*client9p.Fid, error) { return d.open(name, mode) }
-
-// Read is all of one of p9wm's files.
-func (d *Desk) Read(name string) (string, error) {
-	f, err := d.open(name, proto.OREAD)
-	if err != nil {
-		return "", err
-	}
-	defer f.Forget()
-	b, err := f.ReadAll(context.Background())
-	return string(b), err
-}
-
-// Write writes one message to one of them.
-func (d *Desk) Write(name, m string) error {
-	f, err := d.open(name, proto.OWRITE)
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteAt(context.Background(), []byte(m), 0)
-	return errors.Join(err, f.Clunk())
+	return &Desk{w}, nil
 }
 
 // Output is a monitor. How large it wants things is Scale, 1 for normal; the
@@ -201,7 +120,7 @@ type Panel struct {
 // Panel makes one; the settings are lines for its ctl.
 func (d *Desk) Panel(settings ...string) (*Panel, error) {
 	ctx := context.Background()
-	ctl, err := d.open("panel/clone", proto.ORDWR)
+	ctl, err := d.Open("panel/clone", proto.ORDWR)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +151,7 @@ func (d *Desk) Panel(settings ...string) (*Panel, error) {
 // likes. It is used as a panel is; Set is for win/N/ctl, a message at a time.
 func (d *Desk) Window(title string) (*Panel, error) {
 	ctx := context.Background()
-	clone, err := d.open("clone", proto.OREAD)
+	clone, err := d.Open("clone", proto.OREAD)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +172,7 @@ func (d *Desk) Window(title string) (*Panel, error) {
 	if err := d.Write(p.dir+"label", title); err != nil {
 		return fail(err)
 	}
-	if p.ctl, err = d.open(p.dir+"ctl", proto.OWRITE); err != nil {
+	if p.ctl, err = d.Open(p.dir+"ctl", proto.OWRITE); err != nil {
 		return fail(err)
 	}
 	if err := p.start(); err != nil {
@@ -265,15 +184,15 @@ func (d *Desk) Window(title string) (*Panel, error) {
 // start begins with the events, and opens what pictures need.
 func (p *Panel) start() error {
 	ctx, d := context.Background(), p.d
-	mouse, err := d.open(p.File("mouse"), proto.OREAD)
+	mouse, err := d.Open(p.File("mouse"), proto.OREAD)
 	if err != nil {
 		return err
 	}
-	kbd, err := d.open(p.File("kbd"), proto.OREAD)
+	kbd, err := d.Open(p.File("kbd"), proto.OREAD)
 	if err != nil {
 		return err
 	}
-	if p.shm, err = d.open(p.File("shm"), proto.ORDWR); err != nil {
+	if p.shm, err = d.Open(p.File("shm"), proto.ORDWR); err != nil {
 		return err
 	}
 	ev := make(chan Event, 64)
@@ -407,7 +326,7 @@ func (p *Panel) Resize(w, h int) error {
 
 func (p *Panel) size() (w, h int, err error) {
 	if p.clone != nil { // ctl has the border too; shm's first record is the inside
-		f, err := p.d.open(p.File("shm"), proto.OREAD)
+		f, err := p.d.Open(p.File("shm"), proto.OREAD)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -460,7 +379,7 @@ func (p *Panel) CanvasOf(w, h int) (*Canvas, error) {
 			return nil, err
 		}
 		// it can't have our memory: another machine
-		if p.win, err = p.d.open(p.File("window"), proto.OWRITE); err != nil {
+		if p.win, err = p.d.Open(p.File("window"), proto.OWRITE); err != nil {
 			return nil, err
 		}
 	}

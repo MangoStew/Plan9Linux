@@ -1,5 +1,6 @@
-// Package wmsrv is what the services of a p9wm desktop share
-// (p9session, p9greet): programs whose files are in p9wm's /wm (gui/p9wm/services.go).
+// Package wmsrv is p9wm's files for Go programs: the connection to them that
+// all of ours use, and, for the services of a desktop (p9session, p9greet,
+// p9ui), files of their own in p9wm's /wm (gui/p9wm/services.go).
 package wmsrv
 
 import (
@@ -28,15 +29,50 @@ func SrvDir() string {
 	return filepath.Join(os.TempDir(), "p9-"+os.Getenv("USER"), "srv")
 }
 
-// WM is the p9wm that a service is for; nil if there is none.
+// WM is a connection to a p9wm's files. A service's may be nil: no p9wm.
 type WM struct {
-	root  *client9p.Fid
-	ended chan struct{}
+	c    *client9p.Conn
+	Root *client9p.Fid
 }
 
-// Dial finds it. told, if not nil, is given each line of its event.
+// Dial connects to the p9wm of this session. told, if not nil, is given each
+// line of its event file, one after another.
 func Dial(told func(line string)) (*WM, error) {
-	nc, err := net.Dial("unix", filepath.Join(SrvDir(), "wsys"))
+	w, err := DialAt(SrvDir())
+	if err != nil || told == nil {
+		return w, err
+	}
+	ev, err := w.Open("event", proto.OREAD)
+	if err != nil {
+		w.Close()
+		return nil, err
+	}
+	go func() {
+		defer w.Close()
+		buf := make([]byte, 64*1024)
+		part := "" // a read may end within a line
+		for {
+			n, err := ev.ReadAt(context.Background(), buf, 0)
+			if err != nil || n == 0 {
+				return
+			}
+			part += string(buf[:n])
+			for {
+				l, rest, ok := strings.Cut(part, "\n")
+				if !ok {
+					break
+				}
+				told(l)
+				part = rest
+			}
+		}
+	}()
+	return w, nil
+}
+
+// DialAt connects to the p9wm that posted wsys in the directory srv.
+func DialAt(srv string) (*WM, error) {
+	nc, err := net.Dial("unix", filepath.Join(srv, "wsys"))
 	if err != nil {
 		return nil, err
 	}
@@ -50,64 +86,46 @@ func Dial(told func(line string)) (*WM, error) {
 		c.Close()
 		return nil, err
 	}
-	ctx := context.Background()
-	ev, err := root.OpenPath(ctx, "event", proto.OREAD)
-	if err != nil {
-		c.Close()
-		return nil, err
-	}
-	w := &WM{root, make(chan struct{})}
-	go func() { // to know when it goes
-		buf := make([]byte, 8000)
-		for {
-			n, err := ev.ReadAt(ctx, buf, 0)
-			if err != nil || n == 0 {
-				break
-			}
-			if told == nil {
-				continue
-			}
-			for l := range strings.Lines(string(buf[:n])) {
-				told(strings.TrimSuffix(l, "\n"))
-			}
-		}
-		c.Close()
-		close(w.ended)
-	}()
-	return w, nil
+	return &WM{c, root}, nil
+}
+
+// Done is closed when p9wm is gone.
+func (w *WM) Done() <-chan struct{} { return w.c.Done() }
+func (w *WM) Close() error          { return w.c.Close() }
+
+// Open opens one of p9wm's files.
+func (w *WM) Open(file string, mode uint8) (*client9p.Fid, error) {
+	return w.Root.OpenPath(context.Background(), file, mode)
 }
 
 // Ctl writes m to p9wm's ctl.
 func (w *WM) Ctl(m string) error { return w.Write("ctl", m) }
 
-// Read is what is in one of its files, if that is short.
+// Read is all of one of its files.
 func (w *WM) Read(file string) (string, error) {
-	ctx := context.Background()
-	f, err := w.root.OpenPath(ctx, file, proto.OREAD)
+	f, err := w.Open(file, proto.OREAD)
 	if err != nil {
 		return "", err
 	}
-	defer f.Clunk()
-	buf := make([]byte, 8000)
-	n, err := f.ReadAt(ctx, buf, 0)
-	if n > 0 {
-		err = nil
-	}
-	return string(buf[:n]), err
+	defer f.Forget()
+	b, err := f.ReadAll(context.Background())
+	return string(b), err
 }
 
-// Write writes m to one of its files. Without a p9wm it does nothing.
+// Write writes one message to one of them. Without a p9wm it does nothing.
 func (w *WM) Write(file, m string) error {
 	if w == nil {
 		return nil
 	}
-	ctx := context.Background()
-	f, err := w.root.OpenPath(ctx, file, proto.OWRITE)
+	f, err := w.Open(file, proto.OWRITE)
 	if err != nil {
 		return err
 	}
-	defer f.Clunk()
-	_, err = f.WriteAt(ctx, []byte(m), 0)
+	_, err = f.WriteAt(context.Background(), []byte(m), 0)
+	// text files act on the close; after "quit" nobody answers it
+	if e := f.Clunk(); err == nil && w.c.Err() == nil {
+		err = e
+	}
 	return err
 }
 
@@ -139,9 +157,9 @@ func Serve(w *WM, name string, full, view srv9p.Node) error {
 	}}
 	failed := make(chan error, 1)
 	go func() { failed <- srv.Serve(l) }()
-	var ended chan struct{}
+	var ended <-chan struct{}
 	if w != nil {
-		ended = w.ended
+		ended = w.Done()
 	} else {
 		log.Print("no p9wm here")
 	}

@@ -89,7 +89,6 @@ struct Inputset {
 extern Inputset inputs[Ninput];
 
 extern Backend headless_backend;
-extern Backend nested_backend __attribute__((weak));
 extern Backend kms_backend;
 extern Backend win_backend;
 int kms_probe(void);
