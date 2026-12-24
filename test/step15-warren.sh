@@ -28,7 +28,7 @@ stop() { p9msg quit; wait $P; P=; }
 
 cat >"$T/plain.lua" <<'X'
 warren = require "warren"
-warren.gap, warren.edge, warren.bar, warren.wallpaper = 10, 5, false, false
+warren.gap, warren.edge, warren.bar, warren.wallpaper, warren.lock = 10, 5, false, false, false
 warren.keys() warren.start()
 X
 start off "$T/plain.lua"
@@ -73,7 +73,7 @@ o = 60 + (y*int(f[3]) + x)*4; print("%02x%02x%02x" % (d[o+2], d[o+1], d[o]))' $1
 }
 cat >"$T/look.lua" <<'X'
 warren = require "warren"
-warren.gap, warren.edge, warren.bar, warren.wallpaper = 10, 5, false, false
+warren.gap, warren.edge, warren.bar, warren.wallpaper, warren.lock = 10, 5, false, false, false
 warren.keys() warren.start()
 X
 start off "$T/look.lua"
@@ -102,13 +102,13 @@ for n, c in ("red", b"\xff\0\0"), ("blue wall", b"\0\0\xff"):
         + ch(b"IDAT", zlib.compress((b"\0" + c*8)*8)) + ch(b"IEND", b""))
 X
 px() { p9msg -r screen | python3 -c 'import sys; d = sys.stdin.buffer.read(); o = 60 + 4*(int(sys.argv[2])*800 + int(sys.argv[1])); print(d[o:o+3][::-1].hex())' $1 $2; }
-sessions() { pgrep -f "^p9session p9settings" | while read -r p; do tr '\0' '\n' <"/proc/$p/environ" | grep -qxF "P9SRV=$P9SRV" && echo $p; done | wc -l; }
+sessions() { pgrep -f '^p9session$' | while read -r p; do tr '\0' '\n' <"/proc/$p/environ" | grep -qxF "P9SRV=$P9SRV" && echo $p; done | wc -l; }
 mkdir -p "$T/home/.config/theme"; cp "$T/red.png" "$T/home/.config/theme/wallpaper"
 (export HOME=$T/home P9WM_SESSION=$T/off/srv; unset XDG_CONFIG_HOME; start off "$T/w.lua"; echo $P >"$T/pid"; wait $P) &
 export NAMESPACE=$T/off/ns P9SRV=$T/off/srv
 check "the theme's wallpaper"    waitfor '[ "$(px 3 300)" = ff0000 ]'
 check "its bar"                  waitfor '[ "$(px 25 20)" = 336b78 ]'
-check "its services"             waitfor 'p9msg -r session/programs | grep -q "p9settings running" && p9msg -r notify/log'
+check "its services"             waitfor 'p9msg -r session/state && p9msg -r settings/colors && p9msg -r notify/log'
 p9msg -w settings/wallpaper "$T/blue wall.png"; p9msg -w settings/colors accent=00cc00
 check "another wallpaper"        waitfor '[ "$(px 3 300)" = 0000ff ]'
 check "another colour"           waitfor '[ "$(px 25 20)" = 00cc00 ]'
@@ -125,7 +125,7 @@ mkdir "$T/home2"
 (export HOME=$T/home2; unset XDG_CONFIG_HOME; start off "$T/w.lua"; echo $P >"$T/pid"; wait $P) &
 sleep 0.5
 check "with no theme: warren's"  waitfor '[ "$(px 25 20)" = 336b78 ]'
-check "no p9session but p9run's" t '[ $(sessions) = 0 ]'
+check "no session but p9run's, notifications" t '[ $(sessions) = 0 ] && waitfor "p9msg -r notify/log" && ! p9msg -r session/state'
 check "and its pines"            waitfor 'c=$(px 3 300) && [ -n "$c" ] && [ $c != 1b1916 ] && [ $c != 000000 ]'
 p9msg quit; wait
 

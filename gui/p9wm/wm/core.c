@@ -87,7 +87,7 @@ struct Ext {
 
 /* A bar, a wallpaper, a menu: a window that isn't in wins, so the policy
  * never hears of it. Made with "panel new", set up with "panel N ...". */
-enum { Lback, Lbottom, Ltop, Lover };	/* the first two are below the windows */
+enum { Lback, Lbottom, Ltop, Lover, Llock };	/* the first two are below the windows; the last is there only while the screen is locked */
 enum { Atop = 1, Abottom = 2, Aleft = 4, Aright = 8 };
 enum { Kbdnone, Kbdclick, Kbdall };
 enum { Maxin = 32 };
@@ -299,9 +299,11 @@ static struct {
 	int n;			/* bytes of it */
 	int checking;
 	char *msg;		/* why the last didn't do */
+	int broken;		/* that is because it couldn't be checked */
 	int mods[16], nmods;	/* keys p9wl had, so it has their releases */
 } lk;
-static void lockdraw(Rectangle);
+static void lockdraw(Rectangle, int);
+static void lockchanged(Win*);
 static void lockkey(int, int);
 static void lockcode(int, int, int);
 static void hidecursor(void);
@@ -1298,7 +1300,7 @@ layers(Layer **lp)
 		l = realloc(l, max*sizeof l[0]);
 	}
 	n = 0;
-	for(pass = Lback; pass <= Lover; pass++){
+	for(pass = Lback; pass <= Llock; pass++){
 		for(i = 0; i < npanel; i++)
 			if((w = panels[i])->p->layer == pass){
 				l[n] = (Layer){ w, &w->blur, view(w, &a), ZR, panelblurs(w) };
@@ -1654,13 +1656,13 @@ render(Rectangle r)
 	Conn *c;
 	Rectangle cr;
 
-	if(lk.on){
-		lockdraw(r);
-		return;
-	}
 	fx = !plain() && fxon();
 	if(fx)
 		r = blurgrow(r, 1);
+	if(lk.on){
+		lockdraw(r, fx);
+		return;
+	}
 	fill(r, r, bgcol);
 	for(i = 0; i < next; i++)
 		if(exts[i]->w == nil && exts[i]->under == 1)
@@ -1759,7 +1761,7 @@ panelthere(Win *w)
 {
 	Win *t;
 
-	if(w->p->away || w->p->fresh || w->nconn == 0)
+	if(w->p->away || w->p->fresh || w->nconn == 0 || w->p->layer == Llock && !lk.on)
 		return 0;
 	if(w->p->layer != Ltop || w->p->kbd == Kbdall)
 		return 1;
@@ -2249,7 +2251,7 @@ placepanels(int tell)
 		for(i = 0; i < npanel; i++){
 			w = panels[i];
 			p = w->p;
-			res = p->reserve > 0 && paneledge(p);
+			res = p->reserve > 0 && p->layer != Llock && paneledge(p);
 			if(res != (pass == 0))
 				continue;
 			o = panelout(p);
@@ -2311,6 +2313,15 @@ newpanel(void)
 	return w;
 }
 
+/* One of the lock layer comes or goes: with the first or last of them all
+ * the locked screen is another. */
+static void
+lockchanged(Win *w)
+{
+	if(lk.on && w->p && w->p->layer == Llock)
+		core_damageall();
+}
+
 /* The first picture, or the first since it was made: now it is there. */
 static void
 paneldrew(Win *w)
@@ -2321,10 +2332,11 @@ paneldrew(Win *w)
 	placepanels(1);
 	if(!w->hidden)
 		moved(w, Ashow);
+	lockchanged(w);
 	damagewin(w->r);
 }
 
-static char *layernames[] = { "background", "bottom", "top", "overlay" };
+static char *layernames[] = { "background", "bottom", "top", "overlay", "lock" };
 static char *kbdnames[] = { "none", "click", "exclusive" };
 static char *anchornames[] = { "top", "bottom", "left", "right" };
 
@@ -2430,7 +2442,9 @@ panelreq(Win *w, int nf, char **f)
 	}
 	if(clickedpan == w && p.kbd != Kbdclick)
 		clickedpan = nil;
+	lockchanged(w);
 	*w->p = p;
+	lockchanged(w);
 	placepanels(1);
 	damagewin(w->r);
 	return reply("");
@@ -2487,7 +2501,7 @@ kbdpanel(void)
 
 	for(i = npanel-1; i >= 0; i--){
 		w = panels[i];
-		if(!w->hidden && panelthere(w) && (w->p->kbd == Kbdall || w == clickedpan))
+		if(!w->hidden && w->p->layer != Llock && panelthere(w) && (w->p->kbd == Kbdall || w == clickedpan))
 			return w;
 	}
 	return nil;
@@ -3103,6 +3117,7 @@ delwin(Win *w)
 		inwin = nil;
 	if(clickedpan == w)
 		clickedpan = nil;
+	lockchanged(w);
 	damagewin(w->r);
 	if(ui.w == w){
 		ui.w = nil;
@@ -3144,6 +3159,7 @@ hide(Win *w)
 		gpu_blurfree(&w->blur);
 	damagewin(w->r);
 	if(w->p){
+		lockchanged(w);
 		placepanels(1);
 		return;
 	}
@@ -3161,6 +3177,7 @@ show(Win *w)
 		w->hidden = 0;
 		placepanels(1);
 		moved(w, Ashow);
+		lockchanged(w);
 		damagewin(w->r);
 		return;
 	}
@@ -5361,6 +5378,25 @@ core_locked(void)
 	return lk.on;
 }
 
+/* For who draws the lock screen: /wm/lockstate (lock.go). */
+static void
+locktell(void)
+{
+	int i, n;
+
+	n = 0;
+	for(i = 0; i < lk.n; i++)
+		n += (lk.pw[i] & 0xC0) != 0x80;
+	if(!lk.on)
+		wm_emit("lockstate open");
+	else if(lk.checking)
+		wm_emit("lockstate checking");
+	else if(lk.msg)
+		wm_emit("lockstate %s", lk.broken ? "broken" : "wrong");
+	else
+		wm_emit("lockstate typing %d", n);
+}
+
 static void
 lockclear(void)
 {
@@ -5385,6 +5421,7 @@ lockon(void)
 	lk.msg = nil;
 	lk.on = 1;
 	event("locked 1");
+	locktell();
 	updatecursor();
 	core_damageall();
 }
@@ -5406,6 +5443,7 @@ lockoff(void)
 	lk.on = 0;
 	ui.state = (ui.b & 7) ? Swallow : Idle;
 	event("locked 0");
+	locktell();
 	updatecursor();
 	core_damageall();
 }
@@ -5467,6 +5505,7 @@ lockkey(int r, int mods)
 		lk.n += runetochar(lk.pw + lk.n, &u);
 	}
 	lk.msg = nil;
+	locktell();
 	core_damageall();
 }
 
@@ -5541,15 +5580,26 @@ lockbox(Point c, Rectangle clip, int k)
 	back->clipr = back->r;
 }
 
-/* The locked screen, instead of all else. */
+/* The locked screen, instead of all else: the lock layer's panels over the
+ * wallpaper (p9ui :lock), or without any our own words. They only draw: the
+ * keys and the password stay here. */
 static void
-lockdraw(Rectangle r)
+lockdraw(Rectangle r, int fx)
 {
+	Win *w;
 	int i, gpu;
 	Rectangle m;
 	Point c;
 
 	fill(r, r, bgcol);
+	for(i = 0; i < npanel; i++){
+		w = panels[i];
+		if(w->p->layer != Llock || w->hidden || !panelthere(w))
+			continue;
+		drawpanels(Lback, r, fx);
+		drawpanels(Llock, r, fx);
+		return;
+	}
 	for(i = 0; i < nout; i++){
 		m = outrect(&outs[i]);
 		c = divpt(addpt(m.min, m.max), 2);
@@ -5579,7 +5629,9 @@ lockreq(char *f)
 	else if(strcmp(f, "wrong") == 0 || strcmp(f, "broken") == 0){
 		lockclear();
 		lk.checking = 0;
+		lk.broken = f[0] == 'b';
 		lk.msg = f[0] == 'w' ? "Wrong password" : "Can't check passwords: see p9wm's log";
+		locktell();
 		core_damageall();
 	}else
 		return reply("!bad lock request");

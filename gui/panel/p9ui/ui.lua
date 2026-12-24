@@ -20,7 +20,7 @@
 --	anchor = "top right"	the edges it is at; else the middle
 --	margin = {TOP, RIGHT, BOTTOM, LEFT}, or one number
 --	reserve = N		windows leave it that much; -1: it covers bars too
---	layer = "overlay"	or top, bottom, background
+--	layer = "overlay"	or top, bottom, background; lock: shows only while it is locked
 --	keyboard = true		it has the keys; "click": when clicked
 --	output = "eDP-1"	the monitor
 --

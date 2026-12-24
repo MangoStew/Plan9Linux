@@ -1,4 +1,4 @@
--- What shows by itself: p9ui :osd. The notifications of /wm/notify (p9notify),
+-- What shows by itself: p9ui :osd. The notifications of /wm/notify (p9session),
 -- where a click dismisses one; and how loud or bright it is, after the policy's
 --	wm.tell("level volume up")
 -- level volume up|down|mute, level mic mute, level brightness up|down: it
@@ -65,7 +65,7 @@ local function show()
 end
 
 wm.follow("notify/event", function(l)
-	if not l then	-- p9notify is new: it tells of all there are
+	if not l then	-- p9session is new: it tells of all there are
 		notes = {}
 		return show()
 	end

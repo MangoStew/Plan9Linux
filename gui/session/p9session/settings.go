@@ -1,5 +1,6 @@
-// P9settings keeps the settings of a p9wm desktop. Its files are p9wm's
-// /wm/settings (gui/p9wm/services.go):
+package main
+
+// /wm/settings, the desktop's colours and wallpaper:
 //
 //	colors      KEY=RRGGBB lines. Write some to change them, "KEY=" to have
 //	            the theme's again, "reset" for all of the theme's
@@ -13,8 +14,7 @@
 //
 // What was written is kept in ~/.config/p9wm/settings; the rest comes from
 // the theme: ~/.config/theme/{current.sh,wallpaper}. The window manager is told of new colours by "do settings
-// KEY=RRGGBB ...", all of them, and of a wallpaper by "do wallpaper FILE". It ends when p9wm does.
-package main
+// KEY=RRGGBB ...", all of them, and of a wallpaper by "do wallpaper FILE".
 
 import (
 	"bufio"
@@ -35,22 +35,13 @@ import (
 	"plan9linux/gui/wmsrv"
 )
 
-func main() {
-	log.SetFlags(0)
-	log.SetPrefix("p9settings: ")
-	if len(os.Args) > 1 {
-		log.Fatal("usage: p9settings")
-	}
+func newSettings(w *wmsrv.WM) *settings {
 	conf := cmp.Or(os.Getenv("XDG_CONFIG_HOME"), filepath.Join(os.Getenv("HOME"), ".config"))
-	s := &settings{
+	return &settings{
 		dir:       filepath.Join(conf, "p9wm", "settings"),
 		palette:   []string{filepath.Join(conf, "theme", "current.sh")},
 		wallpaper: []string{filepath.Join(conf, "theme", "wallpaper")},
-	}
-	w, _ := wmsrv.Dial(nil)
-	s.wm = w
-	if err := wmsrv.Serve(w, "settings", s.tree(true), s.tree(false)); err != nil {
-		log.Fatal(err)
+		wm:        w,
 	}
 }
 

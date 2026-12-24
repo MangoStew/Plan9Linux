@@ -67,7 +67,7 @@ stop
 # ---- warren, without gaps to keep the numbers simple ----
 cat >"$T/warren.lua" <<'L'
 local warren = require "warren"
-warren.gap, warren.edge, warren.split, warren.bar, warren.wallpaper = 0, 0, 0.55, false, false
+warren.gap, warren.edge, warren.split, warren.bar, warren.wallpaper, warren.lock = 0, 0, 0.55, false, false, false
 warren.keys()
 warren.start()
 L

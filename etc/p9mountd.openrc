@@ -2,7 +2,7 @@
 # OpenRC service for p9mountd. Installed by install.sh.
 description="9p mounts for users inside their own namespaces (Plan9Linux)"
 command="/usr/local/bin/p9mountd"
-command_args="-group p9"
+command_args="-group p9 -share"
 command_background=true
 pidfile="/run/p9mountd.pid"
 output_log="/var/log/p9mountd.log"

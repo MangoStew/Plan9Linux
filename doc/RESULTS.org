@@ -1260,6 +1260,75 @@ The Celeron as above (800 MHz, GPU, =P9WM_HZ=60=); ms, medians:
 - To measure again: =~/kpar= there: =P9WM_HZ=60 KV=native python3 kb.py ~/kpar/fout 1 big= (or =~/kpar/out= and =busy=, =thru=;
   =KV=p9wl=), =kclean.sh= after each. =fbase=, =base=: before. =t/m.c= shows Mesa's wrong modifiers.
 
+** Step 33: a login manager, p9login (2026-12-24; headless, in a VM, and on glados's own screen; tty2 untried)
+
+- p9wm, p9ui and p9panel are enough for the screen, not for the rest: PAM, the VT and becoming a user need root. =p9login=
+  is that, in C, without graphics or 9P; =p9greet=, a user of its own, runs p9wm with a policy that binds nothing.
+- Guix System in QEMU (no KVM, virtio-gpu, elogind; its service file is gone too): the screen, a wrong and the right
+  password through pam_unix, a session with a logind session of its own on tty7 and no files but the tty, back to the
+  greeter, p9run, Ctrl-Alt-Backspace, back again, VT switches.
+- glados (musl, dinit, seatd), its own screen: login, logout from the session (the greeter is back in about 1 s), login. musl has no =close_range=.
+- A process per login holds the PAM session: logind has one a process. The user's starts after the greeter's has ended.
+- =vhangup= between two sessions, or a program left from the last could read what is typed on the VT.
+- pam_faillock, where =login= has it (Arch, eweOS): some wrong passwords lock the account for a while.
+- =~/.local/state/p9/locked= left by a reboot while locked: the password is asked twice, by p9login and by the lock.
+
+** Step 34: /wm and sudo in one window, p9view (2026-12-24; headless, in a VM; no real screen yet)
+
+- sudo failed in every window of =p9wm -ns=: root isn't mapped in =p9 rfork='s user namespace. A mount namespace alone
+  doesn't have that, but only root can make one: =p9view=, setuid root (=doc/DESIGN.org=, 3).
+- =test/step34-view.sh= boots the host's kernel in QEMU (no KVM; 30 s) with real sudo, p9mountd and p9wm: 47 checks, 22
+  of them what a user may try with p9view by hand. p9view.c builds with musl too.
+- =/= is private on Guix System and on glados (dinit): there a =sudo mount= in a window would be in that window only.
+  Hence p9mountd's =-share=. p9view makes =/= private while it mounts, then shared again (=MOVE_MOUNT_SET_GROUP=, 5.15).
+- =/wm= is bound on itself, privately, under the mount: =sudo umount /wm= in one window would else unmount them all.
+- The C library removes =LD_LIBRARY_PATH=, =TMPDIR= and more from a setuid program's environment, for its children too:
+  =p9 view= passes the environment in a memfd.
+- p9wm leaks two font files of plan9port to the programs it starts (seen here, older than this).
+
+** p9greet under greetd, p9wm.desktop (2026-12-24; headless, in a VM; no real screen yet)
+
+- p9login (step 33) is gone: greetd does the same, is packaged everywhere we looked (Guix, eweOS), and is root code we needn't keep.
+  =/wm/login= and login.lua are as before. Lost: its power buttons without logind, and its =vhangup= between sessions.
+- greetd 0.10.3's documentation says a login that failed is cancelled by itself. It isn't: the next =create_session= is
+  refused ("already being configured"). Hence =cancel_session= after each error. Only the real greetd showed it.
+- greetd joins the words of =cmd= with spaces and gives that to sh after =exec=: the command goes as one quoted word.
+- A session gets nothing of the greeter's environment: the keyboard's layout is passed in =start_session=.
+
+** The lock screen in Lua, =p9ui :lock= (2026-12-24; headless only, tty2 untried)
+
+- Not as the login screen, which has the keys itself: a script that hangs would then keep the user out. p9wm keeps keys and
+  password; the script draws what =/wm/lockstate= says, in a panel of the layer =lock=. Killed: p9wm's plain lock is back.
+- The script runs all the time, its panels drawn, so that nothing else shows first. They take window numbers: tests that
+  count windows have =warren.lock = false=.
+- gopher-lua: =tonumber(s:match(...))= is an error if nothing matches.
+
+** One p9session (2026-12-24; headless, tty2 untried)
+
+- p9settings and p9notify are part of p9session now: the same files, two processes less. A crash in one takes all three;
+  the lock itself is p9wm's, and stays.
+- A p9wm that p9run didn't start has notifications but must not lock: =p9session -only notify=.
+
+** The launcher in Lua: p9ui :menu instead of p9menu (works on tty2, the user says)
+
+- =menu.lua= does all that p9menu did, =-dmenu= too: find and awk read the desktop
+  files, Lua searches and draws. One program and its Go code less.
+- Medians of 15 openings, headless without the GPU, from the start of the
+  program, or the key, to the pixels:
+
+  |              | here: Go | Lua   | Celeron N4020: Go | Lua    |
+  |--------------+----------+-------+-------------------+--------|
+  | the box      | 16 ms    | 21 ms | 145 ms            | 238 ms |
+  | the list     | 32 ms    | 76 ms | 229 ms            | 359 ms |
+  | first letter | 9 ms     | 17 ms | 59 ms             | 121 ms |
+  | the next     | 10 ms    | 17 ms | 60 ms             | 80 ms  |
+
+  The Lua numbers for here are from before the next point.
+- A letter more searches only what the letters before it found: 120 ms became 80 there.
+- Keys typed before the list is there are kept, as in p9menu.
+- gopher-lua never closes the pipe of =io.popen(cmd, "w")=, so closing it hangs: write a
+  file and rename it.
+
 ** Step 35: import by ssh, and how fast =/net= is (2026-12-24)
 
 =import -ssh host tree= is =import ssh!host tree=: p9d runs =ssh host p9 exportfs tree= and speaks 9P on

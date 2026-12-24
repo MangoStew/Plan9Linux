@@ -3,7 +3,8 @@
 go_version=1.27.5
 go_sum_amd64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 links="rfork newns bind mount import rexport rcpu unmount ns"
-wm_programs="p9wm p9wl p9way p9run p9msg p9panel p9menu p9ui p9desk p9session p9settings p9notify p9mcp p9auth p9xfce p9rice"
+wm_programs="p9wm p9wl p9way p9view p9run p9msg p9panel p9menu p9ui p9desk p9session p9settings p9notify p9greet p9mcp p9auth p9login p9xfce p9rice"
+session_file=/usr/share/wayland-sessions/p9wm.desktop
 
 say() { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
@@ -96,8 +97,8 @@ find_go() {	# sets go: the system's if new enough, else go.dev's own build
 put() {	# put MODE FILE DEST: replace DEST at once, even if it is running
 	mkdir -p "$(dirname "$3")"
 	cp "$2" "$3.new"
-	chmod "$1" "$3.new"
 	[ "$(id -u)" != 0 ] || chown 0:0 "$3.new"
+	chmod "$1" "$3.new"	# last: chown clears setuid
 	mv -f "$3.new" "$3"
 }
 
@@ -124,4 +125,5 @@ runit_dirs() {	# sets sv, enabled
 remove_wm() {	# as root
 	for f in $wm_programs; do rm -f "$bin/$f"; done
 	rm -rf "$prefix/share/plan9linux"
+	rm -f "$session_file"
 }

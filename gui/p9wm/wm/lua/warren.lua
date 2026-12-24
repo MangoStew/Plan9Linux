@@ -43,12 +43,13 @@ local warren = {
 	slide = 0.12,		-- how far workspaces slide, of the monitor's width
 	term = nil,		-- a Wayland program with p9wm -wl, else p9wm's -term; nil: kitty, in our colours
 	scratch = nil,		-- nil: term
-	menu = nil,		-- a command or a function; nil: p9menu, in our colours
+	menu = nil,		-- a command or a function; nil: p9ui :menu, in our colours
 	font = "sans",		-- the bar's and the launcher's
 	bar = true,		-- by p9panel, floating; or your arguments for it, or false
 	osd = true,		-- by p9ui: notifications, and the volume as it changes; or false
-	notify = true,		-- start p9notify, if nobody has
-	session = true,		-- under p9run: start p9session (idle and sleep lock, your programs) and p9settings
+	lock = ":lock",		-- the lock screen's looks, a script for p9ui; false: p9wm's own plain one
+	notify = true,		-- /wm/notify, by p9session, if nobody has it
+	session = true,		-- under p9run: p9session is also /wm/session (idle and sleep lock, your programs) and /wm/settings
 	-- A burrow under the pines. The blue only says "you are here". The
 	-- windows', the menus' and the bar's; what wm.style is told in init.lua wins.
 	colors = {
@@ -277,6 +278,11 @@ end
 local function startosd()
 	wm.tell("osd quit")
 	if warren.osd then wm.spawn("p9ui :osd " .. theme()) end
+end
+
+local function startlock()
+	wm.tell("lock quit")
+	if warren.lock then wm.spawn("p9ui " .. quoted(warren.lock) .. " " .. theme()) end
 end
 
 local function raisefloating()
@@ -524,10 +530,8 @@ end
 function warren.launcher()
 	if type(warren.menu) == "function" then return warren.menu() end
 	if warren.menu then return wm.spawn(warren.menu) end
-	local c = warren.colors
 	wm.tell("menu quit")	-- one that is open
-	wm.spawn(string.format("p9menu -output %s -font %s -terminal %s -bg %sd8 -fg %s -dim %s -border %s -accent %s -ink %s",
-		quoted(selmon), quoted(warren.font), quoted(term()), c.bg:gsub("^#", ""):sub(1, 6), c.fg, c.dim, c.border, c.accent, ink(c.accent)))
+	wm.spawn("p9ui :menu -output " .. quoted(selmon) .. " -terminal " .. quoted(term()) .. " " .. theme())
 end
 
 -- The power menu: a script of p9ui's (p9ui :power), in our colours.
@@ -771,10 +775,11 @@ function warren.restyle()
 	look()
 	startbar()
 	startosd()
+	startlock()
 end
 
 -- Colours and wallpaper: those of ~/.config/theme (current.sh, KEY=RRGGBB lines;
--- wallpaper) for what init.lua leaves alone, then what p9settings keeps.
+-- wallpaper) for what init.lua leaves alone, then what /wm/settings keeps.
 local conf = os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") or "") .. "/.config"
 local names = { bg_alt = "raised", fg_dim = "dim" }	-- a theme's, and ours
 
@@ -799,7 +804,7 @@ local function exists(name)
 	if f then f:close() return name end
 end
 
-local mine	-- without what p9settings keeps
+local mine	-- without what /wm/settings keeps
 local function colours()
 	if not mine then
 		local theme = palette("/theme/current.sh")
@@ -819,7 +824,7 @@ local function wallpaper()
 		or own or exists(conf .. "/theme/wallpaper") or warren.wallpaper
 end
 
-function commands.settings()	-- p9settings, after it wrote the file
+function commands.settings()	-- p9session, after it wrote the file
 	colours()
 	warren.restyle()
 end
@@ -857,12 +862,17 @@ function warren.start()
 	order = was
 	startwall()
 	startbar()
-	if warren.notify then wm.spawn("sh -c 'p9msg -r notify/log >/dev/null 2>&1 || exec p9notify'") end
 	startosd()
+	startlock()
 	-- p9run's own p9wm, not one inside it or for a test: those needn't lock
 	local srv = os.getenv("P9SRV")
+	local function services(is, args)
+		wm.spawn("sh -c 'p9msg -r " .. is .. " >/dev/null 2>&1 || exec p9session" .. args .. "'")
+	end
 	if warren.session and srv and os.getenv("P9WM_SESSION") == srv then
-		wm.spawn("sh -c 'p9msg -r session/state >/dev/null 2>&1 || exec p9session p9settings'")
+		services("session/state", warren.notify and "" or " -only session,settings")
+	elseif warren.notify then
+		services("notify/log", " -only notify")
 	end
 	warren.arrange()
 	warren.warmterminal()

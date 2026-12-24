@@ -14,9 +14,13 @@
 ;; again (for the group). Users then run p9d from the same package
 ;; (`guix package -f guix.scm`, or guix-tools.scm), which p9mountd's strict rule trusts because
 ;; it is root-owned in /gnu/store; no -p9d flag is needed.
+;;
+;; For sudo in the windows of p9wm -ns, add p9view-service too: it installs
+;; p9view setuid root, as /run/privileged/bin/p9view (9p/p9view/p9view.c).
 
 (use-modules (gnu services)
              (gnu services shepherd)
+             (gnu system privilege)
              (guix gexp))
 
 ;; the full package, for configs that also run p9wm
@@ -38,6 +42,14 @@
            "Create 9p mounts for users inside their own namespaces (Plan9Linux).")
           (start #~(make-forkexec-constructor
                     (list #$(file-append plan9linux-tools "/bin/p9mountd")
-                          "-group" "p9")
+                          ;; -share: a mount made in a window is everybody's
+                          "-group" "p9" "-share")
                     #:log-file "/var/log/p9mountd.log"))
           (stop #~(make-kill-destructor))))))
+
+(define p9view-service
+  (simple-service
+   'p9view privileged-program-service-type
+   (list (privileged-program
+          (program (file-append plan9linux "/bin/p9view"))
+          (setuid? #t)))))

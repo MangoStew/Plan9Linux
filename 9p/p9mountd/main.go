@@ -11,7 +11,8 @@
 //   - the caller is not root; it is in a mount and user namespace other than
 //     the daemon's own (recorded at startup), and its user namespace was
 //     created by the caller's uid (NS_GET_OWNER_UID); the caller is pinned
-//     with a pidfd while this is checked;
+//     with a pidfd while this is checked. Or it is p9view, setuid root, in a
+//     mount namespace that it made (9p/p9view/p9view.c): it mounts on /wm only;
 //   - the fd is a unix socket whose peer runs as the caller's uid and
 //     executes a trusted p9d binary: by default named p9d, owned by root,
 //     not writable by group/other, in root-owned directories that are not
@@ -60,6 +61,7 @@ func main() {
 	sock := flag.String("s", "/run/p9mountd.sock", "socket path")
 	group := flag.String("group", "", "group allowed to use the socket (default: everyone)")
 	p9d := flag.String("p9d", "", "comma-separated p9d paths to trust instead of the strict ownership rule (development only)")
+	share := flag.Bool("share", false, "first make all mounts shared, as systemd does: else one made in a window (sudo mount) is seen only there")
 	flag.Parse()
 	if os.Geteuid() != 0 {
 		log.Fatal("p9mountd must run as root")
@@ -78,6 +80,12 @@ func main() {
 			}
 			allowExe = append(allowExe, p)
 			log.Printf("WARNING: trusting whatever binary is at %s as p9d (development mode)", p)
+		}
+	}
+
+	if *share {
+		if err := syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_SHARED, ""); err != nil {
+			log.Printf("-share: %v", err)
 		}
 	}
 
@@ -170,10 +178,15 @@ func checkCaller(cred *syscall.Ucred) error {
 	}
 	defer syscall.Close(pidfd)
 	pid := strconv.Itoa(int(cred.Pid))
+	view := false
 	for _, ns := range []string{"mnt", "user"} {
 		id, err := os.Readlink("/proc/" + pid + "/ns/" + ns)
 		if err != nil {
 			return fmt.Errorf("reading %s namespace: %v", ns, err)
+		}
+		if ns == "user" && id == initialNS[ns] && isView(pid) {
+			view = true
+			continue
 		}
 		if id == initialNS[ns] {
 			return fmt.Errorf("caller is in the initial %s namespace; run it under rfork", ns)
@@ -183,7 +196,7 @@ func checkCaller(cred *syscall.Ucred) error {
 	if err != nil {
 		return fmt.Errorf("NS_GET_OWNER_UID: %v", err)
 	}
-	if owner != cred.Uid {
+	if owner != cred.Uid && !view {
 		return fmt.Errorf("caller's user namespace is owned by uid %d, not %d", owner, cred.Uid)
 	}
 	const sysPidfdSendSignal = 424
@@ -191,6 +204,18 @@ func checkCaller(cred *syscall.Ucred) error {
 		return errors.New("caller exited")
 	}
 	return nil
+}
+
+// isView: pid is setuid root, as p9view is until it has its mount: its saved
+// uid, the third, is 0. A user's own process can't have that.
+func isView(pid string) bool {
+	b, _ := os.ReadFile("/proc/" + pid + "/status")
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(l); len(f) == 5 && f[0] == "Uid:" {
+			return f[3] == "0"
+		}
+	}
+	return false
 }
 
 func nsOwnerUID(path string) (uint32, error) {

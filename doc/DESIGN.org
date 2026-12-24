@@ -73,8 +73,8 @@ Folders:
 gui/                  the window system (./setup-wm.sh, guix.scm); uses 9p/, never the reverse
   p9wm/               the window system: its files; wm/ is the C core and the Lua policies
   p9wl/               Wayland programs in p9wm
-  panel/              Go package for bars and launchers; p9panel/ p9menu/ p9ui/
-  session/            p9run p9desk p9session p9settings p9notify p9auth
+  panel/              Go package for bars and launchers; p9panel/ p9ui/
+  session/            p9run p9desk p9session p9greet p9auth
   tools/              p9msg p9mcp
   wmsrv/              Go package: p9wm's socket, and services in /wm
   ports/              p9way, mpv, kitty, sdl/
@@ -156,12 +156,23 @@ unprivileged user, while the user controls what is shared.
        thread stuck in the caller's namespace corrupted the helper's own
        namespace checks. *p9mountd never enters a caller's namespace.*
        See =doc/RESULTS.org=.
+- *A window's =/wm=* (=p9wm -ns=) needs a mount but none of the user's
+  choosing, so it needs no user namespace, which would end sudo. =p9view=
+  (=9p/p9view/p9view.c=), setuid root, makes a mount namespace, puts the
+  mount that p9mountd made on =/wm=, becomes the user and runs the program.
+  - The rule: free binds, or setuid programs, never both. Plan 9 has no
+    setuid programs, so it needs no such rule.
+  - It takes no path and no option from the user; =/wm= is the only place.
+    What may be mounted is still p9mountd's to say.
+  - This is the one setuid program. p9mountd can't do its work: a
+    program started by a daemon isn't in the user's session.
 - *p9mountd policy* (the security boundary):
   - Accepts only fds whose peer is the calling user's own p9d. It checks
     =SO_PEERCRED= and that the peer's executable is p9d. As a result, the
     kernel 9P client only ever parses p9d's output.
   - Mounts only into mount namespaces whose owning user namespace belongs
     to the caller. It never touches the initial namespace.
+    Or the caller is p9view: saved uid 0, in a mount namespace of its own.
   - In strict mode it trusts only a =p9d= that is owned by root.
   - Logs every mount.
 - *Sharing control* lives in =~/.config/p9/exports= and is enforced by

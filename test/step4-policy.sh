@@ -52,7 +52,7 @@ stop
 start
 check "warren: the built-in default"  t "grep -q 'policy warren (built in)' $T/log"
 stop
-echo "local w = require 'warren'; w.bar, w.wallpaper, w.gap, w.edge = false, false, 8, 8; w.keys(); w.start()" >"$T/plain.lua"
+echo "local w = require 'warren'; w.bar, w.wallpaper, w.lock, w.gap, w.edge = false, false, false, 8, 8; w.keys(); w.start()" >"$T/plain.lua"
 start -init "$T/plain.lua"
 c new; c new; c new
 check "warren: dwindle"               waitfor "[ \"\$(rect 1)\" = '12 12 396 588' ] && [ \"\$(rect 2)\" = '404 12 788 296' ] && [ \"\$(rect 3)\" = '404 304 788 588' ]"

@@ -57,7 +57,7 @@ echo 50 >"$T/vol"
 
 cat >"$T/init.lua" <<'E'
 warren = require "warren"
-warren.gap, warren.edge, warren.bar, warren.wallpaper = 0, 0, false, false
+warren.gap, warren.edge, warren.bar, warren.wallpaper, warren.lock = 0, 0, false, false, false
 wm.style{ border = 0, radius = 0, anim = 0 }
 wm.input{ touchpad = { natural = true, speed = 0.25 }, mouse = { scroll = 2 } }
 warren.keys() warren.start()

@@ -28,6 +28,8 @@
 //	idle           milliseconds since the last input; then the window whose
 //	               program is watched (a film: that counts as input), or 0
 //	locked         1 if the screen is, else 0
+//	lockstate      for a lock screen's program, a line each time it changes:
+//	               open, typing N (characters so far), checking, wrong, broken
 //	status         a line the policy keeps for bars (warren: JSON)
 //	snarf          the snarf buffer (nested: the desktop's clipboard)
 //	win/N/ctl      read: minx miny maxx maxy current|notcurrent visible|hidden
@@ -46,8 +48,7 @@
 //	screen         the whole screen as a Plan 9 image(6)
 //	NAME/          the tree of another program, that serves it on the
 //	               socket wm/NAME in the srv directory: services.go;
-//	               settings/ is p9settings, notify/ p9notify,
-//	               session/ p9session
+//	               settings/, notify/ and session/ are p9session
 //
 // Attached with a window's id as the attach name, the tree also has that
 // window's own files:
@@ -72,7 +73,7 @@
 // second tree, "wsyswin", has only what a program needs for its own windows:
 // see view.go. Export that one to other machines, not wsys.
 //
-// With -ns, each window's programs run in their own namespace (p9 rfork)
+// With -ns, each window's programs run in their own namespace (p9 view)
 // with their window's view from wsyswin mounted on /wm; this needs p9d and
 // p9mountd. For the full tree there: p9 mount /srv/wsys /wm $winid
 //
@@ -106,7 +107,7 @@ import (
 var (
 	drawname = flag.String("name", "p9wm", "devdraw socket name in plan9port's namespace dir")
 	term     = flag.String("term", "9term", "command New runs in a window")
-	ns       = flag.Bool("ns", false, "run each window's program in its own namespace, the window's files on /wm (no setuid programs there: sudo won't work)")
+	ns       = flag.Bool("ns", false, "run each window's program in its own namespace, the window's files on /wm (sudo works there only if p9view is installed, setuid root)")
 	wl       = flag.Bool("wl", false, "run Wayland programs too, through p9wl; warren's terminal is then kitty")
 	xwl      = flag.Bool("x", true, "with -wl, X programs too, if "+xsat+" and Xwayland are installed")
 	auth     = flag.String("auth", "", "program that checks the password to unlock (default: p9auth)")
@@ -201,6 +202,7 @@ func main() {
 		if _, err := os.Stat(*lockFile); !os.IsNotExist(err) {
 			log.Printf("starting locked: %s", *lockFile)
 			wm.StartLocked()
+			setLockState("typing 0")
 		}
 	}
 	done := make(chan error, 1)
@@ -279,6 +281,10 @@ func events() {
 			}()
 			continue
 		}
+		if f[0] == "lockstate" { // for /wm/lockstate only
+			setLockState(strings.TrimPrefix(ev, "lockstate "))
+			continue
+		}
 		if f[0] == "tap" { // what is typed: for kbdtap's reader only
 			tapEvent(f[1:])
 			continue
@@ -321,19 +327,21 @@ func closed(id int) {
 	forget(id)
 }
 
-// mountView has a program see its own windows on /wm (view.go), then runs
-// it. A failed mount is reported, and the program runs without /wm.
-const mountView = `p9 mount /srv/wsyswin /wm "$wmpass"; unset wmpass; exec `
+// command is cmd, by a shell. With -ns it sees its own windows on /wm
+// (view.go), through p9 view (9p/p9/view.go).
+func command(cmd string) *exec.Cmd {
+	if *ns {
+		return exec.Command("p9", "view", "sh", "-c", "exec "+cmd)
+	}
+	return exec.Command("sh", "-c", "exec "+cmd)
+}
 
 // start runs cmd (a shell command; default: -term) in window id, in dir.
 func start(id int, cmd, dir string) error {
 	if cmd == "" {
 		cmd = *term
 	}
-	c := exec.Command("sh", "-c", "exec "+cmd)
-	if *ns {
-		c = exec.Command("p9", "rfork", "sh", "-c", mountView+cmd)
-	}
+	c := command(cmd)
 	c.Env = append(childEnv(), fmt.Sprintf("wsysid=%s/%d", *drawname, id), fmt.Sprintf("winid=%d", id))
 	if *ns {
 		c.Env = append(c.Env, "wmpass="+newPass(id))
@@ -391,6 +399,8 @@ func serve(path string) {
 			Put: func(m string) error { _, err := wm.Request("input " + strings.ReplaceAll(m, "\n", " ")); return err }},
 		&srv9p.TextFile{Name: "locked", Perm: 0444,
 			Get: func() (string, error) { return wm.Request("lock") }},
+		&srv9p.OpenFile{Name: "lockstate", Perm: 0400, // lock.go
+			New: func(context.Context, uint8) (srv9p.Handle, error) { return &lockReader{}, nil }},
 		&srv9p.TextFile{Name: "idle", Perm: 0444, // milliseconds since the last input; the window that is watched
 			Get: func() (string, error) { return wm.Request("idle") }},
 		&srv9p.TextFile{Name: "status", Perm: 0444,

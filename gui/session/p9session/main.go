@@ -1,5 +1,7 @@
-// P9session keeps the programs of a p9wm desktop running, and locks and ends
-// it. Its files are p9wm's /wm/session (gui/p9wm/services.go):
+// P9session is what a p9wm desktop has beside its window manager, as files in
+// p9wm's /wm (gui/p9wm/services.go): /wm/notify, the notifications (notify.go);
+// /wm/settings, colours and wallpaper (settings.go); and /wm/session, which keeps
+// the desktop's programs running, and locks and ends it:
 //
 //	ctl        lock | logout | idle MINUTES | restart NAME | stop NAME | start NAME
 //	state      locked or unlocked
@@ -12,7 +14,10 @@
 // A program in a window of its own namespace (p9wm -ns) has state and event
 // only.
 //
-//	p9session [COMMAND...]
+//	p9session [-only NAME,...] [COMMAND...]
+//
+// -only: these of session, settings and notify. Without session nothing locks,
+// and no COMMAND is run: for a p9wm in a window, say.
 //
 // Each COMMAND, and each line of ~/.config/p9wm/session/run, is a shell
 // command, whose name is its first word's last part. One that fails is
@@ -31,6 +36,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"os"
@@ -258,16 +264,56 @@ func (s *session) own() {
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("p9session: ")
+	names := []string{"notify", "settings", "session"}
+	only := flag.String("only", strings.Join(names, ","), "which of these to be")
+	flag.Parse()
+	want := map[string]bool{}
+	for _, n := range strings.Split(*only, ",") {
+		if !slices.Contains(names, n) {
+			log.Fatalf("-only: no %q; there are %s", n, strings.Join(names, ", "))
+		}
+		want[n] = true
+	}
 	s := &session{idle: defaultIdle, reidle: make(chan struct{}, 1)}
-	w, err := wmsrv.Dial(s.told)
+	told := s.told
+	if !want["session"] {
+		told = nil
+		if flag.NArg() > 0 {
+			log.Fatal("only session runs commands")
+		}
+	}
+	w, err := wmsrv.Dial(told)
 	if err != nil {
 		log.Fatalf("no p9wm here: %v", err)
 	}
 	s.wm = w
+	var all sync.WaitGroup // each until p9wm ends; one that can't be leaves the others
+	serve := func(name string, full, view srv9p.Node) {
+		if want[name] {
+			all.Go(func() {
+				if err := wmsrv.Serve(w, name, full, view); err != nil {
+					log.Printf("%s: %v", name, err)
+				}
+			})
+		}
+	}
+	full, view := (&notes{}).trees()
+	serve("notify", full, view)
+	set := newSettings(w)
+	serve("settings", set.tree(true), set.tree(false))
+	if want["session"] {
+		s.run(flag.Args())
+	}
+	all.Wait()
+}
+
+// run is /wm/session, until p9wm ends.
+func (s *session) run(cmds []string) {
+	w := s.wm
 	if l, err := w.Read("locked"); err == nil && strings.TrimSpace(l) == "1" {
 		s.told("locked 1")
 	}
-	for _, c := range os.Args[1:] {
+	for _, c := range cmds {
 		s.add(c)
 	}
 	s.own()
@@ -308,7 +354,7 @@ func main() {
 	for _, p := range s.progs {
 		go s.keep(p)
 	}
-	err = wmsrv.Serve(w, "session", full, srv9p.NewDir("/", 0555, files()...))
+	err := wmsrv.Serve(w, "session", full, srv9p.NewDir("/", 0555, files()...))
 	s.end()
 	if err != nil {
 		log.Fatal(err)

@@ -9,8 +9,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 export PATH="$PWD/bin:$PATH" NAMESPACE=$T/ns P9SRV=$T/srv XDG_CONFIG_HOME=$T/config
 unset DISPLAY WAYLAND_DISPLAY
 mkdir -p "$T/ns" "$T/srv" "$T/stub" "$T/run" "$T/config/p9wm/session"
-P= Q= K= F= E=
-trap 'kill $P $Q $K $F $E 2>/dev/null; rm -rf "$T"' EXIT
+P= Q= K= F= E= U=
+trap 'kill $P $Q $K $F $E $U 2>/dev/null; rm -rf "$T"' EXIT
 pass=0 fail=0
 t() { eval "$1"; }
 waitfor() { for i in $(seq 80); do eval "$1" >/dev/null 2>&1 && return 0; sleep 0.05; done; return 1; }
@@ -41,6 +41,11 @@ start() { p9wm -b headless -gpu ${GPU:-off} -size 800x600 -init "$T/init.lua" "$
 printf '#!/bin/sh\necho "$(id -un) L 2026-01-01"\n' >"$T/stub/passwd"; chmod +x "$T/stub/passwd"
 PATH=$T/stub:$PATH start -lockfile "$T/locked"
 check "no password: it refuses, and says so" t "! c lock 2>$T/e; grep -q 'has no password' $T/e && lk 0 && [ ! -e $T/locked ]"
+p9ui :power theme.urgent=ff0000 2>>"$T/power.log" & U=$!
+waitfor '[ -n "$(c -r ui | grep ^[0-9])" ]'; sleep 0.3; c key l
+check "the power menu says so" waitfor '[ "$(pix 400 253)" = " 255 0 0 " ]'
+c key x
+check "a key ends it" waitfor '! kill -0 $U'
 c quit; wait $P
 
 start -auth "$T/auth" -lockfile "$T/locked"
@@ -50,7 +55,7 @@ cat >"$T/config/p9wm/session/run" <<X
 sh -c 'echo x >>$T/crashes; exit 1'
 true
 X
-p9session "sleep 1000" p9notify 2>"$T/s.log" & Q=$!
+p9session "sleep 1000" 2>"$T/s.log" & Q=$!
 waitfor 'p9msg -r session/state' && waitfor 'p9msg -r notify/log'
 check "session: its programs"  waitfor "p9msg -r session/programs | grep -q '^sleep running' && p9msg -r session/programs | grep -q '^true ended'"
 check "session: a failed one again" waitfor "[ \$(wc -l <$T/crashes) -ge 2 ]"
@@ -113,6 +118,32 @@ GPU=on start -auth "$T/auth"
 c new -r 100 100 700 500 sleep 40; sleep 0.2; a=$(pix 400 200); c lock; c key abc
 check "gpu: covered, with dots" t "[ '$a' != \"\$(pix 400 200)\" ] && [ \"\$(pix 400 200)\" = \"\$(pix 5 5)\" ] && [ \"\$(pix 400 300)\" != \"\$(pix 5 5)\" ]"
 c quit; wait $P; P=
+
+# p9ui :lock, the looks: it draws, p9wm does the rest
+start -auth "$T/auth"
+c new -r 100 100 700 500 sleep 40
+p9ui & U=$!
+p9ui :lock 2>>"$T/log" & E=$!
+card() { for i in $($W ls ui 2>/dev/null | grep '^[0-9]'); do c -r "ui/$i/draw" 2>/dev/null | grep -q 'radius 26' && c -r "ui/$i/draw" && return; done; return 1; }
+st() { [ "$(timeout 0.3 p9msg -f lockstate | head -1)" = "$1" ]; }
+waitfor card; sleep 1.2; a=$(pix 400 100)
+check "p9ui :lock: not there while open" t "st open && [ '$a' != \"\$(pix 5 5)\" ] && [ \"\$(pix 400 100)\" = '$a' ]"
+c lock; sleep 0.3
+check "locked: its field"       t "st 'typing 0' && card | grep -q Password && [ \"\$(pix 540 502)\" != \"\$(pix 5 5)\" ]"
+c key 'sesame'
+check "dots, by number only"   t "waitfor '[ \$(card | grep -c \"radius 4\") = 6 ]' && st 'typing 6' && ! card | grep -q sesame"
+c rune 0xA
+check "it says wrong"          t "waitfor 'card | grep -q \"Wrong password\"' && st wrong && lk 1"
+touch "$T/auth.broken"; c key x; c rune 0xA
+check "or that it can't tell"  t "waitfor 'card | grep -q \"check passwords\"' && st broken && lk 1"; rm "$T/auth.broken"
+check "lockstate can't be written, nor seen by a window" t "! p9msg -w lockstate open && ! $V read lockstate && lk 1"
+kill -9 $E; wait $E 2>/dev/null; E=; c key abc; sleep 0.3
+check "killed: locked, p9wm's own dots" t "lk 1 && [ \"\$(pix 540 502)\" = \"\$(pix 5 5)\" ] && [ \"\$(pix 400 300)\" != \"\$(pix 5 5)\" ]"
+p9ui :lock 2>>"$T/log" & E=$!
+check "started while locked: there again" waitfor '[ "$(pix 540 502)" != "$(pix 5 5)" ] && [ $(card | grep -c "radius 4") = 3 ]'
+c rune 0x15; c key ' pá"s$ '; c rune 0xA
+check "the right one opens"    t "waitfor 'lk 0' && st open && sleep 0.2 && [ \"\$(pix 400 100)\" = '$a' ]"
+c quit; wait $P; P=; kill $E $U 2>/dev/null; E=
 
 # p9auth itself, with a PAM service of ours
 pam=$($PKG_CONFIG --variable=libdir pam)/security

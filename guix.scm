@@ -1,5 +1,5 @@
 ;; Guix package for all of Plan9Linux, built from this checkout: p9wm, p9wl,
-;; p9way, p9mcp, p9msg, p9panel, p9menu, p9ui, p9desk and p9run, with links to the tools of guix-tools.scm.
+;; p9way, p9mcp, p9msg, p9panel, p9ui, p9desk and p9run, with links to the tools of guix-tools.scm.
 ;;   guix build -f guix.scm          build
 ;;   guix package -f guix.scm        install into your profile
 ;; For /net, mounts and namespaces alone, use guix-tools.scm instead.
@@ -58,7 +58,7 @@
           (lambda* (#:key import-path #:allow-other-keys)
             (with-directory-excursion (string-append "src/" import-path)
               (setenv "CGO_ENABLED" "0")
-              (invoke "go" "install" "-trimpath" "./gui/tools/p9mcp" "./gui/tools/p9msg" "./gui/panel/p9panel" "./gui/panel/p9menu" "./gui/panel/p9ui" "./gui/session/p9settings" "./gui/session/p9notify" "./gui/session/p9session" "./gui/session/p9desk")
+              (invoke "go" "install" "-trimpath" "./gui/tools/p9mcp" "./gui/tools/p9msg" "./gui/panel/p9panel" "./gui/panel/p9ui" "./gui/session/p9session" "./gui/session/p9desk" "./gui/session/p9greet")
               ;; p9wm: cgo, linking plan9port's libraries; KMS and
               ;; headless backends (nested is for development only).
               (let ((plan9 #$(file-append plan9port "/plan9")))
@@ -68,6 +68,7 @@
                 (invoke "go" "install" "-trimpath" "./gui/p9wm")
                 (invoke "sh" "gui/p9wl/build.sh" "gui/p9wl/p9wl")
                 (invoke "sh" "gui/ports/build.sh" "gui/ports/p9way")
+                (invoke "sh" "9p/p9view/build.sh" "9p/p9view/p9view")
                 (invoke "sh" "gui/session/p9auth/build.sh" "gui/session/p9auth/p9auth")
                 (setenv "CGO_ENABLED" "0")))))
         (replace 'check
@@ -85,6 +86,8 @@
                       '("p9" "p9d" "p9mountd" "9"))
             (install-file "src/plan9linux/gui/p9wl/p9wl" (string-append #$output "/bin"))
             (install-file "src/plan9linux/gui/ports/p9way" (string-append #$output "/bin"))
+            ;; of no use until it is setuid root: etc/p9mountd-service.scm
+            (install-file "src/plan9linux/9p/p9view/p9view" (string-append #$output "/bin"))
             (install-file "src/plan9linux/gui/session/p9auth/p9auth" (string-append #$output "/bin"))
             ;; p9run: starts p9d and p9wm on a VT (see run.sh)
             (let ((run (string-append #$output "/bin/p9run")))
@@ -97,7 +100,13 @@
                                             ;; for the volume and brightness keys (p9ui :osd)
                                             #$(file-append wireplumber "/bin") ":"
                                             #$(file-append brightnessctl "/bin"))))
-              (chmod run #o555)))))))
+              (chmod run #o555)
+              ;; p9wm in the list of gdm, sddm and other login managers
+              (let ((desktop (string-append #$output "/share/wayland-sessions/p9wm.desktop")))
+                (mkdir-p (dirname desktop))
+                (copy-file "src/plan9linux/etc/p9wm.desktop" desktop)
+                (substitute* desktop
+                  (("/usr/local/bin/p9run") run)))))))))
   (native-inputs (list pkg-config wayland wayland-protocols wlr-protocols))
   (inputs (list plan9linux-tools plan9port linux-pam pixman lua-5.4 libdrm mesa libseat libinput eudev libxkbcommon
                 wayland kitty-plan9 xwayland-satellite xorg-server-xwayland wireplumber brightnessctl))

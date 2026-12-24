@@ -1,5 +1,6 @@
-// P9notify keeps the notifications of a p9wm desktop. Its files are p9wm's
-// /wm/notify (gui/p9wm/services.go):
+package main
+
+// /wm/notify, the desktop's notifications:
 //
 //	send     write a notification: a line to head it, then more if need be.
 //	         It goes after a few seconds. Each write is one
@@ -17,7 +18,6 @@
 //
 // "p9ui :osd" shows them; warren starts it. Programs that notify by D-Bus don't
 // come here.
-package main
 
 import (
 	"bytes"
@@ -25,8 +25,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -169,20 +167,15 @@ func (s *notes) open(context.Context, uint8) (srv9p.Handle, error) {
 	return s.events.Open(l...), nil
 }
 
-func main() {
-	log.SetFlags(0)
-	log.SetPrefix("p9notify: ")
-	if len(os.Args) > 1 {
-		log.Fatal("usage: p9notify")
-	}
-	s := &notes{}
+// trees are all of it, and what any program may have.
+func (s *notes) trees() (full, view srv9p.Node) {
 	write := func() []srv9p.Node {
 		return []srv9p.Node{
 			&srv9p.TextFile{Name: "send", Perm: 0222, Put: func(m string) error { return s.add(m, false) }},
 			&srv9p.TextFile{Name: "urgent", Perm: 0222, Put: func(m string) error { return s.add(m, true) }},
 		}
 	}
-	full := srv9p.NewDir("/", 0555, append(write(),
+	full = srv9p.NewDir("/", 0555, append(write(),
 		&srv9p.TextFile{Name: "ctl", Perm: 0200, Put: s.ctl},
 		&srv9p.TextFile{Name: "log", Perm: 0400, Get: func() (string, error) {
 			s.mu.Lock()
@@ -190,8 +183,5 @@ func main() {
 			return strings.Join(s.log, ""), nil
 		}},
 		&srv9p.OpenFile{Name: "event", Perm: 0400, New: s.open})...)
-	w, _ := wmsrv.Dial(nil)
-	if err := wmsrv.Serve(w, "notify", full, srv9p.NewDir("/", 0555, write()...)); err != nil {
-		log.Fatal(err)
-	}
+	return full, srv9p.NewDir("/", 0555, write()...)
 }

@@ -27,9 +27,10 @@ import (
 //	               they are written. Write: one or more of these, a line each,
 //	               and either all or none are done
 //
-//		layer background | bottom | top | overlay
+//		layer background | bottom | top | overlay | lock
 //			the first two are below the windows; top (as it is at first)
-//			gives way to a fullscreen window
+//			gives way to a fullscreen window; lock is there only while
+//			the screen is locked, and gets no key and no mouse (lock.go)
 //		anchor [top] [bottom] [left] [right]
 //			the edges it sticks to; at none, or two that are opposite,
 //			it is in the middle

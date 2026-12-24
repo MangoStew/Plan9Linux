@@ -1,5 +1,5 @@
 #!/bin/sh
-# Step-20 test, headless: p9notify, /wm/notify.
+# Step-20 test, headless: /wm/notify, by p9session.
 #   ./dev.sh ./build.sh && ./dev.sh test/step20-notify.sh
 cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
@@ -20,7 +20,7 @@ now() { timeout 0.5 p9msg -f notify/event; }	# what a new reader is told
 
 p9wm -b headless -gpu off -size 800x600 -init none 2>"$T/log" & P=$!
 waitfor '[ -S "$T/srv/wsyswin" ] && p9msg -r ctl'
-p9notify 2>"$T/n.log" & Q=$!
+p9session -only notify 2>"$T/n.log" & Q=$!
 waitfor 'p9msg -r notify/log'
 p9msg -f notify/event >"$T/ev" & F=$!
 sleep 0.2
@@ -46,6 +46,7 @@ for i in $(seq 60); do p9msg -w notify/send "n$i"; done
 check "a flood pushes no urgent one out" t "now >$T/now; [ \$(wc -l <$T/now) = 50 ] && grep -q 'disk <full>' $T/now && grep -q '\"n60\"' $T/now && ! grep -q '\"n5\"' $T/now"
 p9msg -w notify/ctl dismiss all
 check "dismiss all"       t "[ -z \"\$(now)\" ] && ev 'gone 2'"
+check "only what was asked for" t "! p9msg -r session/state && ! p9msg -r settings/colors && ! p9session -only nonsense && ! p9session -only notify true"
 p9msg quit; wait $P; P=
 check "it ends with p9wm" waitfor "! kill -0 $Q && [ ! -e $T/srv/wm/notify ]"
 Q= F=

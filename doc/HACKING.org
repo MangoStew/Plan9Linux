@@ -14,7 +14,8 @@ it doesn't move.
 - =gui/p9wm/main.go=: flags, the 9P tree (=ctl=, =snarf=, =event=,
   =win/N/{ctl,label}=), starting programs (=sh -c "exec CMD"= with
   =wsysid=p9wm/N=, own process group, SIGHUP on close), NAMESPACE. Attach
-  name N: window N's view (=winView=); =-ns= mounts it on =/wm=.
+  name N: window N's view (=winView=); =-ns= mounts it on =/wm=: =p9 view= (=9p/p9/view.go=) by
+  =9p/p9view/p9view.c=, setuid root, else by =p9 rfork=. Any change to p9view.c: =test/step34-view.sh=.
 - =gui/p9wm/wctl.go=: rio's =wctl= messages and file, =wdir=, =kbdin=, =kbdtap=
   (the core's half: =tapkey= in =gui/p9wm/wm/core.c=).
 - =gui/p9wm/wm/warp.c=: draw(3)'s =w= (scaled and rotated pictures), as in 9front.
@@ -43,9 +44,9 @@ it doesn't move.
 - =gui/p9wm/wm/lua.c=, =policy.h=: Lua host; =gui/p9wm/wm/lua/{prelude,warren,xfwm}.lua=.
 - =gui/p9wm/panel.go=, =core.c= "panels": bars and wallpapers, windows that aren't in =wins=;
   use =anywin= for what concerns both. =gui/panel/=: the Go client, with drawing (=raster.go= fills outlines) and fonts;
-  =gui/panel/p9panel=: for scripts, and warren's bar. =gui/panel/p9menu=: the launcher.
+  =gui/panel/p9panel=: for scripts, and warren's bar.
 - =gui/panel/p9ui=: =/wm/ui=. =serve.go= the files, =list.go= the drawing commands, =path.go= outlines and
-  strokes, =script.go= and =ui.lua= the Lua side, a client of those files; =power.lua= the power menu, =osd.lua= notifications and levels.
+  strokes, =script.go= and =ui.lua= the Lua side, a client of those files; =menu.lua= the launcher (awk and find look for programs), =power.lua= the power menu, =osd.lua= notifications and levels.
   A window is =panel.Desk.Window=: the same type as a panel, from =/wm/clone=.
 - =gui/showcase/=: large programs for p9ui (Lua) and p9panel (sh and awk), to strain them; =install.sh= there.
 - =vendor/=: golang.org/x/image and what it needs, gopher-lua (Lua 5.1 in Go, for p9ui) (=go mod vendor=); guix-tools.scm leaves it out.
@@ -64,9 +65,12 @@ it doesn't move.
   yet, =eventcmd= and =picturecmd= take what it says; polled in =draw.c=. New state for programs
   goes into =told= and =core_tell=, not into a message sent where it changes: that is what makes
   a slow program harmless.
-- =gui/p9wm/services.go=, =gui/wmsrv=: other programs' trees in =/wm=: =gui/session/={=p9settings=,
-  =p9notify=, =p9session=}. The lock: =gui/p9wm/lock.go=, =gui/session/p9auth=.
+- =gui/p9wm/services.go=, =gui/wmsrv=: other programs' trees in =/wm=: =gui/session/p9session=
+  (=notify.go=, =settings.go=, the rest is =/wm/session=). The lock: =gui/p9wm/lock.go=, =gui/session/p9auth=; its looks:
+  =gui/panel/p9ui/lock.lua=, by =/wm/lockstate= and the panel layer =lock= (=lockdraw= in =core.c=).
   =gui/session/p9run= starts it all on a VT.
+- =gui/session/p9greet=: the login screen's program, =/wm/login=; =greetd.go=: greetd, which does what needs root. The
+  screen is =gui/panel/p9ui/login.lua=. =etc/p9wm.desktop=: p9wm for other login managers.
 - =gui/tools/p9mcp=: the MCP server, a client of the =/wm= files.
 - =gui/p9wm/wm/draw.c=, =sock.c=, =p9p-*=: devdraw server; plan9port's devdraw
   vendored (MIT), single-threaded, replies queued per client.
@@ -88,6 +92,8 @@ it doesn't move.
 - What changes the screen calls =damage=, or =damageover(who, r)= if only who's own picture did: a wrong who leaves an
   old blur in the windows over or under it (=test/step32-blur.sh=).
 - gopher-lua (p9ui) gets =t[#t + 1], x = x, y= wrong: x is already y. One at a time.
+  =for l in (f(x) .. "\n"):gmatch(...)= crashes it: put the text in a local first.
+  Closing an =io.popen(cmd, "w")= hangs: it never closes the pipe. =arg= in a function with =...= is that function's own.
 - plan9port headers rename libc names (listen, bind, ...) and clash with
   =Menu=, =font=, =menuhit=: socket code lives in =sock.c=; core names
   are =winraise=, =Menumode=, =menufont=, =itemat=. Link =-lmux=.

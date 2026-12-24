@@ -26,7 +26,7 @@ gone() { waitfor '[ -z "$(all)" ]'; }
 printf '#!/bin/sh\necho loginctl "$@" >>"$T/ran"\n' >"$T/bin/loginctl"; chmod +x "$T/bin/loginctl"
 cat >"$T/init.lua" <<'E'
 local w = require "warren"
-w.bar, w.wallpaper = false, false
+w.bar, w.wallpaper, w.lock = false, false, false
 w.commands.hi = function() wm.tell("a hi") end
 w.keys() w.start()
 E

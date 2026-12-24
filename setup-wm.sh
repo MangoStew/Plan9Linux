@@ -374,11 +374,12 @@ build() {
 	mkdir -p out
 	[ -z "$reinstall" ] || (cd out && rm -f $wm_programs)
 	CGO_ENABLED=0 GOTOOLCHAIN=local "$go" build -trimpath -o out/ \
-		./gui/tools/p9msg ./gui/panel/p9panel ./gui/panel/p9menu ./gui/panel/p9ui ./gui/session/p9session ./gui/session/p9desk ./gui/session/p9settings ./gui/session/p9notify ./gui/tools/p9mcp
+		./gui/tools/p9msg ./gui/panel/p9panel ./gui/panel/p9ui ./gui/session/p9session ./gui/session/p9desk ./gui/session/p9greet ./gui/tools/p9mcp
 	CGO_ENABLED=1 CGO_CFLAGS="-I$p9build/include -O2" CGO_LDFLAGS="-L$p9build/lib" \
 		GOTOOLCHAIN=local "$go" build -trimpath -o out/ ./gui/p9wm
 	sh gui/p9wl/build.sh out/p9wl
 	sh gui/ports/build.sh out/p9way
+	sh 9p/p9view/build.sh out/p9view
 	rm -f out/p9auth
 	if wants lock; then
 		sh gui/session/p9auth/build.sh out/p9auth || die "no screen lock: it needs PAM's development files. Or leave out the part lock"
@@ -390,10 +391,13 @@ build() {
 
 install_files() {	# under $destdir
 	step "Installing in $destdir$bin"
-	for f in p9wm p9wl p9way p9run p9msg p9panel p9menu p9ui p9desk p9session p9settings p9notify p9mcp; do put 755 out/$f "$destdir$bin/$f"; done
-	rm -f "$destdir$bin/p9auth" "$destdir$bin/p9xfce" "$destdir$bin/p9rice"	# p9rice: older versions had it
+	for f in p9wm p9wl p9way p9run p9msg p9panel p9ui p9desk p9session p9greet p9mcp; do put 755 out/$f "$destdir$bin/$f"; done
+	rm -f "$destdir$bin/p9auth" "$destdir$bin/p9login" "$destdir$bin/p9xfce" "$destdir$bin/p9rice"	# p9login, p9rice, and:
+	rm -f "$destdir$bin/p9settings" "$destdir$bin/p9notify" "$destdir$bin/p9menu"	# older versions had them
 	rm -rf "$destdir$share"
+	put 4755 out/p9view "$destdir$bin/p9view"	# setuid root: /wm in windows where sudo works
 	! wants lock || put 755 out/p9auth "$destdir$bin/p9auth"
+	desktop_file
 	if wants xfce; then
 		for f in init.lua session.sh; do put 644 gui/desktops/xfce/$f "$destdir$share/xfce/$f"; done
 		command_file p9xfce "p9run with the XFCE desktop" xfce
@@ -406,6 +410,13 @@ install_files() {	# under $destdir
 		[ "$(id -u)" != 0 ] || chown -R 0:0 "$new"
 		mv "$new" "$destdir$plan9"
 	fi
+}
+
+desktop_file() {	# p9wm in the list of gdm, sddm, lightdm and others: not all look under $prefix
+	t=$(mktemp)
+	sed "s|/usr/local/bin/|$bin/|" etc/p9wm.desktop >"$t"
+	put 644 "$t" "$destdir$session_file"
+	rm -f "$t"
 }
 
 command_file() {	# command_file NAME WHAT DIR
@@ -510,9 +521,10 @@ if [ $mode = install ] && [ -z "$destdir" ]; then
 fi
 
 if [ -n "$prebuilt" ]; then
-	for f in p9wm p9wl p9way p9run p9msg p9panel p9menu p9ui p9desk p9session p9settings p9notify p9mcp; do
+	for f in p9wm p9wl p9way p9run p9msg p9panel p9ui p9desk p9session p9greet p9mcp; do
 		[ -x out/$f ] || [ $f = p9run ] || die "--prebuilt: no out/$f"
 	done
+	[ -x out/p9view ] || die "--prebuilt: no out/p9view"
 	[ -x out/p9auth ] || ! wants lock || die "--prebuilt: no out/p9auth; build it, or leave out the part lock"
 	find_plan9 || die "--prebuilt: no plan9port here; set PLAN9 or build without --prebuilt"
 	sed "s|@PLAN9@|$plan9|; s|@KITTY@||; s|@WLBIN@|/usr/bin|" gui/session/p9run >out/p9run

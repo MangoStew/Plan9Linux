@@ -3,7 +3,10 @@
 //
 //	p9ui menu.lua [ARGS]    run a script
 //	p9ui :power             one that is built in: lock, log out, shut down
+//	p9ui :menu              the launcher; ls | p9ui :menu -dmenu asks for a script
 //	p9ui :osd               another: notifications, and the volume as it changes
+//	p9ui :login             the login screen, for p9greet
+//	p9ui :lock              the lock screen's looks; p9wm does the locking
 //	p9ui -lib               print the Lua library, to see what there is
 //	p9ui                    be the server, /wm/ui; a script starts it if need be
 //
@@ -75,7 +78,7 @@ func main() {
 	log.SetPrefix("p9ui: ")
 	lib := flag.Bool("lib", false, "print the Lua library")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: p9ui [script.lua | :power | :osd] [args]\n       p9ui -lib")
+		fmt.Fprintln(os.Stderr, "usage: p9ui [script.lua | :menu | :power | :osd | :login | :lock] [args]\n       p9ui -lib")
 	}
 	flag.Parse()
 	var err error

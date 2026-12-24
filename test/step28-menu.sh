@@ -1,5 +1,5 @@
 #!/bin/sh
-# Step-28 test, headless: p9menu, the launcher.
+# Step-28 test, headless: the launcher, p9ui :menu.
 #   ./dev.sh ./build.sh && ./dev.sh test/step28-menu.sh
 cd "$(dirname "$0")/.." || exit 1
 command -v python3 >/dev/null || { echo "SKIP: no python3"; exit 0; }
@@ -31,7 +31,7 @@ printf '#!/bin/sh\nprintf "%%s|" term "$@" >>"$T/ran"\n' >"$T/bin/myterm"; chmod
 
 cat >"$T/init.lua" <<'X'
 local w = require "warren"
-w.bar, w.wallpaper = false, false
+w.bar, w.wallpaper, w.lock = false, false, false
 w.term = os.getenv("T") .. "/bin/myterm -x 'a b'"
 w.keys() w.start()
 X
@@ -40,7 +40,7 @@ waitfor 'p9msg -r status | grep -q monitor'
 
 bare=$(px 200 105)
 # by itself: a choice for scripts
-dm() { printf 'one\ntwo\nthree\nthirty three\n' | p9menu -dmenu "$@" >"$T/out" 2>"$T/err"; echo $? >"$T/status"; }
+dm() { printf 'one\ntwo\nthree\nthirty three\n' | p9ui :menu -dmenu "$@" >"$T/out" 2>"$T/err"; echo $? >"$T/status"; }
 said() { waitfor '[ -s "$T/status" ]' && [ "$(cat "$T/out")" = "$1" ] && [ "$(cat "$T/status")" = "$2" ] || { cat "$T/out" "$T/err" "$T/status"; return 1; }; }
 ask() { rm -f "$T/status"; dm "$@" & shown; }
 ask;	check "it is there, in the middle" t "p9msg -r panel/\$(panels)/ctl | awk 'NR == 1 {exit !(\$1 == 120 && \$3 == 680 && \$2 + \$4 == 600)}'"

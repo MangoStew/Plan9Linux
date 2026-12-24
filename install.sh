@@ -147,7 +147,7 @@ start_service() {
 		sv restart p9mountd >/dev/null 2>&1 || true;;
 	none)
 		say "No init system that this script knows. Have yours run, as root, at boot:"
-		say "  $bin/p9mountd -group p9";;
+		say "  $bin/p9mountd -group p9 -share";;
 	esac
 }
 

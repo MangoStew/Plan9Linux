@@ -17,6 +17,8 @@
 //	                                     host any: the least busy one of
 //	                                     ~/.config/p9/cpus
 //	env [cmd ...]                        run cmd with the environment in /env
+//	view cmd ...                         run cmd with a window's files on /wm,
+//	                                     as p9wm -ns does; sudo works there
 //	unmount [new] old                    undo a bind or mount
 //	ns                                   print the namespace
 //
@@ -42,6 +44,7 @@ var cmds = map[string]func([]string) error{
 	"rexport":  rexportCmd,
 	"rcpu":     rcpuCmd,
 	"env":      envCmd,
+	"view":     viewCmd,
 	"unmount":  unmountCmd,
 	"ns":       nsCmd,
 }
@@ -58,7 +61,7 @@ func main() {
 	name, args := filepath.Base(os.Args[0]), os.Args[1:]
 	if _, ok := cmds[name]; !ok {
 		if len(args) == 0 {
-			fmt.Fprintln(os.Stderr, "usage: p9 rfork|newns|bind|mount|import|exportfs|rexport|rcpu|env|unmount|ns args...")
+			fmt.Fprintln(os.Stderr, "usage: p9 rfork|newns|bind|mount|import|exportfs|rexport|rcpu|env|view|unmount|ns args...")
 			os.Exit(2)
 		}
 		name, args = args[0], args[1:]

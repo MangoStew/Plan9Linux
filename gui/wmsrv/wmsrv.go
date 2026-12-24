@@ -1,5 +1,5 @@
-// Package wmsrv is what the services of a p9wm desktop share (p9settings,
-// p9notify, p9session): programs whose files are in p9wm's /wm (gui/p9wm/services.go).
+// Package wmsrv is what the services of a p9wm desktop share
+// (p9session, p9greet): programs whose files are in p9wm's /wm (gui/p9wm/services.go).
 package wmsrv
 
 import (

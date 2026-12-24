@@ -33,7 +33,7 @@ at() { p9msg -r panel/$1/ctl | awk 'NR == 1 {print $1, $2, $3, $4}'; }
 win() { p9msg -r win/$1/ctl | awk '{print $1, $2, $3, $4}'; }
 cat >"$T/plain.lua" <<'X'
 warren = require "warren"
-warren.gap, warren.edge, warren.bar, warren.wallpaper = 0, 0, false, false
+warren.gap, warren.edge, warren.bar, warren.wallpaper, warren.lock = 0, 0, false, false, false
 warren.keys()
 X
 echo 'warren.start()' | cat "$T/plain.lua" - >"$T/a.lua"

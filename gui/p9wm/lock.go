@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -13,8 +14,10 @@ import (
 	"os/user"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
+	"plan9linux/9p/srv9p"
 	"plan9linux/gui/p9wm/wm"
 )
 
@@ -22,6 +25,11 @@ import (
 // p9auth (gui/session/p9auth/) says if what was typed is the user's password. Nothing in
 // the file tree unlocks. It is against who is at the keyboard, not against
 // the user's own programs: those could as well kill p9wm.
+//
+// How it looks can be another program's: a panel of the layer "lock" shows only
+// while it is locked, in place of the core's own words, and /wm/lockstate says
+// what to draw (gui/panel/p9ui/lock.lua). It gets no key and never the
+// password; if it dies the core's words are back.
 //
 // While it is locked, the file -lockfile exists. A p9wm that finds it starts
 // locked, so a crash, or a reboot with an automatic login, opens nothing.
@@ -124,3 +132,56 @@ func unlock(typed string) {
 		log.Printf("unlock: %s: %v", prog, err)
 	}
 }
+
+// ---- /wm/lockstate ----
+
+var lockNow = struct {
+	mu    sync.Mutex
+	state string
+	next  chan struct{} // closed when there is another
+}{state: "open", next: make(chan struct{})}
+
+func setLockState(s string) {
+	lockNow.mu.Lock()
+	defer lockNow.mu.Unlock()
+	if s == lockNow.state {
+		return
+	}
+	lockNow.state = s
+	close(lockNow.next)
+	lockNow.next = make(chan struct{})
+}
+
+// lockReader is an open lockstate. A read waits until the state isn't the one
+// it had last; who is slow misses those in between.
+type lockReader struct {
+	mu   sync.Mutex
+	last string
+}
+
+func (r *lockReader) IsStream() {}
+
+func (r *lockReader) Read(ctx context.Context, p []byte, _ int64) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for {
+		lockNow.mu.Lock()
+		s, next := lockNow.state, lockNow.next
+		lockNow.mu.Unlock()
+		if s != r.last {
+			if len(p) <= len(s) {
+				return 0, errors.New("a read is a whole line")
+			}
+			r.last = s
+			return copy(p, s+"\n"), nil
+		}
+		select {
+		case <-next:
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	}
+}
+
+func (r *lockReader) Write(context.Context, []byte, int64) (int, error) { return 0, srv9p.ErrPerm }
+func (r *lockReader) Close() error                                      { return nil }

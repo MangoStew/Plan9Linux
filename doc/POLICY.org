@@ -80,7 +80,7 @@ settings). No Wayland is needed, and policies don't see it but for the room it t
 is there while that stays open:
 
 #+begin_example
-layer top                  background, bottom, top, overlay
+layer top                  background, bottom, top, overlay, lock
 anchor top left right
 size 0 30                  0: all there is
 reserve 30                 windows leave this; -1: over what others reserve
@@ -110,10 +110,10 @@ warren.colors.accent = "5891d5"  -- after warren.start(): then warren.restyle()
 warren.bartext = function(monitor) return "..." end   -- to say something else
 #+end_src
 
-=p9menu= is warren's launcher (super-p): applications (desktop files) and the
+=p9ui :menu= is warren's launcher (super-p): applications (desktop files) and the
 commands in =$PATH=, by some of their letters, those used often first. Scripts
-can ask with it: =ls | p9menu -dmenu= prints the choice. =warren.menu = "fuzzel"=
-for another.
+can ask with it: =ls | p9ui :menu -dmenu= prints the choice. =warren.menu = "fuzzel"=
+for another. It is Lua and shell, =gui/panel/p9ui/menu.lua=: copy it, change it, and =warren.menu = "p9ui /home/me/menu.lua"=.
 
 =p9ui= is for making your own, in Lua: menus, popups, bars. The script says what is
 there, p9ui draws it.
@@ -159,7 +159,7 @@ full tree, and =view= for the =/wm= of a window (=p9wm -ns=): refuse names you
 don't know, and give =view= only what any program may have. That is a default,
 not a wall: a program that can open =/srv/wsys= has it all.
 
-=p9settings= is one: =/wm/settings/colors=, =wallpaper= and =event=.
+=p9session= is three of them, in one program. =/wm/settings=, the looks: =/wm/settings/colors=, =wallpaper= and =event=.
 
 #+begin_example
 p9msg -w settings/colors accent=5891d5
@@ -173,7 +173,7 @@ What isn't set there comes from =init.lua=, else from =~/.config/theme/current.s
 (=accent bg bg_alt border fg fg_dim urgent=) and =~/.config/theme/wallpaper= if they exist,
 else it is warren's own.
 
-=p9notify= is another: =/wm/notify=. A write to =send= is a notification, its
+=/wm/notify=, the notifications. A write to =send= is a notification, its
 first line the heading; one to =urgent= stays until it is dismissed.
 
 #+begin_example
@@ -181,13 +181,13 @@ make; echo make is done >/wm/notify/send
 p9msg -r notify/log                     # what you missed
 #+end_example
 
-=p9ui :osd= shows them, at the top right, and a click dismisses one; warren starts both, unless
+=p9ui :osd= shows them, at the top right, and a click dismisses one; warren sees to both, unless
 =warren.osd= or =warren.notify= is false. To do it your own way, read =event= and write
 =dismiss ID= to =ctl=. The =/wm= of a window has =send= and
 =urgent= only. What programs send by D-Bus doesn't come here: mako shows it (a line in =~/.config/p9wm/session/run=).
 A new service in Go: package =wmsrv= does all but the files.
 
-=p9session= is =/wm/session=: it keeps the desktop's programs running (its
+=/wm/session= keeps the desktop's programs running (its
 arguments, and the lines of =~/.config/p9wm/session/run=), and
 
 #+begin_example
@@ -197,7 +197,8 @@ p9msg -f session/event                  # locked, unlocked
 p9msg -w session/ctl idle 5             # minutes; 0: never
 #+end_example
 
-warren starts it, with =p9settings=, when =p9run= started p9wm (=warren.session = false=: no).
+warren starts p9session. Unless =p9run= started p9wm, or with =warren.session = false=, it is =p9session -only notify=:
+no lock, no settings.
 
 It locks after 10 minutes without a key or the mouse; the line in
 =~/.config/p9wm/session/idle= is another number of minutes. A program whose
@@ -225,6 +226,19 @@ login. Ctrl-Alt-Backspace does nothing meanwhile; Ctrl-Alt-Fn still works, so
 other VTs need logins of their own. If p9wm can't start any more, remove the
 file as root. The lock is against who is at the keyboard, not against the
 user's own programs. Dead keys and Compose don't work in the password.
+
+How it looks is a script, =p9ui :lock= (=gui/panel/p9ui/lock.lua=), which warren starts. For your own, copy that and set
+=warren.lock = "/home/me/lock.lua"=; =false= is p9wm's plain one, which also shows if the script dies. All it takes:
+
+#+begin_src lua
+local p = panel{ size = {300, 60}, layer = "lock" }     -- shows only while it is locked, over the wallpaper
+local now = ""
+function p.draw(c) c:text(150, 30, now, { align = "center" }) end
+wm.follow("lockstate", function(l) if l then now = l p:redraw() end end)
+#+end_src
+
+=/wm/lockstate= says =open=, =typing N= (characters so far), =checking=, =wrong= or =broken= (can't check), a line at each
+change. The script gets no key, no mouse and never the password.
 
 * The wm table
 

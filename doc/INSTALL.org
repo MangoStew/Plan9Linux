@@ -78,7 +78,7 @@ Mounting needs the root daemon p9mountd. In the system config:
 (load "/path/to/Plan9Linux/etc/p9mountd-service.scm")
 ;; groups:   (user-group (name "p9") (system? #t))
 ;; you:      add "p9" to supplementary-groups
-;; services: add p9mountd-service
+;; services: add p9mountd-service, and p9view-service for p9wm -ns with sudo
 #+end_example
 
 Then =sudo guix system reconfigure ...= and log in again, for the group.
@@ -287,7 +287,7 @@ your distribution has no such service (look in =/etc/dinit.d= and
 *SysV*: =etc/p9mountd.sysv= goes to =/etc/init.d/p9mountd=, mode 755; then
 =update-rc.d p9mountd defaults= or =chkconfig --add p9mountd=.
 
-*Any other*: have it run =/usr/local/bin/p9mountd -group p9= as root at boot.
+*Any other*: have it run =/usr/local/bin/p9mountd -group p9 -share= as root at boot.
 
 *** The kernel
 
@@ -478,15 +478,17 @@ export CGO_ENABLED=1 CGO_CFLAGS="-I$PLAN9/include -O2" CGO_LDFLAGS="-L$PLAN9/lib
 go build -trimpath -o out/ ./gui/p9wm
 sh gui/p9wl/build.sh out/p9wl
 sh gui/ports/build.sh out/p9way
+sh 9p/p9view/build.sh out/p9view             # sudo in the windows of p9wm -ns
 sh gui/session/p9auth/build.sh out/p9auth       # the screen lock; needs PAM's headers
 CGO_ENABLED=0 go build -trimpath -o out/ ./gui/tools/p9msg ./gui/tools/p9mcp \
-	./gui/panel/p9panel ./gui/panel/p9menu ./gui/panel/p9ui \
-	./gui/session/p9session ./gui/session/p9settings ./gui/session/p9notify
+	./gui/panel/p9panel ./gui/panel/p9ui \
+	./gui/session/p9session ./gui/session/p9greet
 sed "s|@PLAN9@|$PLAN9|; s|@KITTY@||; s|@WLBIN@|/usr/bin|" gui/session/p9run >out/p9run
 
-for f in p9wm p9wl p9way p9run p9auth p9msg p9mcp p9panel p9menu p9ui p9session p9settings p9notify; do
+for f in p9wm p9wl p9way p9run p9auth p9greet p9msg p9mcp p9panel p9ui p9session; do
 	sudo install -m 755 out/$f /usr/local/bin/
 done
+sudo install -o root -g root -m 4755 out/p9view /usr/local/bin/
 #+end_src
 
 *** Run it
@@ -499,6 +501,58 @@ p9run           # or p9run -ns: each window gets its own /wm
 #+end_example
 
 Ctrl-Alt-Backspace quits. The logs are in =~/.local/state/p9/=.
+
+** sudo in the windows of p9run -ns
+
+=p9view= gives a window its =/wm=, and is setuid root for it (=setup-wm.sh= installs it so). Without it, or with an
+older p9mountd, windows are started under =p9 rfork= as before: =/wm=, but no sudo; =p9wm.log= says why if it was tried.
+
+- =bind= and =mount= of p9 are refused in such a window: =p9 rfork= first. In there sudo doesn't work.
+- p9mountd's =-share= (in the service files) makes all mounts shared, as systemd does. Without it a =sudo mount= in a
+  window is seen only in that window, unless systemd did it.
+- =P9VIEW=none= in p9wm's environment: never use it. To be rid of it: =chmod u-s=.
+
+** Logging in with gdm, sddm, lightdm...
+
+Choose "p9wm" there: =setup-wm.sh= and the Guix package install =wayland-sessions/p9wm.desktop= (=etc/p9wm.desktop=). It
+starts p9run, which has the screen to itself; no other compositor is involved. Untried with each of them.
+
+** Logging in with greetd and p9greet
+
+A login screen of our own, a script of p9ui's, instead of those or an automatic login:
+
+| =greetd= | root: PAM, the VT, starting sessions. From your distribution's packages; it isn't part of this |
+| =p9greet= | a user of its own; runs p9wm without any keys, serves =/wm/login= (=ctl=, =event=, =users=, =sessions=) |
+| =p9ui :login= | the screen; yours instead: =p9greet -ui FILE= |
+
+Install greetd, then:
+
+#+begin_src sh
+useradd -r -d /var/lib/p9greet -m -s /bin/sh p9greet
+usermod -aG video,input p9greet      # with seatd, its group instead (seat, _seatd)
+#+end_src
+
+=/etc/greetd/config.toml=:
+
+#+begin_src conf
+[terminal]
+vt = 7
+[default_session]
+command = "env XKB_DEFAULT_LAYOUT=us /usr/local/bin/p9run -env p9greet"
+user = "p9greet"
+#+end_src
+
+Turn off the login manager there is, enable greetd, and reboot. Keep a getty on another VT. Init must start greetd
+again when it ends (=Restart=always=, =restart = true=): it ends if the login screen does.
+
+- Guix System has =greetd-service-type=: a =greetd-terminal-configuration= with that =default-session-command=. Untried.
+- PAM's service is =greetd=.
+- A wrong =XKB_DEFAULT_LAYOUT= makes a right password wrong. The session gets the same one.
+- Sessions offered: p9wm, and those in =wayland-sessions/=. More: =p9greet -session 'Name=command'=.
+  =-wallpaper=, =-users= and =theme.accent=5891d5= go there too.
+- Suspend, restart and shut down, without a login, are by logind. Where there is none, by sudo: rules for the user
+  p9greet, as at the top of =gui/panel/p9ui/power.lua=.
+- The logs: greetd's, and =~p9greet/.local/state/p9/greet.log=.
 
 ** When it goes wrong
 

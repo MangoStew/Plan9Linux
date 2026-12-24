@@ -36,7 +36,12 @@ end
 -- Icons are 24 by 24, lines 2 thick.
 local items = {
 	{ "Lock", "l", "M7 11 V7 A5 5 0 0 1 17 7 V11 M5 11 H19 V21 H5 Z",
-		function() wm.write("ctl", "lock") end },
+		function()
+			local ok, e = pcall(wm.write, "ctl", "lock")
+			if ok then return end
+			say("Lock didn't work", (tostring(e):gsub("^.-can't lock: ", "")))
+			return true
+		end },
 	{ "Log out", "o", "M9 21 H4 V3 H9 M16 17 L21 12 L16 7 M21 12 H9",
 		function()
 			-- without p9session there is only p9wm to end

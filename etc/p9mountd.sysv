@@ -18,7 +18,7 @@ running() {
 }
 start() {
 	running && return 0
-	"$daemon" -group p9 >>/var/log/p9mountd.log 2>&1 </dev/null &
+	"$daemon" -group p9 -share >>/var/log/p9mountd.log 2>&1 </dev/null &
 	echo $! >"$pidfile"
 	sleep 1
 	running

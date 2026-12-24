@@ -98,10 +98,7 @@ func runWayland(sock string) {
 
 // spawn runs a command that has no window from us: a Wayland client.
 func spawn(cmd string) error {
-	c := exec.Command("sh", "-c", "exec "+cmd)
-	if *ns {
-		c = exec.Command("p9", "rfork", "sh", "-c", mountView+cmd)
-	}
+	c := command(cmd)
 	// a Plan 9 program that it starts, as a terminal may, gets a new window
 	c.Env = append(childEnv(), "wsysid="+*drawname+"/new")
 	if *ns {

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=p9wm
+Comment=Plan 9's window system, for Plan 9, Wayland and X programs
+Exec=/usr/local/bin/p9run
+TryExec=/usr/local/bin/p9run
+Type=Application
+DesktopNames=p9wm

@@ -24,7 +24,7 @@ import (
 //go:embed ui.lua
 var library string
 
-//go:embed power.lua osd.lua
+//go:embed power.lua osd.lua login.lua lock.lua menu.lua
 var builtin embed.FS
 
 // host runs a script. It is a client of /wm's files like any other; ui.lua

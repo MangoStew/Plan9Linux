@@ -1,6 +1,6 @@
 #!/bin/sh
 # Step-19 test, headless: services, the trees of other programs in /wm
-# (gui/p9wm/services.go), and the first of them, p9settings.
+# (gui/p9wm/services.go), and the settings of p9session.
 #   ./dev.sh ./build.sh && ./dev.sh test/step19-services.sh
 cd "$(dirname "$0")/.." || exit 1
 command -v python3 >/dev/null || { echo "SKIP: no python3"; exit 0; }
@@ -30,7 +30,7 @@ X
 p9wm -b headless -gpu off -size 800x600 -init "$T/init.lua" -term "sleep 600" 2>"$T/log" & P=$!
 waitfor '[ -S "$T/srv/wsys" ] && [ -S "$T/srv/wsyswin" ] && p9msg -r status'
 check "no service, no name"      t "! colors && ! $W ls | grep -q settings"
-p9settings 2>"$T/set.log" & Q=$!
+p9session -only settings 2>"$T/set.log" & Q=$!
 check "it appears"               waitfor '$W ls | grep -qx settings'
 check "the theme's colours"      t "has accent=aa0000 && has bg=101010 && [ \$(colors | wc -l) = 2 ]"
 p9msg -f settings/event >"$T/ev" & F=$!
@@ -102,9 +102,9 @@ check "nobody takes ctl"         t "[ \$(grep -cx ctl $T/ls) = 1 ] && p9msg -r c
 kill -9 $Q; wait $Q 2>/dev/null
 check "killed, only its name goes" t "! colors && ! $W ls | grep -qx settings && p9msg -r status"
 wait $F; F=
-p9settings 2>>"$T/set.log" & Q=$!
+p9session -only settings 2>>"$T/set.log" & Q=$!
 check "started again, it has kept them" waitfor 'has accent=0000cc && [ "$(p9msg -r settings/wallpaper)" = "$T/wall.png" ]'
-O=$Q; p9settings 2>>"$T/set.log" & Q=$!
+O=$Q; p9session -only settings 2>>"$T/set.log" & Q=$!
 sleep 0.3; p9msg -w settings/colors reset; p9msg -w settings/wallpaper reset
 check "another takes its place; reset" t "has accent=aa0000 && has bg=101010 && ! has fg=ffffff && [ -z \"\$(ls $T/conf/p9wm/settings)\" ]"
 p9msg quit; wait $P; P=

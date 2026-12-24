@@ -26,7 +26,7 @@ wayland-scanner private-code $xdg $T/xdg.c
 $CC -O1 -I$T -o $T/bin/bartest test/bartest.c $T/layer.c $T/xdg.c $($PKG_CONFIG --cflags --libs wayland-client) || exit 1
 printf '#!/bin/sh\nbartest menu 30 -1 005577 && exec kitty\n' >"$T/bin/menu"; chmod +x "$T/bin/menu"
 mkdir -p "$T/cfg/p9wm"
-warren() { echo "local e = require 'warren'; e.gap, e.edge, e.split, e.menu, e.bar, e.wallpaper, e.term = 0, 0, 0.55, 'menu', false, false, 'kitty'; $1 e.keys() e.start()"; }
+warren() { echo "local e = require 'warren'; e.gap, e.edge, e.split, e.menu, e.bar, e.wallpaper, e.lock, e.term = 0, 0, 0.55, 'menu', false, false, false, 'kitty'; $1 e.keys() e.start()"; }
 warren >"$T/cfg/p9wm/init.lua"
 export PATH="$T/bin:$PATH"
 P=
