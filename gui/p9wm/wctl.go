@@ -432,6 +432,17 @@ func kbdinFile() srv9p.Node {
 	}}
 }
 
+// typeFile types what is written into window id, whichever is current. As
+// kbdin, it is only in the session's own tree.
+func typeFile(id int) srv9p.Node {
+	return &devFile{name: "type", perm: 0200, path: srv9p.NewPath(), open: func(uint8) (srv9p.Handle, error) {
+		return &devHandle{write: func(p []byte) error {
+			_, err := wm.Request(fmt.Sprintf("type %d %s", id, strings.ReplaceAll(string(p), "\x00", "")))
+			return err
+		}}, nil
+	}}
+}
+
 // ---- kbdtap ----
 
 // kbdtap is 9front's: while it is open to read, what is typed for a Plan 9

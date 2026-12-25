@@ -27,7 +27,7 @@ Messages for p9wm:
   redraw
   dump FILE.ppm                  a picture of the screen
   mouse X Y BUTTONS [MODS]       as if the mouse did it
-  key TEXT                       as if it was typed
+  key TEXT                       as if it was typed; a line break is Return
   outputs NAME WxH ...           headless: pretend monitors
 
 For one window, by its number: p9msg -w win/3/ctl MESSAGE (p9msg -wh).
@@ -89,6 +89,7 @@ Write to a file of p9wm's tree:
   win/N/ctl                move X Y; resize MINX MINY MAXX MAXY; top; bottom;
                            current; hide; unhide; delete; keys 1; keys 0
   win/N/label              its name
+  win/N/type               type into it, current or not; a line break is Return
   settings/colors          KEY=RRGGBB ...; KEY= or reset for the theme's
   settings/wallpaper       a file name; reset
   notify/send, notify/urgent

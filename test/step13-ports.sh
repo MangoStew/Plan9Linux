@@ -199,10 +199,25 @@ kitty|kittygpu)
 		check "the same picture both ways"  [ "$a" = "$b" ]
 		echo delete | $W write win/$N/ctl; gone
 	fi
+	# what is in a window, and typing into one that isn't current: win/N/text and win/N/type
+	run "$K --listen-on unix:$P9SRV/kitty-test -o allow_remote_control=socket-only sh 2>>$T/err"
+	text() { waitfor "p9msg -r win/$1/text | grep -qx '$2'"; }
+	sleep 1; p9msg -w win/$N/type 'echo one$((40+2))
+'
+	check "type, and its text"        text $N one42
+	c press 0xF017; c press 0xF016; k 0x6E; c release 0xF016; c release 0xF017
+	waitfor '[ $(wins) = 2 ]'; M=$($W ls win | sort -n | tail -1); sleep 1
+	p9msg -w win/$N/type 'echo two$((40+2))
+'; p9msg key 'echo three$((40+2))
+'
+	check "type: not the current one" t "text $N two42 && p9msg -r win/$M/ctl | grep -q ' current'"
+	check "key: a line break at its end is Return" text $M three42
+	check "each has its own text"     t "! p9msg -r win/$M/text | grep -q two42 && ! p9msg -r win/$N/text | grep -q three42"
+	echo delete | $W write win/$M/ctl; echo delete | $W write win/$N/ctl; gone
 	# kitty reads a few ms of it at a time (patch.sh): no letter or escape sequence may break
 	awk 'BEGIN { for(i = 0; i < 12000; i++) printf "\033[%dm\033]2;t%d\033\\%d é→日本 \033[1;38;2;%d;99;200mx\033[0m%s\r\n", 31+i%7, i, i, i%256, substr("abcdefghijklmnopqrstuvwxyz", 1, i%27) }' >$T/much
 	split -b 1009 -a 4 $T/much $T/part.
-	pic() { run "$K -o cursor_blink_interval=0 sh -c '$1; echo; echo all >>$L; exec sleep 60' 2>>$T/err"; has all; sleep 1; $W read win/$N/window | cksum; echo delete | $W write win/$N/ctl; gone; }
+	pic() { run "$K -o cursor_blink_interval=0 sh -c '$1; echo; echo all >>$L; exec sleep 60' 2>>$T/err"; has all; label t11999; sleep 0.5; $W read win/$N/window | cksum; echo delete | $W write win/$N/ctl; gone; }
 	a=$(pic "cat $T/much") b=$(pic "for i in $T/part.*; do cat \$i; done")
 	check "much at once: as piece by piece" [ "$a" = "$b" ]
 	run "$K sleep 60 2>>$T/err"

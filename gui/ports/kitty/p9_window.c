@@ -709,6 +709,11 @@ int _glfwPlatformInit(bool *supports_window_occlusion) {
     return true;
 }
 
+GLFWAPI unsigned long glfwGetP9Window(GLFWwindow *handle) {
+    _GLFWwindow *w = (_GLFWwindow*)handle;
+    return w->p9.win ? p9win_id(w->p9.win) : 0;
+}
+
 void _glfwPlatformTerminate(void) {
     glfw_dbus_terminate(&_glfw.p9.dbus);
     removeAllTimers(&_glfw.p9.eventLoopData);

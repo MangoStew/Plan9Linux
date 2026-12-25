@@ -5634,6 +5634,39 @@ injectkey(int r, int mods, int how)
 		keystate(code, 0, -1);
 }
 
+/* Text for w, whether it has the keyboard or not. No bindings. */
+static char*
+typeto(Win *w, char *s)
+{
+	Conn *c;
+	Rune r;
+
+	if(lk.on)
+		return reply("!locked");
+	c = nil;
+	if(w->ext)
+		ext_send("focus %d %d", w->ext->s, extout);
+	else if((c = top(w)) == nil || c->c.screenimage == nil)
+		return reply("!nothing in the window takes keys");
+	while(*s){
+		s += chartorune(&r, s);
+		if(w->ext){
+			ext_send("rune %d 0", r);
+			continue;
+		}
+		putkey(c, Keydown|r);
+		if(c->mods)
+			putkey(c, Keymods + (r & 0xFFFFFF));
+		gfx_keystroke(&c->c, r);
+		putkey(c, Keyup|r);
+	}
+	if(w->ext){
+		extkbd = -1;	/* and back */
+		extfocus();
+	}
+	return reply("");
+}
+
 /* From a backend whose keyboard isn't laid out as ours: base went down and
  * typed r. p9wl gets the whole key; the modifiers it has already. */
 void
@@ -6757,7 +6790,9 @@ core_request(const char *req)
 		w->label = strdup(after(req, s, f[1]));
 		labelled(w);
 		out = reply("");
-	}else if(strcmp(f[0], "exec") == 0 && nf >= 2){
+	}else if(strcmp(f[0], "type") == 0 && nf >= 2)
+		out = typeto(w, after(req, s, f[1]));
+	else if(strcmp(f[0], "exec") == 0 && nf >= 2){
 		/* run a command (default: the terminal) in window N; Go does it */
 		wm_emit("exec %d %s", w->id, after(req, s, f[1]));
 		out = reply("");

@@ -69,6 +69,7 @@ P9win*	p9win_open(int another);	/* 0: the window we are in; 1: a new one */
  * open, a P9resize comes. */
 P9win*	p9win_opensized(void (*sized)(void*, int, int), void *arg);
 void	p9win_close(P9win*);
+int	p9win_id(P9win*);	/* N of /wm/win/N; 0: not known */
 int	p9win_fd(P9win*);	/* readable when there are events */
 int	p9win_event(P9win*, P9event*);	/* 1, or 0: none now */
 

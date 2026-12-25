@@ -12,7 +12,7 @@ unset WAYLAND_DISPLAY DISPLAY
 export NAMESPACE=$T/ns P9SRV=$T/srv XDG_CONFIG_HOME=$T/cfg XDG_RUNTIME_DIR=$T/run XDG_CACHE_HOME=$T/cache T
 printf 'shell /bin/sh\nshell_integration disabled\nconfirm_os_window_close 0\n' >"$T/cfg/kitty/kitty.conf"
 export ENV= PS1='$ ' SHELL=/bin/sh
-for f in p9wm p9wl p9; do ln -s "$PWD/bin/$f" "$T/bin/"; done
+for f in p9wm p9wl p9 p9msg; do ln -s "$PWD/bin/$f" "$T/bin/"; done
 if [ -n "$P9WL_ASAN" ]; then
 	rm "$T/bin/p9wl"
 	P9WL_CFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" gui/p9wl/build.sh "$T/bin/p9wl" || exit 1
@@ -75,6 +75,11 @@ check "the new one has focus"      test "$(cur)" = 2
 sleep 0.5
 typ 'echo two >$T/out3'
 check "and the keys"               waitfor "grep -qx two $T/out3"
+p9msg -w win/1/type 'echo typed >$T/out3b
+'; p9msg key 'echo after >$T/out3c
+'
+check "win/1/type: not the current one" waitfor "grep -qx typed $T/out3b"
+check "the current one still has the keys" waitfor "grep -qx after $T/out3c"
 key 0x6A $SUPER
 check "super-j: focus moves"       waitfor "[ \$(cur) = 1 ]"
 sleep 0.2

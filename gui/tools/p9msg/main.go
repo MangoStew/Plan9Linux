@@ -76,7 +76,11 @@ func main() {
 		return
 	}
 	if *read == "" && *follow == "" {
-		if err := w.Write(*write, strings.Join(flag.Args(), " ")); err != nil && flag.Arg(0) != "quit" { // it hangs up on us
+		text := strings.Join(flag.Args(), " ")
+		if *write == "ctl" && flag.Arg(0) == "key" {
+			text += "\n" // ctl takes one off, as echo's
+		}
+		if err := w.Write(*write, text); err != nil && flag.Arg(0) != "quit" { // it hangs up on us
 			log.Fatal(err)
 		}
 		return

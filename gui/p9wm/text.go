@@ -20,7 +20,8 @@ import (
 // A window's text belongs to the terminal in it. 9term gives out its own on
 // a socket (its " and "" commands use it), and what a program would write to
 // Plan 9's /dev/cons goes to the terminal's tty. So these work in the windows
-// p9wm started a program in, and with text only in a 9term.
+// p9wm started a program in, and with text only in a 9term, or a kitty that
+// listens where kittyText looks.
 
 var errNoText = errors.New("window has no text")
 
@@ -88,7 +89,7 @@ func windowText(id int) (string, error) {
 		b, err := io.ReadAll(io.LimitReader(c, 64<<20))
 		return string(b), err
 	}
-	return "", errNoText
+	return kittyText(id)
 }
 
 // windowTTY opens the terminal in window id for writing.

@@ -65,6 +65,18 @@ if ! grep -q glfwRequestWaylandFrameEvent kitty/state.c; then
 	swap kitty/glfw.c '        temp_window = glfwCreateWindow(640, 480, "temp", NULL, common_context, NULL);' '        if (!glfwRequestWaylandFrameEvent) temp_window = glfwCreateWindow(640, 480, "temp", NULL, common_context, NULL);'
 	swap kitty/glfw.c '        if (temp_window == NULL) glfw_failure;' '        if (temp_window == NULL && !glfwRequestWaylandFrameEvent) glfw_failure;'
 fi
+# "kitten @ ls" says which window of p9wm each is: p9wm gives out their text (/wm/win/N/text)
+if ! grep -q glfwGetP9Window kitty/glfw.c; then
+	after kitty/glfw-wrapper.h '#define glfwGetX11Window glfwGetX11Window_impl' '
+typedef unsigned long (*glfwGetP9Window_func)(GLFWwindow*);
+GFW_EXTERN glfwGetP9Window_func glfwGetP9Window_impl;
+#define glfwGetP9Window glfwGetP9Window_impl'
+	after kitty/glfw-wrapper.c '    if (glfwGetX11Window_impl == NULL) dlerror(); // clear error indicator' '
+    *(void **) (&glfwGetP9Window_impl) = dlsym(handle, "glfwGetP9Window");
+    if (glfwGetP9Window_impl == NULL) dlerror(); // clear error indicator'
+	swap kitty/glfw.c '    if (!glfwGetX11Window) { PyErr_SetString(PyExc_RuntimeError, "Failed to load glfwGetX11Window"); return NULL; }' '    if (glfwGetP9Window) return PyLong_FromUnsignedLong(glfwGetP9Window(w->handle));
+    if (!glfwGetX11Window) { PyErr_SetString(PyExc_RuntimeError, "Failed to load glfwGetX11Window"); return NULL; }'
+fi
 # One thread takes keys, reads what programs print, and draws. It read all that a program had printed, up to 1 MB and
 # a second or half of it on a slow machine, before it did the rest. Now a window has a few ms of each turn.
 if ! grep -q PARSE_SLICE kitty/vt-parser.c; then

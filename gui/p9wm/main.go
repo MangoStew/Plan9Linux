@@ -44,6 +44,7 @@
 //	                      super-escape; again: once more) | keys 0
 //	               or rio(4)'s: resize -dx 300, top -id 3, new -cd /tmp cmd, ...
 //	win/N/label    the window's label
+//	win/N/type     write: type into it, whichever window is current
 //	win/N/wdir     its directory: as written, else its first program's
 //	wsys/N/        rio's name for that: the files as window N's program has them
 //	panel/         bars, wallpapers, launchers: what isn't a window: panel.go
@@ -472,7 +473,11 @@ func readCtl() (string, error) {
 }
 
 func writeCtl(msg string) error {
-	msg = strings.TrimRight(msg, "\n")
+	if strings.HasPrefix(msg, "key ") { // echo's newline goes, one of the text's own is Return
+		msg = strings.TrimSuffix(msg, "\n")
+	} else {
+		msg = strings.TrimRight(msg, "\n")
+	}
 	if msg == "new" || strings.HasPrefix(msg, "new ") {
 		return newWindow(msg)
 	}
@@ -580,7 +585,7 @@ func winDir(id int) *srv9p.StaticDir {
 	if d := winDirs[id]; d != nil {
 		return d
 	}
-	d := srv9p.NewDir(strconv.Itoa(id), 0555, winFiles(id, "ctl", wctl(id))...)
+	d := srv9p.NewDir(strconv.Itoa(id), 0555, append(winFiles(id, "ctl", wctl(id)), typeFile(id))...)
 	winDirs[id] = d
 	return d
 }

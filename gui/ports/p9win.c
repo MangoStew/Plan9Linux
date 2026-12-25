@@ -640,6 +640,18 @@ mksock(P9win *w, int fd)
 	return ok ? 0 : -1;
 }
 
+int
+p9win_id(P9win *w)
+{
+	char *s;
+
+	if(w->id == 0 && (s = get(w->dir, "winid")) != NULL){	/* the one we were started in */
+		w->id = atoi(s);
+		free(s);
+	}
+	return w->id;
+}
+
 /* Send p9wm a message, with nfd descriptors. */
 static int
 tell(int sock, const char *b, size_t n, const int *fd, int nfd)
