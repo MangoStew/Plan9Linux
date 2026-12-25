@@ -1578,7 +1578,7 @@ clicks pass each time but that one. There is nothing to compare it with yet: the
   =win/N/text= has a kitty's text, by its remote control; kitty needs our patch, and to be started as warren does.
 - The next one typed letter by letter, and a space by itself was lost. Mended too.
 
-** Ten seconds instead of ninety (2026-12-25; headless, not on a real screen yet)
+** Ten seconds instead of ninety (2026-12-25; headless)
 
 In the run above half the time was tools: pictures of 3 MB over the network, =sleep= for want of knowing when a command
 is done, many small messages. Now =p9msg run COMMAND= (terminal, keys, end, output, status), =p9msg wait=, =p9msg shot=
@@ -1601,3 +1601,22 @@ median; all runs were right:
 - kitty's shell integration tells the end of a command and its status. Our build had it off (no-rc); on, bash lost /etc/bashrc,
   which kitty doesn't know: patch.sh adds it, and leaves out its cursor, title and sudo. Its last output is wrong if a command wrote nothing or no line end:
   it is then an earlier one's. =wmsrv.LastOutput= mends that.
+
+** Harder jobs, on the slow machine's real screen (2026-12-25)
+
+Five fresh Sonnet agents, one after another, by =p9msg= over ssh, with SKILL.md. All 17 checks passed (one run; a
+rehearsal headless before it: 15 of 16, the 16th was a fault of the check).
+
+| job | seconds | calls |
+|---|---|---|
+| write a program that sums up a log with damaged lines, and try it | 27 | 6 |
+| a panel: a minute of processor load, memory; a click opens top | 110 | 15 |
+| find the terminal with an error, mend four faults, read a code from a picture and type it elsewhere | 25 | 7 |
+| workspace 4: three terminals, and a picture of one of them | 38 | 7 |
+| workspace 5 the same: the next agent, with the script that one left | 35 | 6 |
+
+- The first job took 157 s in the first rehearsal: a program has room for some 85 keys it hasn't read, and what
+  =p9msg run= typed beyond that was lost. Typing waits for room now, and =run= pastes (=win/N/paste=).
+- =p9msg shot -in N= is one window, whatever covers it; =-r= a part. The code was only to be had so, and one picture was enough.
+- Half of the panel's time was the agent's own tests: 12 s of load, 20 s of measuring.
+- Open: a command that never ends (top, tail -f) wants =p9msg run= not to wait; agents used =-t 3=.
