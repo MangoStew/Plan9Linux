@@ -521,8 +521,8 @@ local function term()
 	if warren.term then return warren.term end
 	local c = warren.colors
 	local bg, fg = c.bg:gsub("^#", ""):sub(1, 6), c.fg:gsub("^#", ""):sub(1, 6)
-	local o = string.format("-1 --instance-group p9wm-%d-%s-%s --listen-on \"unix:$P9SRV/kitty-%d-%s-%s\" -o allow_remote_control=socket-only -o background_opacity=0.82 -o background=#%s -o foreground=#%s",
-		pid, bg, fg, pid, bg, fg, bg, fg)	-- listens for /wm/win/N/text
+	local o = string.format("-1 --instance-group p9wm-%d-%s-%s --listen-on \"unix:$P9SRV/kitty-%d-%s-%s\" -o allow_remote_control=socket-only -o \"shell_integration=enabled no-cursor no-title no-sudo\" -o background_opacity=0.82 -o background=#%s -o foreground=#%s",
+		pid, bg, fg, pid, bg, fg, bg, fg)	-- listens for /wm/win/N/text; the shell marks its prompts for win/N/cmd
 	return "sh -c 'command -v kitty >/dev/null && exec kitty " .. o .. " \"$@\"; exec 9term \"$@\"' kitty"	-- and a command after it
 end
 

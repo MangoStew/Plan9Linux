@@ -92,6 +92,7 @@ Claude account. =betterfs= is =/wm= again, changed for them. Needs p9mountd, and
 ./dev.sh ./build.sh && ./dev.sh go build -o bin/ ./experiments/agenttest/betterfs
 P9D=... AGENT_PROFILE=... MODEL=haiku experiments/agenttest/run.py -all OUT 2 5
 experiments/agenttest/sum.py OUT	# without OUT: the runs of 2026-12-25
+KITTY=... experiments/agenttest/tasks.py -all OUT 3 5	# how long a job takes, and scripts for the next agent: tasks.jsonl
 #+end_src
 
 =AGENT_PROFILE= is a Guix profile with bash, coreutils, grep, sed, gawk, findutils and util-linux: all the agents have.

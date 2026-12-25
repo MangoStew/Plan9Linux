@@ -9,7 +9,7 @@ import (
 )
 
 func TestTopics(t *testing.T) {
-	for _, a := range []string{"-mh", "-rh", "-fh", "-wh", "do -h", "-r -h", "-w --help"} {
+	for _, a := range []string{"-mh", "-rh", "-fh", "-wh", "do -h", "-r -h", "-w --help", "run -h", "wait -h", "shot --help", "script -h"} {
 		if topic(strings.Fields(a)) == "" {
 			t.Errorf("%s: no help", a)
 		}

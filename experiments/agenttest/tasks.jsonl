@@ -1,0 +1,19 @@
+{"version": "before", "name": "type-1", "secs": 21.9, "api": 14.5, "calls": 6, "out": 1232, "usd": 0.03, "ok": true, "why": ""}
+{"version": "before", "name": "type-2", "secs": 19.7, "api": 12.7, "calls": 6, "out": 1118, "usd": 0.029, "ok": true, "why": ""}
+{"version": "before", "name": "type-3", "secs": 19.6, "api": 12.7, "calls": 6, "out": 1121, "usd": 0.029, "ok": true, "why": ""}
+{"version": "before", "name": "type-4", "secs": 24.4, "api": 15.0, "calls": 6, "out": 1526, "usd": 0.033, "ok": true, "why": ""}
+{"version": "before", "name": "type-5", "secs": 21.7, "api": 15.5, "calls": 6, "out": 1418, "usd": 0.031, "ok": true, "why": ""}
+{"version": "new", "name": "type-1", "secs": 9.5, "api": 8.3, "calls": 5, "out": 678, "usd": 0.025, "ok": true, "why": ""}
+{"version": "new", "name": "type-2", "secs": 13.5, "api": 12.2, "calls": 5, "out": 745, "usd": 0.029, "ok": true, "why": ""}
+{"version": "new", "name": "type-3", "secs": 10.1, "api": 8.8, "calls": 5, "out": 646, "usd": 0.025, "ok": true, "why": ""}
+{"version": "new", "name": "type-4", "secs": 11.0, "api": 9.8, "calls": 5, "out": 780, "usd": 0.027, "ok": true, "why": ""}
+{"version": "new", "name": "type-5", "secs": 8.8, "api": 7.6, "calls": 4, "out": 640, "usd": 0.022, "ok": true, "why": ""}
+{"version": "new", "name": "desk-first-1", "secs": 14.0, "api": 12.5, "calls": 6, "out": 1156, "usd": 0.036, "ok": true, "why": "", "scripts": ["care"]}
+{"version": "new", "name": "desk-first-2", "secs": 12.8, "api": 11.2, "calls": 5, "out": 986, "usd": 0.039, "ok": true, "why": "", "scripts": ["upkeep"]}
+{"version": "new", "name": "desk-first-3", "secs": 12.4, "api": 11.1, "calls": 5, "out": 974, "usd": 0.029, "ok": true, "why": "", "scripts": ["care"]}
+{"version": "new", "name": "desk-next-1", "secs": 9.7, "api": 8.3, "calls": 5, "out": 601, "usd": 0.022, "ok": true, "why": "", "scripts": ["care"]}
+{"version": "new", "name": "desk-next-2", "secs": 10.4, "api": 8.9, "calls": 4, "out": 631, "usd": 0.027, "ok": true, "why": "", "scripts": ["upkeep"]}
+{"version": "new", "name": "desk-next-3", "secs": 11.9, "api": 10.6, "calls": 6, "out": 685, "usd": 0.025, "ok": true, "why": "", "scripts": ["care"]}
+{"version": "new", "name": "desk-alone-1", "secs": 13.5, "api": 11.9, "calls": 5, "out": 1051, "usd": 0.044, "ok": true, "why": "", "scripts": ["care"]}
+{"version": "new", "name": "desk-alone-2", "secs": 14.3, "api": 12.9, "calls": 6, "out": 1202, "usd": 0.05, "ok": true, "why": "", "scripts": ["upkeep"]}
+{"version": "new", "name": "desk-alone-3", "secs": 13.9, "api": 12.5, "calls": 5, "out": 971, "usd": 0.028, "ok": true, "why": "", "scripts": ["upkeep"]}

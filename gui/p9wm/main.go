@@ -45,6 +45,8 @@
 //	               or rio(4)'s: resize -dx 300, top -id 3, new -cd /tmp cmd, ...
 //	win/N/label    the window's label
 //	win/N/type     write: type into it, whichever window is current
+//	win/N/cmd      its shell's last command, as JSON: prompt (is it done),
+//	               status, cmd, output. A kitty's, as win/N/text: kitty.go
 //	win/N/wdir     its directory: as written, else its first program's
 //	wsys/N/        rio's name for that: the files as window N's program has them
 //	panel/         bars, wallpapers, launchers: what isn't a window: panel.go
@@ -52,6 +54,7 @@
 //	win/N/{mouse,cons,text,consctl,kbd,cursor,winname,window,shm,draw}
 //	               the window's devices, see files.go
 //	screen         the whole screen as a Plan 9 image(6)
+//	screen.jpg, screen.png  the same for everyone else
 //	NAME/          the tree of another program, that serves it on the
 //	               socket wm/NAME in the srv directory: services.go;
 //	               settings/, notify/ and session/ are p9session
@@ -423,6 +426,10 @@ func serve(path string) {
 			Get: func() (string, error) { return wm.Request("status") }},
 		&srv9p.TextFile{Name: "screen", Perm: 0400,
 			Get: func() (string, error) { return readImage(0) }},
+		&srv9p.TextFile{Name: "screen.jpg", Perm: 0400,
+			Get: func() (string, error) { return picture("jpg") }},
+		&srv9p.TextFile{Name: "screen.png", Perm: 0400,
+			Get: func() (string, error) { return picture("png") }},
 		&winsDir{path: srv9p.NewPath()},
 		&wsysDir{winsDir{path: srv9p.NewPath()}},
 		newPanelsDir(),
@@ -585,7 +592,8 @@ func winDir(id int) *srv9p.StaticDir {
 	if d := winDirs[id]; d != nil {
 		return d
 	}
-	d := srv9p.NewDir(strconv.Itoa(id), 0555, append(winFiles(id, "ctl", wctl(id)), typeFile(id))...)
+	d := srv9p.NewDir(strconv.Itoa(id), 0555, append(winFiles(id, "ctl", wctl(id)), typeFile(id),
+		&srv9p.TextFile{Name: "cmd", Perm: 0400, Get: func() (string, error) { return lastCommand(id) }})...)
 	winDirs[id] = d
 	return d
 }

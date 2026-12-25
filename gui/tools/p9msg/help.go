@@ -14,6 +14,51 @@ func topic(args []string) string {
 }
 
 var topics = map[string]string{
+	"runh": `usage: p9msg run [-in N] [-t SECONDS] COMMAND...
+
+Open a terminal on the screen, type COMMAND and Return into it as from the
+keyboard, where the user sees it, wait until it is done and print its output.
+The keys go to that window whatever has the focus, and are checked to be there.
+The exit status is the command's; the terminal stays open.
+  -in N        type into window N, a terminal at its prompt, not a new one
+  -t SECONDS   how long to wait, 30 if not given. Then p9msg fails with
+               status 124, and the command still runs
+
+  p9msg run 'uname -r | tee ~/kernel'
+  p9msg run -in 14 make
+
+It says which window it was: read all of it with p9msg -r win/N/text. It works in
+the kitty that warren starts, with bash, zsh or fish.
+`,
+	"scripth": `usage: p9msg script
+       p9msg script NAME [ARG...]
+
+List the scripts in ~/.config/p9wm/scripts, or run one.
+
+To add one, put a file there. Its name is the command; the first comment in it
+says how to call it and what it does, and is what the list shows. NAME.lua is
+run by p9ui, in Lua 5.1, and ends with quit() (p9ui -lib); anything else must
+be executable and start with #!/bin/sh or the like.
+
+  #!/bin/sh
+  # check DIR: run make test there in a new terminal; its output and status
+  exec p9msg run "cd '$1' && make test"
+
+A script can call others: p9msg script NAME.
+`,
+	"waith": `usage: p9msg wait [-t SECONDS] FILE REGEXP
+
+Read a file of p9wm's tree until a line of it matches REGEXP; print that line.
+After SECONDS, 10 if not given, print what the file has, and fail.
+
+  p9msg wait win/14/text 'tests? passed'
+  p9msg wait win/14/label vim
+  p9msg wait status '"layout":"master"'
+`,
+	"shoth": `usage: p9msg shot FILE.jpg | FILE.png
+
+Save a picture of the screen. The JPEG is a tenth of the PNG or less.
+`,
 	"-mh": `usage: p9msg MESSAGE...
 
 Messages for p9wm:
@@ -63,6 +108,8 @@ Print a file of p9wm's tree:
   ctl                      the screen's size and the current window
   win/N/ctl, win/N/label, win/N/wdir, win/N/text
                            a window's place, name, directory and text
+  win/N/cmd                its shell's last command: done or not, status, output
+  screen.jpg, screen.png   the screen (p9msg shot)
   settings/colors, settings/wallpaper
   notify/log               the last notifications
   session/programs, session/state, session/idle

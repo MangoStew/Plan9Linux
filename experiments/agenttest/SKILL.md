@@ -1,6 +1,6 @@
 ---
 name: p9wm
-description: Change or extend the p9wm desktop - keys, window rules, layouts, panels - in Lua, and check that it works.
+description: Drive, change or extend the p9wm desktop - run commands in terminals, type, read windows; keys, window rules, layouts, panels in Lua; and keep what works as scripts for next time.
 ---
 
 # p9wm
@@ -10,7 +10,36 @@ Two kinds of Lua files, in `~/.config/p9wm/`:
 - `init.lua`: the policy (keys, layouts, rules). Lua 5.4 inside p9wm. It extends `warren`, the window manager.
 - any other `.lua`: a panel or window, a program of its own, run by `p9ui FILE`. Lua 5.1.
 
-## The loop
+## First: is it done already?
+
+`p9msg script` lists scripts that you or others wrote here before, with what each does; `p9msg script NAME ARGS` runs
+one. Use one that fits, rather than do it by hand.
+
+## Do things on the desktop
+
+One command each; no `sleep`, no polling, few pictures:
+
+| | |
+|---|---|
+| `p9msg run 'uname -r'` | opens a terminal, types it, waits for the end, prints the output; its exit status too. `-in N`: in window N |
+| `p9msg wait win/N/text 'REGEXP'` | until window N shows that; also `win/N/label`, `status`. `-t SECONDS` |
+| `p9msg -w win/N/type 'TEXT'`, `p9msg -r win/N/text` | type into window N, read it. A line break is Return |
+| `p9msg shot /tmp/a.jpg` | the screen, when the look of it matters |
+| `p9msg do terminal`, `p9msg do -h` | what warren does; `p9msg -h` has the rest |
+
+## Leave a script behind
+
+If a job took several commands and may come again, make them one script before you finish:
+
+1. Write `~/.config/p9wm/scripts/NAME`: `#!/bin/sh`, then a comment `# NAME ARGS: what it does`, then `set -e` and the
+   commands, chained; or `NAME.lua` for p9ui. What will differ next time is an argument. It may call other scripts.
+2. `chmod +x` it, and do the job, or a harmless one like it, with `p9msg script NAME ARGS`. Keep it only if that works.
+3. If one there nearly does it, or is wrong, mend that one: no second.
+
+Not for: what one command does already, passwords or other secrets, and deleting things or sending them away without
+asking. Say in your answer which script you added or changed.
+
+## Change the desktop: the loop
 
 1. Edit the file.
 2. `p9check new new key:super-t shot:/tmp/a.png` tries it on a private screen of 1200x800: it opens windows, presses

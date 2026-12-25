@@ -40,7 +40,7 @@ t() { eval "$1"; }
 check() { d=$1; shift; if out=$("$@" 2>&1); then pass=$((pass+1)); echo "PASS $d"; else fail=$((fail+1)); echo "FAIL $d: $out"; fi; }
 px() { $W read screen | tail -c +$((61 + 4*($2*800+$1))) | head -c 3 | od -An -tx1 | tr -d ' \n'; }
 wins() { $W ls win | wc -l; }
-unset DISPLAY
+unset DISPLAY HISTFILE	# what is typed here is not for your history
 [ $1 != kittygpu ] || export P9WM_GPU=on	# frames then stay in GPU memory
 export WAYLAND_DISPLAY=none	# not on the desktop this runs in
 export L=$T/out
@@ -200,7 +200,7 @@ kitty|kittygpu)
 		echo delete | $W write win/$N/ctl; gone
 	fi
 	# what is in a window, and typing into one that isn't current: win/N/text and win/N/type
-	run "$K --listen-on unix:$P9SRV/kitty-test -o allow_remote_control=socket-only sh 2>>$T/err"
+	run "$K --listen-on unix:$P9SRV/kitty-test -o allow_remote_control=socket-only -o 'shell_integration=enabled no-cursor no-title no-sudo' bash 2>>$T/err"
 	text() { waitfor "p9msg -r win/$1/text | grep -qx '$2'"; }
 	sleep 1; p9msg -w win/$N/type 'echo one$((40+2))
 '
@@ -219,6 +219,26 @@ kitty|kittygpu)
 '
 	check "key: too"                  text $M d
 	check "each has its own text"     t "! p9msg -r win/$M/text | grep -q two42 && ! p9msg -r win/$N/text | grep -q three42"
+	# a command from a script: its output, its status, its end
+	r=$(p9msg run -in $N 'echo r$((40+2)); (exit 3)' 2>$T/runerr); check "run: output and status" [ "$? $r" = "3 r42" ]
+	check "run: which window"         grep -qx "\[window $N\]" $T/runerr
+	for i in 1 2 3 4 5 6 7 8; do p9msg run -in $N "sleep 0.$i; echo same" 2>/dev/null; p9msg run -in $N 'echo same' 2>/dev/null; done >$T/same
+	check "run: the same one again, slow and fast" [ "$(sort $T/same | uniq -c | tr -s ' ')" = " 16 same" ]
+	check "run: without output"       [ -z "$(p9msg run -in $N true 2>/dev/null)" ]
+	check "run: no line end"          [ "$(p9msg run -in $N 'printf nonl' 2>/dev/null)" = nonl ]
+	check "run: many lines"           [ "$(p9msg run -in $N seq 300 2>/dev/null | cksum)" = "$(seq 300 | cksum)" ]
+	check "run: where it was"         [ "$(p9msg run -in $N 'cd /; pwd' 2>/dev/null)" = / ]
+	p9msg run -in $N -t 0.5 'sleep 2; echo end$((40+2))' >/dev/null 2>&1; check "run: too long" [ $? = 124 ]
+	check "wait: for a line"          [ "$(p9msg wait win/$N/text '^end4')" = end42 ]
+	p9msg wait -t 0.3 win/$N/text nosuch >/dev/null 2>&1; check "wait: in vain" [ $? = 124 ]
+	cat >>$T/init.lua <<-X
+		wm.on("do", function() wm.new(100, 100, 700, 500, [[env HOME=$T/home XDG_CONFIG_HOME=$T/home $K --listen-on unix:$P9SRV/kitty-new -o allow_remote_control=socket-only -o 'shell_integration=enabled no-cursor no-title no-sudo' bash]]) end)
+	X
+	p9msg reload; sleep 0.5
+	check "run: in a new terminal"    [ "$(p9msg run 'echo n$((40+2))' 2>/dev/null)" = n42 ]
+	p9msg shot $T/s.jpg; p9msg shot $T/s.png
+	check "shot: a JPEG and a PNG"    [ "$(head -c 3 $T/s.jpg | od -An -tx1) $(head -c 4 $T/s.png | od -An -tx1)" = " ff d8 ff  89 50 4e 47" ]
+	echo delete | $W write win/$($W ls win | sort -n | tail -1)/ctl
 	echo delete | $W write win/$M/ctl; echo delete | $W write win/$N/ctl; gone
 	# kitty reads a few ms of it at a time (patch.sh): no letter or escape sequence may break
 	awk 'BEGIN { for(i = 0; i < 12000; i++) printf "\033[%dm\033]2;t%d\033\\%d é→日本 \033[1;38;2;%d;99;200mx\033[0m%s\r\n", 31+i%7, i, i, i%256, substr("abcdefghijklmnopqrstuvwxyz", 1, i%27) }' >$T/much

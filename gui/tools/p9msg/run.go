@@ -1,0 +1,193 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"plan9linux/gui/wmsrv"
+)
+
+// What scripts and agents would else do with several messages and sleeps.
+var tasks = map[string]func(*wmsrv.WM, []string){"run": run, "wait": wait, "shot": shot}
+
+const (
+	poll    = 25 * time.Millisecond
+	late    = 124 // as timeout(1)
+	started = 10 * time.Second
+)
+
+// until calls f until it is true or d is over. It asks less often in time.
+func until(d time.Duration, f func() bool) bool {
+	end, p := time.Now().Add(d), poll
+	for !f() {
+		if time.Now().After(end) {
+			return false
+		}
+		time.Sleep(p)
+		p = min(p*5/4, 10*poll)
+	}
+	return true
+}
+
+// taskFlags are those of a task, and what comes after them, least words or more.
+func taskFlags(name string, def float64, args []string, least int, more func(*flag.FlagSet)) (time.Duration, []string) {
+	fs := flag.NewFlagSet(name, flag.ExitOnError)
+	fs.Usage = func() { fmt.Fprint(os.Stderr, topics[name+"h"]) }
+	t := fs.Float64("t", def, "")
+	if more != nil {
+		more(fs)
+	}
+	fs.Parse(args)
+	if fs.NArg() < least {
+		fs.Usage()
+		os.Exit(2)
+	}
+	return time.Duration(*t * float64(time.Second)), fs.Args()
+}
+
+func run(w *wmsrv.WM, args []string) {
+	id := ""
+	d, args := taskFlags("run", 30, args, 1, func(fs *flag.FlagSet) { fs.StringVar(&id, "in", "", "") })
+	cmd := strings.TrimRight(strings.Join(args, " "), "\n")
+	if id == "" {
+		id = terminal(w)
+	}
+	file := "win/" + id + "/"
+	var c wmsrv.Command
+	var err error
+	if !until(started, func() bool { c, err = last(w, id); return err == nil && c.Prompt }) {
+		if err != nil {
+			log.Fatalf("window %s: %v; nothing typed (p9msg run -h)", id, err)
+		}
+		log.Fatalf("window %s: still busy with %q; nothing typed", id, c.Cmd)
+	}
+	// The shell is at its prompt before Return and still just after it. So the
+	// command counts as begun when it was seen to run, or when the line typed
+	// is no longer the last one.
+	before := c.Cmd
+	ends := func() bool {
+		s, _ := w.Read(file + "text")
+		return strings.HasSuffix(strings.TrimRight(s, " \n"), strings.TrimRight(cmd, " "))
+	}
+	if err := w.Write(file+"type", cmd); err != nil {
+		log.Fatal(err)
+	}
+	shown := until(time.Second, ends)
+	if err := w.Write(file+"type", "\n"); err != nil {
+		log.Fatal(err)
+	}
+	typed, begun := time.Now(), false
+	done := until(d, func() bool {
+		if c, err = last(w, id); err != nil {
+			return true // the window is gone: exit
+		}
+		begun = begun || !c.Prompt || c.Cmd != before || shown && !ends() || !shown && time.Since(typed) > time.Second
+		if begun && c.Prompt {
+			c, err = last(w, id) // what it had was perhaps from before
+			return err != nil || c.Prompt
+		}
+		return false
+	})
+	fmt.Fprintf(os.Stderr, "[window %s]\n", id)
+	if err != nil {
+		log.Fatalf("window %s: %v", id, err)
+	}
+	fmt.Print(c.Output)
+	if !done {
+		log.Printf("still running after %v; p9msg -r win/%s/cmd", d, id)
+		os.Exit(late)
+	}
+	os.Exit(c.Status)
+}
+
+func last(w *wmsrv.WM, id string) (c wmsrv.Command, err error) {
+	s, err := w.Read("win/" + id + "/cmd")
+	if err == nil {
+		err = json.Unmarshal([]byte(s), &c)
+	}
+	return c, err
+}
+
+// terminal has the window manager open one, and is its window.
+func terminal(w *wmsrv.WM) string {
+	old := map[string]bool{}
+	names, err := dir(w, "win")
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, n := range names {
+		old[n] = true
+	}
+	if err := w.Ctl("do terminal"); err != nil {
+		log.Fatal(err)
+	}
+	id := ""
+	if !until(started, func() bool {
+		names, _ := dir(w, "win")
+		for _, n := range names {
+			if !old[n] {
+				id = n
+			}
+		}
+		return id != ""
+	}) {
+		log.Fatal("no new terminal came")
+	}
+	return id
+}
+
+func wait(w *wmsrv.WM, args []string) {
+	d, args := taskFlags("wait", 10, args, 2, nil)
+	re, err := regexp.Compile("(?m)^.*(?:" + strings.Join(args[1:], " ") + ").*$")
+	if err != nil {
+		log.Fatal(err)
+	}
+	// follow is for these: a read would wait for ever, whatever SECONDS is
+	if f := args[0]; f == "event" || f == "lockstate" || strings.HasSuffix(f, "/event") {
+		log.Fatalf("%s never ends: p9msg -f %s", f, f)
+	}
+	s, line := "", ""
+	if !until(d, func() bool {
+		s, err = w.Read(args[0])
+		if err != nil {
+			return false // the window comes later
+		}
+		line = re.FindString(s)
+		return re.MatchString(s)
+	}) {
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Print(s)
+		log.Printf("%s: no such line after %v", args[0], d)
+		os.Exit(late)
+	}
+	fmt.Println(line)
+}
+
+func shot(w *wmsrv.WM, args []string) {
+	if len(args) != 1 {
+		fmt.Fprint(os.Stderr, topics["shoth"])
+		os.Exit(2)
+	}
+	name := "screen.jpg"
+	switch {
+	case strings.HasSuffix(args[0], ".png"):
+		name = "screen.png"
+	case !strings.HasSuffix(args[0], ".jpg") && !strings.HasSuffix(args[0], ".jpeg"):
+		log.Fatalf("%s: neither .jpg nor .png", args[0])
+	}
+	s, err := w.Read(name)
+	if err == nil {
+		err = os.WriteFile(args[0], []byte(s), 0600)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+}

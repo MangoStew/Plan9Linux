@@ -70,7 +70,13 @@ def clean(T):
     for d in ('k/c', 'k/s', 'k'):
         if os.path.isdir(f'{T}/{d}'):
             os.rmdir(f'{T}/{d}')
-    shutil.rmtree(T)
+    for i in range(20):  # a shell that ends still writes its history
+        try:
+            return shutil.rmtree(T)
+        except OSError:
+            if i == 19:
+                raise
+            time.sleep(.1)
 
 
 def inside(arm, T, srv, H):

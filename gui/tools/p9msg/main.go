@@ -5,6 +5,10 @@
 //	p9msg -f FILE		the same, as it comes, for ever: event
 //	p9msg -l DIR		list a directory, a name a line: win
 //	p9msg -w FILE TEXT...	write to a file: settings/colors accent=5891d5
+//	p9msg run COMMAND...	in a new terminal, and print what it answers: run.go
+//	p9msg wait FILE REGEXP	until a line of the file matches
+//	p9msg shot FILE.jpg	a picture of the screen
+//	p9msg script [NAME ...]	run a script of the user's or an agent's; list them
 //
 // It uses the full tree, $P9SRV/wsys.
 package main
@@ -25,6 +29,7 @@ import (
 
 const help = `usage: p9msg MESSAGE...
        p9msg -r FILE | -f FILE | -l DIR | -w FILE TEXT...
+       p9msg run COMMAND... | wait FILE REGEXP | shot FILE.jpg | script [NAME ARGS]
 
 Talk to the running p9wm by its files; without a flag, write MESSAGE to ctl.
 More about each:
@@ -34,6 +39,10 @@ More about each:
   p9msg -rh      files to read
   p9msg -fh      files to follow
   p9msg -wh      files to write
+  p9msg run -h   type a command into a terminal, and print its output
+  p9msg wait -h  wait until a file has some text
+  p9msg shot -h  a picture of the screen
+  p9msg script   the scripts there are; script -h: how to add one
 
 For example:
 
@@ -42,6 +51,7 @@ For example:
   p9msg -f event
   p9msg -l win
   p9msg -w settings/colors accent=5891d5
+  p9msg run uname -r
 `
 
 func main() {
@@ -61,9 +71,17 @@ func main() {
 	if (*read+*follow+*list == "") == (flag.NArg() == 0) {
 		usage.Fail(help)
 	}
+	if flag.Arg(0) == "script" && *read+*follow+*list == "" && *write == "ctl" {
+		script(flag.Args()[1:]) // without p9wm too
+		return
+	}
 	w, err := wmsrv.Dial(nil)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if t := tasks[flag.Arg(0)]; t != nil && *read+*follow+*list == "" && *write == "ctl" {
+		t(w, flag.Args()[1:])
+		return
 	}
 	if *list != "" {
 		names, err := dir(w, *list)

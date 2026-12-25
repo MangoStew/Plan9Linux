@@ -361,6 +361,11 @@ events from then on; reads block.
 
 | =p9msg key 'ls -l'= | types into the current window; a line break in the text is Return |
 | =p9msg -w win/3/type TEXT= | types into window 3, whichever is current |
+| =p9msg run 'uname -r'= | opens a terminal, types that, waits until it is done, prints its output; its exit status (=run -h=) |
+| =p9msg wait win/3/text REGEXP= | until a line there matches |
+| =p9msg shot FILE.jpg= | the screen |
+| =p9msg script=, =p9msg script NAME= | lists, runs the scripts in =~/.config/p9wm/scripts= (=script -h=) |
+| =p9msg -r win/3/cmd= | JSON: is the shell at its prompt, the last command, its status and output |
 | =p9msg -r win/3/text= | what is in it: a 9term, or a kitty that warren started (or one with =--listen-on unix:$P9SRV/kitty-NAME -o allow_remote_control=socket-only=) |
 
 * warren's keys
