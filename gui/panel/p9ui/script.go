@@ -158,8 +158,8 @@ func (h *host) server(name string) (*client9p.Fid, error) {
 	if err == nil {
 		return f, nil
 	}
-	if _, e := h.desk.Read("ui"); e == nil { // it is there, and says no
-		return nil, err
+	if _, e := h.desk.Read("ui"); e == nil { // it is there, maybe only since: another script started it
+		return h.desk.Open("ui/"+name, proto.ORDWR)
 	}
 	self, err := os.Executable()
 	if err != nil {
