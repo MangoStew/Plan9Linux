@@ -3,7 +3,7 @@
 package main
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"plan9linux/gui/wmsrv"
@@ -31,9 +32,34 @@ type kittyWindow struct {
 	Status   int    `json:"last_cmd_exit_status"`
 }
 
+var (
+	kittyMu   sync.Mutex
+	lastKitty struct { // whom findKitty found last: to list all windows takes kitty longer
+		id, window int
+		sock       string
+	}
+)
+
 // findKitty is the socket and the kitty window that p9wm's window id shows.
 func findKitty(id int) (sock string, w kittyWindow, err error) {
+	kittyMu.Lock()
+	last := lastKitty
+	kittyMu.Unlock()
+	if last.id == id {
+		if sock, w, err = askKitties(id, []string{last.sock}, map[string]any{"match": fmt.Sprintf("id:%d", last.window)}); err == nil {
+			return sock, w, nil
+		}
+	}
 	socks, _ := filepath.Glob(filepath.Join(os.Getenv("P9SRV"), "kitty-*"))
+	if sock, w, err = askKitties(id, socks, nil); err == nil {
+		kittyMu.Lock()
+		lastKitty.id, lastKitty.window, lastKitty.sock = id, w.ID, sock
+		kittyMu.Unlock()
+	}
+	return sock, w, err
+}
+
+func askKitties(id int, socks []string, which map[string]any) (sock string, w kittyWindow, err error) {
 	for _, sock := range socks {
 		var all []struct {
 			ID   int `json:"platform_window_id"`
@@ -42,7 +68,7 @@ func findKitty(id int) (sock string, w kittyWindow, err error) {
 				Windows []kittyWindow `json:"windows"`
 			} `json:"tabs"`
 		}
-		s, err := kittyAsk(sock, "ls", nil)
+		s, err := kittyAsk(sock, "ls", which)
 		if err != nil || json.Unmarshal([]byte(s), &all) != nil {
 			continue
 		}
@@ -110,21 +136,19 @@ func kittyAsk(sock, cmd string, payload map[string]any) (string, error) {
 	if _, err := fmt.Fprintf(c, "\x1bP@kitty-cmd%s\x1b\\", b); err != nil {
 		return "", err
 	}
-	r, s := bufio.NewReader(c), ""
-	for err == nil && !strings.HasSuffix(s, "\x1b\\") { // the JSON has backslashes too
-		var more string
-		more, err = r.ReadString('\\')
-		s += more
-	}
-	if err != nil {
-		return "", err
+	var s []byte
+	for buf := make([]byte, 64<<10); !bytes.HasSuffix(s, []byte("\x1b\\")); {
+		n, err := c.Read(buf)
+		if s = append(s, buf[:n]...); err != nil {
+			return "", err
+		}
 	}
 	var a struct {
 		OK    bool   `json:"ok"`
 		Data  string `json:"data"`
 		Error string `json:"error"`
 	}
-	if err := json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(s, "\x1bP@kitty-cmd"), "\x1b\\")), &a); err != nil {
+	if err := json.Unmarshal(bytes.TrimSuffix(bytes.TrimPrefix(s, []byte("\x1bP@kitty-cmd")), []byte("\x1b\\")), &a); err != nil {
 		return "", err
 	}
 	if !a.OK {

@@ -23,6 +23,7 @@ const (
 	poll    = 25 * time.Millisecond
 	late    = 124 // as timeout(1)
 	started = 10 * time.Second
+	settle  = 300 * time.Millisecond
 )
 
 // until calls f until it is true or d is over. It asks less often in time.
@@ -55,8 +56,11 @@ func taskFlags(name string, def float64, args []string, least int, more func(*fl
 }
 
 func run(w *wmsrv.WM, args []string) {
-	id := ""
-	d, args := taskFlags("run", 30, args, 1, func(fs *flag.FlagSet) { fs.StringVar(&id, "in", "", "") })
+	id, leave := "", false
+	d, args := taskFlags("run", 30, args, 1, func(fs *flag.FlagSet) {
+		fs.StringVar(&id, "in", "", "")
+		fs.BoolVar(&leave, "b", false, "")
+	})
 	cmd := strings.TrimRight(strings.Join(args, " "), "\n")
 	if id == "" {
 		id = terminal(w)
@@ -86,7 +90,7 @@ func run(w *wmsrv.WM, args []string) {
 		log.Fatal(err)
 	}
 	typed, begun := time.Now(), false
-	done := until(d, func() bool {
+	over := func() bool {
 		if c, err = last(w, id); err != nil {
 			return true // the window is gone: exit
 		}
@@ -96,7 +100,17 @@ func run(w *wmsrv.WM, args []string) {
 			return err != nil || c.Prompt
 		}
 		return false
-	})
+	}
+	if leave { // a command that can't be run ends at once: say so
+		if !until(started, func() bool { return over() || begun }) {
+			log.Fatalf("window %s: the command didn't start", id)
+		}
+		if !until(settle, over) {
+			fmt.Println(id)
+			return
+		}
+	}
+	done := until(d, over)
 	fmt.Fprintf(os.Stderr, "[window %s]\n", id)
 	if err != nil {
 		log.Fatalf("window %s: %v", id, err)

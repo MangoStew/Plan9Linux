@@ -112,7 +112,7 @@ In your own Hyprland: =go build -o ~/.local/bin/ ./experiments/wmfs=, and in =hy
 =hl.on("hyprland.start", function() hl.exec_cmd("wmfs") end)=. It needs grim (pictures) and wl-clipboard. For =cat= and
 =echo=, =mount /srv/wsys /wm= in a namespace of =rfork=, with p9d running; =p9msg -r=, =-w=, =-l= and =wait= do without.
 
-- =host.go= is what a compositor must do for us, =hypr.go= is Hyprland's; =main.go=, the files, knows neither. Sway is to be next.
+- =host.go= is what a compositor must do for us, =hypr.go= is Hyprland's; =main.go=, the files, knows neither.
 - Text for a window goes there whichever has the focus: Hyprland does one =eval= at a time, so nothing of the user's gets in
   between. Its characters are on keys of a keyboard of our own (=keys.go=, =wayland.go=). From one X window to another the focus
   changes for a moment. A click always takes the focus and the pointer.
