@@ -34,6 +34,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 | =import -ssh= (=p9 exportfs= at the other end) | done on one machine (step 35); to the slow machine =/net=, at 80% of the speed of =ssh -L= (doc/RESULTS.org, step 35); no display involved |
 | =experiments/vnet=: any program by an imported =/net=, without root | prototype: TCP and names over IPv4, tried with curl through the slow machine (doc/RESULTS.org, step 35), and with Brave and IceCat without a window. |
 | =experiments/dwlfs=: p9wm's files for a dwl (wlroots), =ctl event outputs snarf win/N/{ctl,label}= | headless only: dwl's own and gunter's, here and on the slow machine, CPU and GPU (step 38); a real screen, a kernel mount and another machine's =import= untried |
+| =experiments/wmfs=: a Hyprland, unpatched, as files for agents: windows, pictures, typing, clicks, clipboard | headless only (step 39, and a kernel mount by hand); a real screen, two monitors, other scales, a keyboard in use meanwhile untried. Next: Sway |
 | =experiments/agenttest=: which interface serves an agent; and agents that extend warren (SKILL.md, p9check) | measured; the second also on the slow machine's screen (RESULTS). =p9msg run=, =wait=, =shot= and =script= (tasks.py): headless only, tty2 untried. Open: a plain read of =wctl= or =event= hangs agents; the skill against today's docs, 3 tasks; =win/N/text= in XF9P's kitty |
 | =rcpu=, =rexport=, imports that reconnect | done Linux to Linux, between two machines too (step 18); 9front untried |
 | =experiments/rcpu-any=, the least busy of several machines; =experiments/res= (=/srv/res=: cores, load, memory, GPUs, disks) | done on one machine (step 26); between real ones untried; no display involved |
@@ -65,6 +66,8 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    bar, shift- and ctrl-click rows, drag rows to the other, shift-arrows and ctrl-h in the text field, hover in the
    one that isn't current; =warren.follow = true=; a program with a tray icon (needs a session bus, doc/POLICY.org).
    Headless only, tty2 untried.
+- [ ] 1y. =experiments/wmfs/try.sh= on a free tty (needs you): Hyprland there; then =p9msg -r windows=, type into a window that isn't
+   current while you type in another, a click, a picture, two monitors, another scale. Headless only, a tty untried.
 - [X] 1b. warren on tty2: the user says it works (2026-12-23).
 - [ ] 1f. warren with p9session, on tty2 (needs you): =p9msg -w settings/colors accent=5891d5=,
    the lock after 10 idle minutes. They were the rice's until 2026-12-23. Headless only, tty2 untried.
@@ -294,6 +297,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step37-desktop.sh= | modifiers, hover, clip, bad images, title bars, drag and drop, widgets, the tray; =wm.after=, =dragend=, =enter=, =wm.look=; =P9WM_GPU=on= too | 93 |
 | =step36-vnet.sh= | =experiments/vnet=: bytes both ways, 12 connections, a refusal, names; =/net= without it; run as step 35 | 12 |
 | =step38-dwl.sh= | =experiments/dwlfs=: needs a dwl with wmsock.c in it, see its top | 61 |
+| =step39-wmfs.sh= | =experiments/wmfs=: a Hyprland in a container of its own, without display or seat; needs Guix and a GPU | 53 |
 | =step34-view.sh= | p9view in a VM: =/wm= and sudo in a window, mounts shared or not, abuse by hand, doing without; p9greet under the real greetd; p9invite with shadow and with busybox; needs QEMU, no root | 111 |
 
 * tty2 setup

@@ -10,6 +10,7 @@ promised to stay. The rest of Plan9Linux doesn't need them.
 | =vnet/= | runs any program with its network made by =/net=, which may be another machine's | TCP and names over IPv4 (=test/step36-vnet.sh=) |
 | =p9invite= | makes a Linux user for a guest, whose key opens a =p9desk= and nothing else | in a VM (=test/step34-view.sh guest guestbb=); no real guest yet |
 | =dwlfs/= | p9wm's files for dwl, a Wayland window manager on wlroots: =ctl event outputs snarf win/N/{ctl,label}= | headless, two dwls, here and on the slow machine (=test/step38-dwl.sh=) |
+| =wmfs/= | a compositor of others, unpatched, as files for agents: windows, pictures, typing, clicks; so far Hyprland | headless (=test/step39-wmfs.sh=); a real screen untried |
 | =agenttest/= | which interface to p9wm serves an AI agent best: files, better files, p9msg or MCP | 96 sessions, headless (=doc/RESULTS.org=) |
 
 =rcpu-any= and =p9invite= are scripts: run them from here. The others, for example:
@@ -96,3 +97,25 @@ KITTY=... experiments/agenttest/tasks.py -all OUT 3 5	# how long a job takes, an
 #+end_src
 
 =AGENT_PROFILE= is a Guix profile with bash, coreutils, grep, sed, gawk, findutils and util-linux: all the agents have.
+
+* wmfs
+
+The desktop as files, for agents and scripts, without p9wm: the compositor stays as it comes, and wmfs translates. The files
+explain themselves (=README=, =win/README=); no read of them waits. So far for Hyprland 0.55 or later, configured in Lua.
+
+#+begin_src sh
+experiments/wmfs/try.sh		# on a free tty: a small Hyprland with wmfs, its programs from Guix
+P9SRV=$XDG_RUNTIME_DIR/p9-hyprland bin/p9msg -r README	# from another terminal
+#+end_src
+
+In your own Hyprland: =go build -o ~/.local/bin/ ./experiments/wmfs=, and in =hyprland.lua=
+=hl.on("hyprland.start", function() hl.exec_cmd("wmfs") end)=. It needs grim (pictures) and wl-clipboard. For =cat= and
+=echo=, =mount /srv/wsys /wm= in a namespace of =rfork=, with p9d running; =p9msg -r=, =-w=, =-l= and =wait= do without.
+
+- =host.go= is what a compositor must do for us, =hypr.go= is Hyprland's; =main.go=, the files, knows neither. Sway is to be next.
+- Text for a window goes there whichever has the focus: Hyprland does one =eval= at a time, so nothing of the user's gets in
+  between. Its characters are on keys of a keyboard of our own (=keys.go=, =wayland.go=). From one X window to another the focus
+  changes for a moment. A click always takes the focus and the pointer.
+- Missing: the text in a terminal (=win/N/text=, =p9msg run=), dragging, titles to write, events of windows that move,
+  =hyprland.conf= (gone in 0.57).
+- Who can open =/srv/wsys= can run commands as you, as with p9wm.

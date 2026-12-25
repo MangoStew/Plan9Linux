@@ -37,6 +37,8 @@ it doesn't move.
 - =experiments/vnet/=: a program's TCP by =/net=: network namespace, nftables, DNS.
 - =experiments/dwlfs/=: =/wm= for dwl: =dwl/wmsock.c= goes into dwl (=dwl/patch.sh=) and speaks p9wm's core's requests and event
   lines on a socket; =dwl.go= is its other end, =main.go= the files. It isn't beside =main.go=: with cgo on, Go refuses C files there.
+- =experiments/wmfs/=: =main.go= the files, =host.go= what they ask of a compositor, =hypr.go= Hyprland's sockets and Lua,
+  =keys.go= and =wayland.go= our keyboard and mouse there. For another compositor: a new =Host=.
 - =experiments/agenttest/=: =run.py= has agents do tasks by different interfaces; =betterfs= is =/wm= remade for them.
 - =9p/p9d/cpu.go=: what rcpu's and rexport's scripts ask for (=9p/internal/rcscript=
   reads them); =9p/p9/rcpu.go=: the sending side, which serves our tree.

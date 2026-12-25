@@ -1601,3 +1601,20 @@ median; all runs were right:
 - kitty's shell integration tells the end of a command and its status. Our build had it off (no-rc); on, bash lost /etc/bashrc,
   which kitty doesn't know: patch.sh adds it, and leaves out its cursor, title and sudo. Its last output is wrong if a command wrote nothing or no line end:
   it is then an earlier one's. =wmsrv.LastOutput= mends that.
+
+** A stock Hyprland as files: =experiments/wmfs= (2026-12-25; headless only, no real screen yet)
+
+The question: can agents have =/wm= on somebody else's compositor, without a patch? Hyprland 0.55.4 from Guix, in a
+container without display or seat, inside a headless labwc (its headless backend alone has no buffers; Sway's xdg_wm_base is too old for it).
+
+- =test/step39-wmfs.sh=: 53 checks pass. By hand also =cat= and =echo= on a kernel mount, through p9d.
+- *Typing into a window that isn't current works, and nothing gets in between*: Hyprland runs one =eval= at a time, and
+  =send_shortcut= takes a window and a key's code. With a keymap of ours any character has a code. Two texts of 400
+  characters at once, to two windows, come out whole. The user's real keyboard in use meanwhile: untried.
+- wtype lost first letters where there was no other keyboard yet: programs get to know a keyboard only when it is there. So ours stays.
+- Covered and hidden windows have pictures (grim 1.5's =-T=, which takes Hyprland's stableId).
+- A fresh Sonnet 5.6 with nothing but =README= did six tasks (halves, sum of the clipboard, type a command elsewhere, hide,
+  wait for a window) in 8 commands and 90 s, all right, none stuck. One run, by one agent, in one conversation: no
+  comparison with =agenttest='s numbers. What it missed: a terminal's text, and knowing when a command is done.
+- It found that Hyprland moves a window at the screen's edge by a pixel when it changes workspace; hide and show now undo that.
+- An error on the kernel mount is "Unknown error 526", as p9d passes on only its text; =/wm/error= has the words.
