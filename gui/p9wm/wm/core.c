@@ -6543,6 +6543,18 @@ after(const char *req, char *s, char *f)
 	return (char*)p;
 }
 
+/* The same, for text that is typed: one space ends the word, more are text. */
+static char*
+textafter(const char *req, char *s, char *f)
+{
+	const char *p;
+
+	p = req + (f - s) + strlen(f);
+	if(*p == ' ')
+		p++;
+	return (char*)p;
+}
+
 static int
 clampplace(int v)
 {
@@ -6737,7 +6749,7 @@ core_request(const char *req)
 		wm_emit("status %s", status);
 		out = reply("");
 	}else if(strcmp(f[0], "ctl") == 0)
-		out = ctl(nf-1, f+1, rest);
+		out = ctl(nf-1, f+1, nf >= 2 && strcmp(f[1], "key") == 0 ? textafter(req, s, f[1]) : rest);
 	else if(strcmp(f[0], "image") == 0 && nf == 3){
 		/* image N FILE: window N's picture; 0: the screen's */
 		w = winid(atoi(f[1]));
@@ -6791,7 +6803,7 @@ core_request(const char *req)
 		labelled(w);
 		out = reply("");
 	}else if(strcmp(f[0], "type") == 0 && nf >= 2)
-		out = typeto(w, after(req, s, f[1]));
+		out = typeto(w, textafter(req, s, f[1]));
 	else if(strcmp(f[0], "exec") == 0 && nf >= 2){
 		/* run a command (default: the terminal) in window N; Go does it */
 		wm_emit("exec %d %s", w->id, after(req, s, f[1]));

@@ -1562,3 +1562,18 @@ one of four interfaces. Averages of 24 runs each; the time is the median.
 - One run with =/wm= as it is had the windows right, but no answer within 300 s.
 - To be careful with: the tasks were easy (all were done), and =betterfs= was written by who knew them, while p9msg and
   p9mcp stayed as they were. Writing a policy or panel in Lua wasn't tested.
+
+** An agent extends warren, and types (2026-12-25; on the slow machine's real screen, tty2 of the desktop untried)
+
+A fresh Sonnet 5.6 with one page, =experiments/agenttest/SKILL.md=, and =p9check= had to add a layout of equal columns, a
+panel with the number of windows that opens a terminal when clicked, and bring them to the running desktop. Twice there on
+the real screen (123 and 92 s) and three times headless (one was stopped after 10 minutes, below): six checks by keys and
+clicks pass each time but that one. There is nothing to compare it with yet: the same without the page wasn't tried.
+
+- Layouts were private to warren.lua: =warren.arrangers= and =warren.place= are public now.
+- The one stopped had it working after 30 s, and then looked for a rare error in the log. It was p9ui's: a script that found no
+  =/wm/ui= gave up if another script started it just then. With 8 at once, 9 of 60 starts; now none of 60.
+- Then to type a command into a new terminal and say what it answered. At first Return took three tries (=p9msg key= lost a
+  line break at the end) and only pictures told the answer. So =win/N/type= types into a window that needn't be current, and
+  =win/N/text= has a kitty's text, by its remote control; kitty needs our patch, and to be started as warren does.
+- The next one typed letter by letter, and a space by itself was lost. Mended too.

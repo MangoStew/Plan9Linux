@@ -212,6 +212,12 @@ kitty|kittygpu)
 '
 	check "type: not the current one" t "text $N two42 && p9msg -r win/$M/ctl | grep -q ' current'"
 	check "key: a line break at its end is Return" text $M three42
+	for x in echo ' ' ' a' ' ' 'b;' ' echo' ' c'; do p9msg -w win/$N/type "$x"; done; p9msg -w win/$N/type '
+'
+	check "type: a space by itself"   t "text $N 'a b' && text $N c"
+	for x in echo ' ' d; do p9msg key "$x"; done; p9msg key '
+'
+	check "key: too"                  text $M d
 	check "each has its own text"     t "! p9msg -r win/$M/text | grep -q two42 && ! p9msg -r win/$N/text | grep -q three42"
 	echo delete | $W write win/$M/ctl; echo delete | $W write win/$N/ctl; gone
 	# kitty reads a few ms of it at a time (patch.sh): no letter or escape sequence may break

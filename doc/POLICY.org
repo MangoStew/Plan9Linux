@@ -38,6 +38,9 @@ warren.keys()                     -- see warren.lua
 warren.start()                    -- after the settings
 #+end_src
 
+A layout of your own, before =warren.start()=: =function warren.arrangers.NAME(ids, r)=, which gives each window its part of
+={x0, y0, x1, y1}= by =warren.place(id, {x0, y0, x1, y1})=; =table.insert(warren.layouts, "NAME")= has super-space come by it.
+
 Its keys: "warren's keys", below. Another modifier than super, without an =init.lua=:
 =P9WM_MOD=alt p9run= (or =ctl=).
 
@@ -353,6 +356,12 @@ events from then on; reads block.
 #+begin_src sh
 9p read wsys/event        # or: cat /wm/event, in a window of p9wm -ns
 #+end_src
+
+* Typing and reading, for scripts and agents
+
+| =p9msg key 'ls -l'= | types into the current window; a line break in the text is Return |
+| =p9msg -w win/3/type TEXT= | types into window 3, whichever is current |
+| =p9msg -r win/3/text= | what is in it: a 9term, or a kitty that warren started (or one with =--listen-on unix:$P9SRV/kitty-NAME -o allow_remote_control=socket-only=) |
 
 * warren's keys
 
