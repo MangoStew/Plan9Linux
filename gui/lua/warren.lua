@@ -169,6 +169,13 @@ end
 
 function arrangers.float() end
 
+-- For layouts of your own, before warren.start():
+--	function warren.arrangers.NAME(ids, r)	ids: the tiled windows, in order;
+--		r: { x0, y0, x1, y1 }, the room for them. Give each its part of it by
+--		warren.place(id, { x0, y0, x1, y1 }), which leaves the gap
+--	table.insert(warren.layouts, "NAME")	for mod-space to come by it
+warren.arrangers, warren.place = arrangers, place
+
 -- status: one line of JSON for bars
 
 local function quote(s)
@@ -443,7 +450,7 @@ function warren.setgap(d)
 end
 
 function warren.setlayout(name)
-	if not arrangers[name] then return end
+	if not arrangers[name] then return wm.log("warren: no layout " .. tostring(name)) end
 	local m = mon(selmon)
 	m.layout[m.ws] = name
 	warren.arrange()
