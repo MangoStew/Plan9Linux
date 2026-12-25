@@ -5,7 +5,7 @@
 //	mount /srv/net /net
 //
 // Devices: net (#I: tcp, udp, cs, dns), dev (sound, camera, screen), proc
-// (#p, this user's processes), sd (disks), res (cores, load, memory).
+// (#p, this user's processes), sd (disks).
 // <srv>/p9d is the control socket the namespace tools use to build union
 // directories (ctl.go).
 //
@@ -24,9 +24,9 @@ import (
 	"plan9linux/9p/dev/ipnet"
 	"plan9linux/9p/dev/media"
 	"plan9linux/9p/dev/proc"
-	"plan9linux/9p/dev/res"
 	"plan9linux/9p/dev/sd"
 	"plan9linux/9p/srv9p"
+	"plan9linux/9p/usage"
 )
 
 func defaultSrv() string {
@@ -43,12 +43,18 @@ func defaultConf() string {
 	return "/nonexistent"
 }
 
+const help = `usage: p9d [flags]
+
+Serve /net, /dev, /proc and /sd for one user, as sockets in the srv
+directory. The commands of p9 (p9 -h) need it running, once per login.
+`
+
 func main() {
 	srvDir := flag.String("srv", defaultSrv(), "directory to post services in")
 	listen := flag.String("listen", "", "serve other machines what <conf>/exports allows, e.g. on tcp!*!17019")
 	conf := flag.String("conf", defaultConf(), "directory with keys and exports")
 	verbose := flag.Bool("v", false, "log every 9P message")
-	flag.Parse()
+	usage.Parse(help)
 
 	if err := os.MkdirAll(*srvDir, 0700); err != nil {
 		log.Fatal(err)
@@ -71,7 +77,6 @@ func main() {
 		"dev":  media.New(*srvDir),
 		"proc": proc.New(),
 		"sd":   sd.New(),
-		"res":  res.New(),
 	}
 	errc := make(chan error)
 	for name, root := range devices {

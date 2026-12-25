@@ -1,5 +1,5 @@
 #!/bin/sh
-# Step-36 test: p9 vnet, a program's TCP and name lookups by /net's files.
+# Step-36 test: experiments/vnet, a program's TCP and name lookups by /net's files.
 #   ./dev.sh ./build.sh
 #   P9D=$(guix build -f guix-tools.scm)/bin/p9d sg p9 -c "./dev.sh test/step36-vnet.sh"
 # p9mountd takes only a store-built p9d (see step5-wsys.sh). P9: another p9.
@@ -13,6 +13,7 @@ D= F=
 trap 'kill $D $F 2>/dev/null; rm -rf "$T"' EXIT
 export T P9 P9MOUNTD P9SRV="$T/srv"
 mkdir "$T/srv"
+go build -o "$T/vnet" ./experiments/vnet || exit 1
 cat >"$T/far.py" <<'X'
 # far end: takes "size", that many bytes, then answers in small pieces and
 # waits until they are seen, as HTTP/2 does: a read stuck in the kernel shows
@@ -76,7 +77,7 @@ X
 cat >"$T/in.sh" <<'X'
 pass=0 fail=0
 check() { d=$1; shift; if out=$("$@" 2>&1); then pass=$((pass+1)); echo "PASS $d"; else fail=$((fail+1)); echo "FAIL $d: $out"; fi; }
-v() { timeout 20 "$P9" vnet "$@"; }
+v() { timeout 20 "$T/vnet" "$@"; }
 "$P9" mount /srv/net /net || exit 1
 for n in 10 5000 100000 3000000; do check "$n bytes there and back" v python3 "$T/near.py" trip $n; done
 check "12 connections at once" v python3 "$T/near.py" many

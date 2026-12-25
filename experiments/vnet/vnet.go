@@ -1,6 +1,4 @@
-package main
-
-// vnet [cmd ...]: run cmd, or a shell, with its TCP connections and name
+// Command vnet [cmd ...]: run cmd, or a shell, with its TCP connections and name
 // lookups made by the /net of this namespace, which may be another machine's
 // (import). For programs that know nothing of /net. A prototype.
 //
@@ -19,6 +17,7 @@ package main
 // connection seems made before the far one is: if that fails it is reset.
 // Unix sockets are not the network: a program can still ask another one here
 // (a browser that runs already, say) to connect for it.
+package main
 
 import (
 	"bytes"
@@ -40,10 +39,23 @@ import (
 const (
 	vnetEnv    = "P9VNET"
 	vnetPort   = 7
-	vnetAddr   = "10.9.0.2" // cmd's own, for programs that look whether there is a network
+	vnetAddr   = "10.9.0.2"   // cmd's own, for programs that look whether there is a network
+	nsLog      = "/.p9ns/log" // rfork makes it
 	capNetBind = 10
 	capNetAdm  = 12
+	capSysAdm  = 21
 )
+
+func main() {
+	run := vnetCmd
+	if st := os.Getenv(vnetEnv); st != "" {
+		run = func(args []string) error { return vnetStage(st, args) }
+	}
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "vnet:", err)
+		os.Exit(1)
+	}
+}
 
 func vnetCmd(args []string) error {
 	if _, err := os.Stat(nsLog); err != nil {
@@ -58,7 +70,7 @@ func vnetCmd(args []string) error {
 		}
 	}
 	uid, gid := os.Getuid(), os.Getgid()
-	h := exec.Command("/proc/self/exe", "vnet")
+	h := exec.Command("/proc/self/exe")
 	h.Env = append(os.Environ(), vnetEnv+"=net")
 	h.Stderr = os.Stderr
 	h.SysProcAttr = &syscall.SysProcAttr{
@@ -94,10 +106,10 @@ func vnetCmd(args []string) error {
 		return fmt.Errorf("setns: %w", e)
 	}
 	nsf.Close()
-	cmd := exec.Command("/proc/self/exe", append([]string{"vnet"}, args...)...)
+	cmd := exec.Command("/proc/self/exe", args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	cmd.Env = append(os.Environ(), vnetEnv+"=in")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS, AmbientCaps: []uintptr{capSysAdmin}}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS, AmbientCaps: []uintptr{capSysAdm}}
 	signal.Ignore(syscall.SIGINT, syscall.SIGQUIT)
 	if err := cmd.Start(); err != nil {
 		return err

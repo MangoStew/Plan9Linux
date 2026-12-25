@@ -27,7 +27,7 @@ const (
 	manager  = "org.freedesktop.login1.Manager"
 	busName  = "org.freedesktop.DBus"
 	busObj   = "/org/freedesktop/DBus"
-	maxMsg   = 1 << 20
+	maxMsg   = 1 << 24 // a tray icon in its sizes is a megabyte
 )
 
 // beforeSleep calls lock each time the machine is about to sleep.
@@ -131,7 +131,7 @@ const (
 )
 
 type busMsg struct {
-	kind         byte
+	kind, flags  byte
 	serial, re   uint32
 	iface, name  string
 	path, sender string
@@ -216,8 +216,8 @@ func (b *bus) fill() error {
 			b.fds = append(b.fds, f...)
 		}
 	}
-	b.in = append(b.in, p[:n]...)
-	if n > 0 {
+	if n > 0 { // -1 if we closed it meanwhile
+		b.in = append(b.in, p[:n]...)
 		return nil
 	}
 	if err == nil {
@@ -334,7 +334,7 @@ func (b *bus) read() (*busMsg, error) {
 	if err := need(start + int(nb)); err != nil {
 		return nil, err
 	}
-	m := &busMsg{kind: b.in[1], serial: le.Uint32(b.in[8:]), fd: -1, body: bytes.Clone(b.in[start : start+int(nb)])}
+	m := &busMsg{kind: b.in[1], flags: b.in[2], serial: le.Uint32(b.in[8:]), fd: -1, body: bytes.Clone(b.in[start : start+int(nb)])}
 	h := bytes.Clone(b.in[:16+nf])
 	b.in = bytes.Clone(b.in[start+int(nb):])
 	if err := m.fields(h); err != nil {

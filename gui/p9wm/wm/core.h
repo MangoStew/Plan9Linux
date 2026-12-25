@@ -36,6 +36,7 @@ struct Conn {
 	ulong	shmlen;
 	int	shmw, shmh, shmstride;
 	int	awake;		/* its picture is watched: no idling while it shows */
+	int	mods;		/* it hears of modifiers with keys and the mouse, and of the pointer whenever it is over it */
 	int	alpha;		/* its pictures say what shows through (style.alpha); a panel's always do */
 	uint	shmseq;		/* shows so far */
 	int	shmwait;	/* the last isn't on the screen yet */

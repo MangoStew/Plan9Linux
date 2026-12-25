@@ -32,10 +32,11 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 | Locks when idle (=/wm/idle=, =session/idle=, 10 minutes) unless a film is on, and before suspend (logind's delay inhibitor, =gui/session/p9session/sleep.go=) | headless only (step 24; the sleep signal against a pretend logind, a real one gave the inhibitor); without a logind when the lid closes (faked in step 24) and on waking up (=wake.go=, tried in a VM); a real lid and suspend untried |
 | X programs (=-wl=, through xwayland-satellite, started when first used) | done headless; tty2 untried |
 | =import -ssh= (=p9 exportfs= at the other end) | done on one machine (step 35); to the slow machine =/net=, at 80% of the speed of =ssh -L= (doc/RESULTS.org, step 35); no display involved |
-| =p9 vnet=: any program by an imported =/net=, without root | prototype: TCP and names over IPv4, tried with curl through the slow machine (doc/RESULTS.org, step 35), and with Brave and IceCat without a window. |
+| =experiments/vnet=: any program by an imported =/net=, without root | prototype: TCP and names over IPv4, tried with curl through the slow machine (doc/RESULTS.org, step 35), and with Brave and IceCat without a window. |
 | =rcpu=, =rexport=, imports that reconnect | done Linux to Linux, between two machines too (step 18); 9front untried |
-| =/srv/res= (cores, load, memory, GPUs, disks) and =rcpu -h any=, the least busy machine | done on one machine (step 26); between real ones untried; no display involved |
-| =p9desk HOST=: another machine's desktop in a window here, with our sound; =p9wm -b win= | headless only, two p9d's on one machine (step 30); tty2, two real machines and real sound untried |
+| =experiments/rcpu-any=, the least busy of several machines; =experiments/res= (=/srv/res=: cores, load, memory, GPUs, disks) | done on one machine (step 26); between real ones untried; no display involved |
+| =p9desk USER@HOST=: another machine's desktop in a window here, with our sound, by ssh only since 2026-12-25: no keys, exports or =-listen=, and none of our files; =p9wm -b win= | headless only: on one machine (step 30), and between the desktop and glados; tty2 and real sound untried |
+| =experiments/p9invite=, a Linux user for a guest, whose key opens a =p9desk= | headless only, in a VM (step 34, guest and guestbb); a real guest untried |
 | Panels: =/wm/panel=, alpha in =shm=, =p9ui :bar= and =:wall= (=p9panel= until 2026-12-24), =panel/= (Go), warren's bar and wallpaper | done headless, CPU and GPU; tty2 untried |
 | Devices: =/srv/{dev,proc,sd}=, =/env= | done; sound, camera and microphone tested only with pretend programs |
 
@@ -54,8 +55,14 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    the user can't tell native from Wayland (2026-12-24), and its log has no such line. The desktop's tty2 untried.
 - [ ] 1o. =step32-blur.sh= fails now and then ("as if all blurs were new", largest difference 119): 1 run in 3 or 4,
    before the sockets were general and after. Not looked into.
+- [ ] 1x. =step13-ports.sh sock= fails when the machine is busy ("slow: the pointer's last place"): the program sleeps 9 s, and the
+   script may take longer to move the pointer 400 times. The test's fault: let the program wait for a file instead.
 - [ ] 1v. The bar and the wallpaper, =p9ui :bar= and =:wall= (=p9panel= until 2026-12-24), on tty2 (needs you): clicks and
    the date on the bar, =p9msg do wallpaper FILE=, two monitors, another scale. Headless only, tty2 untried.
+- [ ] 1w. What a desktop made of scripts needs, on tty2 (needs you): =p9ui gui/examples/widgets.lua= twice: drag it by its title
+   bar, shift- and ctrl-click rows, drag rows to the other, shift-arrows and ctrl-h in the text field, hover in the
+   one that isn't current; =warren.follow = true=; a program with a tray icon (needs a session bus, doc/POLICY.org).
+   Headless only, tty2 untried.
 - [X] 1b. warren on tty2: the user says it works (2026-12-23).
 - [ ] 1f. warren with p9session, on tty2 (needs you): =p9msg -w settings/colors accent=5891d5=,
    the lock after 10 idle minutes. They were the rice's until 2026-12-23. Headless only, tty2 untried.
@@ -97,6 +104,8 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    =/etc/dinit.d/p9login=, to delete when nobody wants back (needs you, root).
    Left to try on its screen: a wrong password, ctrl-alt-F2 and F7, logging out, and suspend, restart, shut down from the
    login screen (no logind there: sudo rules for the user p9greet).
+   Fixed 2026-12-24: after a shutdown while locked, the session began with the lock screen, right after the login's password.
+   Headless only (step 22), real login untried; glados needs the new =p9run= in =out/= and =p9greet= in =/usr/local/bin= (root).
 - [ ] 1s. "p9wm" in gdm, sddm or lightdm (needs you): =etc/p9wm.desktop=. Only p9greet has read it.
 - [ ] 1t. The lock screen's looks, =p9ui :lock=, on tty2 (needs you): super-shift-l, a wrong password, the right one; two
    monitors; =pkill -f 'p9ui :lock'= from another VT while it is locked: p9wm's plain one. Headless only, tty2 untried.
@@ -160,11 +169,13 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
   - [ ] With 9front (needs you, or a VM): =rimport linuxbox /net= from 9front; =p9 import 9frontbox /=;
    =rcpu= and =rexport= both ways: 9front's scripts are as of 2023, and its
    client was not run. Missing: =rexport -m=, aan (=-p=).
-- [ ] 5c'. Sharing processors: =rcpu -h any= between real machines (needs you:
-   =/res= and =cpu= lines there, =~/.config/p9/cpus= here). Missing: limits
+- [ ] 5c'. Sharing processors: =experiments/rcpu-any= between real machines (needs you:
+   =cpu= lines there, =~/.config/p9/cpus= here). Missing: limits
    (cgroups) on what a user's commands take, a =/dev/gpu= for computing.
-- [ ] 5c''. =p9desk= (needs you): between two real machines; on tty2 (super keys,
-   super-escape, dragging, a resize); real sound and microphone. Missing, in this order:
+- [ ] 5c''. =p9desk= (needs you): on tty2 (super keys,
+   super-escape, dragging, a resize); real sound and microphone. Between two real machines it works, headless, but wants
+   much set up outside p9 and p9d (the table in =doc/RESULTS.org=, "p9desk between two real machines").
+   To do: =kill= of p9desk leaves the desktop running, =p9 rfork= passes no signals on. Missing, in this order:
    compressed pictures; a session that goes on when the connection ends, to attach
    to again; what is already on that machine's screen; sound of programs that speak PipeWire only;
    the scale of the monitor here.
@@ -260,26 +271,27 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step12-kms.sh= | kms.c with a faked seat and commits | 85 |
 | =step13-ports.sh= | emacs by p9wl, mpv, kitty by window files, on the GPU too; p9win's sockets and a rude program (=sock=); run as step 5 | 111 |
 | =step14-views.sh= | wsyswin: a program sees only its own windows; run as step 5 |  |
-| =step15-warren.sh= | warren and the effects; needs a GPU or llvmpipe | 55 |
+| =step15-warren.sh= | warren and the effects; needs a GPU or llvmpipe | 61 |
 | =step16-remote.sh= | rcpu, rexport, reconnecting, devices, =/env=; run as step 9 | 38 |
 | =step17-x.sh= | X programs, a window's text; see its top | 19 |
 | =step18-two.sh= | step 9 and 16's main parts between two machines, by ssh to =FAR=user@host=; see its top | 30, without p9mountd there |
 | =step19-services.sh= | services in =/wm=, and =/wm/settings= | 23 |
 | =step20-notify.sh= | =/wm/notify= | 15 |
 | =step21-rio.sh= | a window's files against rio(4), raw 9P | 66 |
-| =step22-lock.sh= | the lock, its looks (=p9ui :lock=), p9auth, p9session, p9run's restarts | 42 |
+| =step22-lock.sh= | the lock, its looks (=p9ui :lock=), p9auth, p9session, p9run's restarts | 44 |
 | =step24-daily.sh= | scales, on the CPU and the GPU; idle and its lock | 49 |
 | =step25-rude.sh= | Wayland and devdraw clients that break the rules | 11 |
-| =step26-any.sh= | =/srv/res=, =rcpu -h any=, =make -j= with it; run as step 9 | 11, without p9mountd 9 |
-| =step30-desk.sh= | =p9wm -b win=, p9desk: picture, input, keys, snarf, sound, its end; run as step 9 | 34 |
+| =step26-any.sh= | =experiments/rcpu-any= and =res=, =make -j= with it; run as step 9 | 10, without p9mountd 8 |
+| =step30-desk.sh= | =p9wm -b win=, p9desk by a real sshd: picture, input, keys, snarf, sound, its end; run as step 9 | 36 |
 | =step27-panel.sh= | panels, p9ui :bar and :wall, warren's bar; the second half needs a GPU or llvmpipe | 87 |
 | =step28-menu.sh= | =p9ui :menu=, the launcher, by itself and warren's | 18 |
 | =step29-ui.sh= | p9ui: its files from the shell, scripts, windows, the power menu | 68 |
 | =step31-input.sh= | scrolling, swipes, =/wm/input=, volume keys, notifications on the screen, primary selection, drag and drop | 59 |
 | =step32-blur.sh= | a kept blur is what a new one would be, after random changes (KMS as step 12, and headless); =geom= in a drag; no gap in a window made larger | 17 |
 | =step35-ssh.sh= | import -ssh and exportfs by a real sshd here: directories, =/net=, connecting again, refusals, a key for one tree; run as step 9 | 20 |
-| =step36-vnet.sh= | p9 vnet: bytes both ways, 12 connections, a refusal, names; run as step 35 |
-| =step34-view.sh= | p9view in a VM: =/wm= and sudo in a window, mounts shared or not, abuse by hand, doing without; p9greet under the real greetd; needs QEMU, no root | 69 |
+| =step37-desktop.sh= | modifiers, hover, clip, bad images, title bars, drag and drop, widgets, the tray; =wm.after=, =dragend=, =enter=, =wm.look=; =P9WM_GPU=on= too | 93 |
+| =step36-vnet.sh= | =experiments/vnet=: bytes both ways, 12 connections, a refusal, names; =/net= without it; run as step 35 | 12 |
+| =step34-view.sh= | p9view in a VM: =/wm= and sudo in a window, mounts shared or not, abuse by hand, doing without; p9greet under the real greetd; p9invite with shadow and with busybox; needs QEMU, no root | 111 |
 
 * tty2 setup
 

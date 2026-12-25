@@ -173,8 +173,10 @@ func (g *greetd) serve(lines <-chan string) error {
 func sessionCmd(cmd string) []string { return []string{"/bin/sh", "-c", quoted(cmd)} }
 
 // sessionEnv is how things are on this machine: a session gets nothing of the
-// greeter's environment by itself.
-func sessionEnv() (env []string) {
+// greeter's environment by itself. P9LOGIN tells p9run that the password was
+// just asked for, so that it doesn't start locked.
+func sessionEnv() []string {
+	env := []string{"P9LOGIN=1"}
 	for _, k := range []string{"LIBSEAT_BACKEND", "P9WM_GPU", "XKB_DEFAULT_LAYOUT", "XKB_DEFAULT_VARIANT",
 		"XKB_DEFAULT_OPTIONS", "XKB_DEFAULT_MODEL", "XKB_DEFAULT_RULES"} {
 		if v, ok := os.LookupEnv(k); ok {

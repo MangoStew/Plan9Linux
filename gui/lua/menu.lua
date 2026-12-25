@@ -26,7 +26,7 @@ do
 			local v = arg[i + 1]
 			if type(opt[k]) == "number" then v = tonumber(v) end
 			if opt[k] == nil or v == nil then
-				io.stderr:write("p9ui :menu: what is ", arg[i], "? See p9ui's menu.lua\n")
+				io.stderr:write("p9ui :menu: what is ", arg[i], "? p9ui :menu -h lists the options\n")
 				os.exit(2)
 			end
 			opt[k] = v

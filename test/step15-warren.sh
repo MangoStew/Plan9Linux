@@ -29,6 +29,7 @@ stop() { p9msg quit; wait $P; P=; }
 cat >"$T/plain.lua" <<'X'
 warren = require "warren"
 warren.gap, warren.edge, warren.bar, warren.wallpaper, warren.lock = 10, 5, false, false, false
+function warren.commands.focusing() warren.follow = not warren.follow end
 warren.keys() warren.start()
 X
 start off "$T/plain.lua"
@@ -55,6 +56,12 @@ p9msg do view 1; p9msg do scratchpad
 check "scratchpad on another workspace" t "waitfor '! hidden 4' && waitfor '! hidden 2'"
 p9msg do view 99; p9msg do view x; p9msg do view 1.5; p9msg do nonsense '"' "'"; p9msg do close
 check "nonsense does no harm"    t "waitfor '! p9msg -r win/4/label' && status '\"workspace\":1,'"
+drag() { p9msg mouse $2 100 0; p9msg mouse $2 100 1; p9msg -w win/$1/ctl drag move; p9msg mouse $3 120 1; p9msg mouse $3 120 0; }
+drag 2 100 500; check "one moved by its program changes places" t "is 2 '405 10 790 590' && is 3 '10 10 395 590'"
+drag 2 500 100; check "and back"           is 2 '10 10 395 590'
+p9msg do focusing; p9msg mouse 500 100 0; check "warren.follow" status '"window":3,'
+p9msg mouse 100 100 0; check "both ways" status '"window":2,'
+p9msg do focusing; p9msg mouse 500 100 0; sleep 0.1; check "without it, no" status '"window":2,'
 p9msg mouse 100 100 0; p9msg mouse 100 100 1 8; p9msg mouse 150 120 1 8; p9msg mouse 150 120 0
 check "super-drag floats"        t "is 2 '60 30 445 610' && is 3 '10 10 790 590'"
 p9msg outputs A 800x600 B 800x600; p9msg do monitor B; p9msg do terminal

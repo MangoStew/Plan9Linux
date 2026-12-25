@@ -29,15 +29,17 @@ it doesn't move.
   =9p/internal/ed448pak= (its key exchange); =9p/internal/tlspsk= over
   =9p/internal/ccpoly=. =9p/dev/export=: a directory that can't be left (unlike
   =9p/dev/ufs=), and =ReadOnly=. =9p/p9/import.go=: the command.
+- =9p/usage=: =-h= of the Go programs that have flags; =9p/p9/help.go= that of =p9='s commands. A new command needs its text there.
 - =9p/dev/remote/stream.go=: read-ahead and write-behind on a far =/net/tcp/N/data=; only for files whose handle is
   =srv9p.Ordered=. Never make a mouse, a keyboard or a query file one: reading ahead takes events nobody asked for.
 - =9p/p9d/ssh.go=: import by ssh (host =ssh!...=); the far end is =9p/p9/exportfs.go=.
 - =9p/srv9p/v9fs.go=: how a read of a stream is ended for the kernel, and why =data= files say they are 1 GB long.
-- =9p/p9/vnet.go=: a program's TCP by =/net=: network namespace, nftables, DNS.
+- =experiments/vnet/=: a program's TCP by =/net=: network namespace, nftables, DNS.
 - =9p/p9d/cpu.go=: what rcpu's and rexport's scripts ask for (=9p/internal/rcscript=
   reads them); =9p/p9/rcpu.go=: the sending side, which serves our tree.
-  =9p/dev/remote= =Link=: reconnecting. =9p/dev/{media,proc,sd,res}=: the devices.
-- =9p/p9d/any.go=: =rcpu -h any=: asks each machine for =/res/cpu=, counts our jobs.
+  =9p/dev/remote= =Link=: reconnecting. =9p/dev/{media,proc,sd}=: the devices.
+- =experiments/=: nothing else may need what is there; its tests (steps 26, 34, 36) build it themselves.
+- =install.sh= is the one people run; it calls =etc/install/wm.sh= for the desktop.
 - =gui/p9wm/xwayland.go=: holds the X sockets, starts xwayland-satellite.
 - =gui/p9wm/wm/wm.go=, =wm.h=: Go API (Run, Request, Event); has =prelude.lua= and =gui/lua/warren.lua= built in.
 - =gui/p9wm/wm/loop.c=: the core thread's poll loop; requests in by eventfd, event
@@ -70,6 +72,8 @@ it doesn't move.
   goes into =told= and =core_tell=, not into a message sent where it changes: that is what makes
   a slow program harmless.
 - =gui/wmsrv=: the connection to p9wm's files that all our Go programs use (=Dial=, =Read=, =Write=; =panel.Desk= is one).
+- =gui/panel/p9ui/carry.go=: drag and drop between canvases. =gui/lua/widgets.lua=: the widgets, in Lua.
+- =gui/session/p9session/tray.go=, =dbus.go=: =/wm/tray=, and what D-Bus it takes.
 - =gui/p9wm/services.go=, =gui/wmsrv=: other programs' trees in =/wm=: =gui/session/p9session=
   (=notify.go=, =settings.go=, the rest is =/wm/session=). The lock: =gui/p9wm/lock.go=, =gui/session/p9auth=; its looks:
   =gui/lua/lock.lua=, by =/wm/lockstate= and the panel layer =lock= (=lockdraw= in =core.c=).
@@ -84,7 +88,8 @@ it doesn't move.
   a KMS buffer, other backends read the picture back (=paintback=).
   p9wl's "Trees" (p9wl.c) and =Buf= / =Part= (core.c): dmabufs and who has them.
 - =gui/session/p9desk=: a desktop in a window of another machine: =near= and =far=
-  in =main.go=, =sound.go=. =gui/p9wm/wm/win.c=: its backend, on =p9win.c= (a link to
+  in =main.go=, =sound.go=; =ssh.go=: both ends of the ssh, and the tree the other machine gets.
+  =gui/p9wm/wm/win.c=: its backend, on =p9win.c= (a link to
   =gui/ports/='s). =allkeys= in =core.c=: a window that has the bindings' keys.
 - Backends: =headless.c=, =win.c= (above), =kms.c= (libseat, atomic KMS; per output:
   GPU or dumb buffers, damage, flips; udev hotplug; libinput, xkbcommon).
@@ -102,6 +107,8 @@ it doesn't move.
   =Menu=, =font=, =menuhit=: socket code lives in =sock.c=; core names
   are =winraise=, =Menumode=, =menufont=, =itemat=. Link =-lmux=.
 - cgo rejects =-fsigned-char=.
+- A window's content isn't its rectangle less =style.border=: =content()= knows of its own border and its title bar.
+- =mods 1= in =shm= (all of p9ui's have it) puts the modifiers above the buttons in =mouse=, and a "b" before each "c" in =kbd=.
 - Guix: homes are made after activation (session hook goes in
   =/etc/profile.d=); =herd= for system services needs sudo; the =lua=
   variable isn't 5.4, use =lua-5.4=.

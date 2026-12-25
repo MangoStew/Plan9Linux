@@ -28,6 +28,7 @@ import (
 
 	"plan9linux/9p/client9p"
 	"plan9linux/9p/proto"
+	"plan9linux/9p/usage"
 	"plan9linux/gui/wmsrv"
 )
 
@@ -96,9 +97,16 @@ var tools = []tool{
 
 func text(s string) []obj { return []obj{{"type": "text", "text": s}} }
 
+const help = `usage: p9mcp
+
+An MCP server on standard input and output, for an AI assistant to see and
+drive p9wm. The assistant starts it: .mcp.json registers it.
+`
+
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("p9mcp: ")
+	usage.Parse(help)
 	defer stop(nil)
 	in := bufio.NewReader(os.Stdin)
 	enc := json.NewEncoder(os.Stdout)

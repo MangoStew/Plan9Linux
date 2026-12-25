@@ -17,7 +17,9 @@
 //	                      lock (then only the user's password unlocks: lock.go)
 //	event          read: one line per event, from the open on: new N,
 //	               close N, focus N, label N text, geom N x0 y0 x1 y1 (in a
-//	               drag at most ten times a second, and at its end),
+//	               drag at most ten times a second, and at its end), dragend N
+//	               move|size x y (the pointer), enter N (it went into that
+//	               window; 0: none),
 //	               panel new N, panel close N, hide N, unhide N, locked 0|1, nolock WHY, lid 1|0 (closed, open), output add|change|del NAME WxH x y
 //	outputs        one line per monitor: name minx miny maxx maxy, then 1
 //	               if the pointer is on it, else 0
@@ -26,6 +28,8 @@
 //	               here stays in pixels
 //	idle           milliseconds since the last input; then the window whose
 //	               program is watched (a film: that counts as input), or 0
+//	pointer        what is under it: the id of a window or panel, or 0, and
+//	               where in that it is; then where on the screen
 //	locked         1 if the screen is, else 0
 //	lockstate      for a lock screen's program, a line each time it changes:
 //	               open, typing N (characters so far), checking, wrong, broken
@@ -33,7 +37,9 @@
 //	snarf          the snarf buffer
 //	win/N/ctl      read: minx miny maxx maxy current|notcurrent visible|hidden
 //	               write: move x y | resize minx miny maxx maxy | top |
-//	                      bottom | current | hide | unhide | show | delete |
+//	                      bottom | current | focus (current, but not on top) |
+//	                      hide | unhide | show | delete | drag move | drag size
+//	                      (while a button is pressed in it: it goes along) |
 //	                      keys 1 (the window gets what is bound here too, until
 //	                      super-escape; again: once more) | keys 0
 //	               or rio(4)'s: resize -dx 300, top -id 3, new -cd /tmp cmd, ...
@@ -99,6 +105,7 @@ import (
 
 	"plan9linux/9p/proto"
 	"plan9linux/9p/srv9p"
+	"plan9linux/9p/usage"
 	"plan9linux/gui/p9wm/wm"
 	"plan9linux/gui/wmsrv"
 )
@@ -123,6 +130,13 @@ func namespace() string {
 	return filepath.Join("/tmp", "ns."+os.Getenv("USER")+"."+strings.ReplaceAll(d, "/", "_"))
 }
 
+const help = `usage: p9wm [flags]
+
+A window system whose interface is files. On a text VT start it with p9run,
+which starts p9d too. Its keys, menus and layouts are Lua:
+~/.config/p9wm/init.lua, else the built-in warren.
+`
+
 func main() {
 	backend := flag.String("b", "headless", "backend: kms (own a VT), win (the p9wm window on /wm; implies -ns) or headless")
 	size := flag.String("size", "1024x768", "screen size (headless)")
@@ -133,7 +147,7 @@ func main() {
 	timeout := flag.Duration("timeout", 0, "quit after this long (a safety net when trying -b kms)")
 	init := flag.String("init", "", "policy file instead of ~/.config/p9wm/init.lua (none: no policy)")
 	module := flag.String("module", "", "print a built-in policy module (prelude, warren) and exit")
-	flag.Parse()
+	usage.Parse(help)
 
 	if *module != "" {
 		src, err := wm.Module(*module)
@@ -402,6 +416,8 @@ func serve(path string) {
 			New: func(context.Context, uint8) (srv9p.Handle, error) { return &lockReader{}, nil }},
 		&srv9p.TextFile{Name: "idle", Perm: 0444, // milliseconds since the last input; the window that is watched
 			Get: func() (string, error) { return wm.Request("idle") }},
+		&srv9p.TextFile{Name: "pointer", Perm: 0444, // what is under it: a window's or a panel's id (0: neither), where in that, where on the screen
+			Get: func() (string, error) { return wm.Request("pointer") }},
 		&srv9p.TextFile{Name: "status", Perm: 0444,
 			Get: func() (string, error) { return wm.Request("status") }},
 		&srv9p.TextFile{Name: "screen", Perm: 0400,

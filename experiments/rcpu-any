@@ -1,0 +1,66 @@
+#!/bin/sh
+# rcpu-any [-n] [-u user] [-c cmd ...]: p9 rcpu on the least busy of the
+# machines in ~/.config/p9/cpus, a line each: host[!port] [user]
+# How busy they are it asks by rcpu too, at most every 5 seconds.
+die() { echo "rcpu-any: $*" >&2; exit 1; }
+list=${P9CPUS:-${XDG_CONFIG_HOME:-$HOME/.config}/p9/cpus}
+n= user=
+while :; do
+	case ${1-} in
+	-n) n=-n; shift;;
+	-u) [ $# -ge 2 ] || die "-u wants a user"; user=$2; shift 2;;
+	''|-c) break;;
+	*) sed -n '2,4s/^# //p' "$0" >&2; exit 2;;
+	esac
+done
+[ -r "$list" ] || die "which machines? no $list"
+all=$(awk -v u="$user" '!/^[ \t]*(#|$)/ {
+	if (NF > 2 || $1 ~ /\//) { print "bad"; exit }
+	k = $1 "," (u != "" ? u : $2); if (!had[k]++) print k }' "$list")
+case $all in '') die "$list: no machine in it";; *bad) die "$list: want lines of: host [user]";; esac
+
+# load.HOST,USER: cores load when, or: down when. job.PID: HOST,USER when
+d=${XDG_RUNTIME_DIR:-/tmp}/rcpu-any.$(id -u)
+mkdir -m 700 "$d" 2>/dev/null
+[ -d "$d" ] && [ -O "$d" ] && [ ! -L "$d" ] || die "$d isn't mine"
+
+ask() {
+	a=$(timeout 5 sh -c 'u=${1#*,}; exec p9 rcpu -n ${u:+-u "$u"} -h "${1%%,*}" -c sh -c "nproc; cat /proc/loadavg"' sh "$1" </dev/null 2>"$d/why.$1" |
+		awk 'NR == 1 { c = $1 } NR == 2 && c > 0 { print c, $1 }')
+	echo "${a:-down} $(date +%s)" >"$d/new.$1" && mv "$d/new.$1" "$d/load.$1"
+}
+age() { echo $(($(date +%s) - $(awk '{ print $NF }' "$d/load.$1" 2>/dev/null || echo 0))); }
+down() { grep -q '^down' "$d/load.$1"; }
+best() {	# each core's work, if one more job goes there. The load average knows of a job slowly: the rest is added
+	{ for k in $all; do echo "m $k $(cat "$d/load.$k")"; done
+	for j in "$d"/job.*; do
+		[ -e "$j" ] || continue
+		if kill -0 "${j##*.}" 2>/dev/null; then echo "j $(cat "$j")"; else rm -f "$j"; fi
+	done; } | awk '
+		$1 == "m" && $3 != "down" { o[++i] = $2; c[$2] = $3; w[$2] = $4 + 1; at[$2] = $5 }
+		$1 == "j" && $2 in c { t = at[$2] - $3; w[$2] += exp(-(t > 0 ? t : 0) / 60) }
+		END { for (x = 1; x <= i; x++) { k = o[x]; if (b == "" || w[k] / c[k] < w[b] / c[b]) b = k }; print b }'
+}
+
+for try in 1 2 3 4 5; do
+	exec 9>"$d/lock"; flock 9
+	asked=
+	for k in $all; do
+		old=5; [ ! -e "$d/load.$k" ] || ! down "$k" || old=30
+		[ "$(age "$k")" -le $old ] || { ask "$k" 9>&- & asked="$asked $k "; }
+	done
+	wait
+	b=$(best)
+	if [ -z "$b" ]; then	# perhaps one is back
+		for k in $all; do case $asked in *" $k "*) ;; *) ask "$k" 9>&- & asked="$asked $k ";; esac; done
+		wait
+		b=$(best)
+	fi
+	[ -n "$b" ] || die "no machine to run on: $(for k in $all; do echo "${k%%,*}: $(tr '\n' ' ' <"$d/why.$k")"; done | tr '\n' ' ')"
+	echo "$b $(date +%s)" >"$d/job.$$"
+	exec 9>&-
+	case $asked in *" $b "*) ;; *) ask "$b";; esac	# it may have gone since
+	down "$b" || { set -- $n "$@"; u=${b#*,}; exec p9 rcpu ${u:+-u "$u"} -h "${b%%,*}" "$@"; }
+	rm -f "$d/job.$$"
+done
+die "they go down as I ask"

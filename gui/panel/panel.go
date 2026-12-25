@@ -95,6 +95,28 @@ type Event struct {
 	At      image.Point // not in the panel: the pointer left, or pressed elsewhere
 	Buttons int         // 1, 2, 4; 8 and 16 are the wheel
 	Rune    rune
+	Base    rune // Key: what is on the key, without modifiers; 0: not known
+	Mods    Mods // held meanwhile
+}
+
+type Mods int
+
+const (
+	Shift Mods = 1 << iota
+	Ctrl
+	Alt
+	Super
+)
+
+// Words are the names of those held.
+func (m Mods) Words() []string {
+	var l []string
+	for i, s := range []string{"shift", "ctrl", "alt", "super"} {
+		if m&(1<<i) != 0 {
+			l = append(l, s)
+		}
+	}
+	return l
 }
 
 // Panel is one panel, or a window. Its methods are for one goroutine at a time.
@@ -195,6 +217,7 @@ func (p *Panel) start() error {
 	if p.shm, err = d.Open(p.File("shm"), proto.ORDWR); err != nil {
 		return err
 	}
+	p.shm.WriteAt(ctx, []byte("mods 1"), 0) // an older p9wm hasn't that, and tells of no modifiers
 	ev := make(chan Event, 64)
 	p.Events = ev
 	send := func(e Event) bool {
@@ -222,6 +245,7 @@ func (p *Panel) start() error {
 				e.Kind = Mouse
 				var ms int
 				fmt.Sscan(string(buf[1:n]), &e.At.X, &e.At.Y, &e.Buttons, &ms)
+				e.Buttons, e.Mods = e.Buttons&0xFF, Mods(e.Buttons>>8)
 			}
 			if !send(e) {
 				return
@@ -231,19 +255,25 @@ func (p *Panel) start() error {
 	wg.Go(func() {
 		defer p.stop()
 		buf := make([]byte, 256)
+		var with Event // of the rune that comes next
 		for {
 			n, err := kbd.ReadAt(ctx, buf, 0)
 			if err != nil || n < 1 {
 				return
 			}
+			m := []rune(strings.TrimSuffix(string(buf[1:n]), "\x00"))
+			if buf[0] == 'b' && len(m) == 2 {
+				with = Event{Mods: Mods(m[0] - '@'), Base: m[1]}
+			}
 			if buf[0] != 'c' {
 				continue
 			}
-			for _, r := range strings.TrimRight(string(buf[1:n]), "\x00") {
-				if !send(Event{Kind: Key, Rune: r}) {
+			for _, r := range m {
+				if !send(Event{Kind: Key, Rune: r, Base: with.Base, Mods: with.Mods}) {
 					return
 				}
 			}
+			with = Event{}
 		}
 	})
 	go func() {

@@ -191,12 +191,12 @@ void core_place(Output *o, int n);
 void core_resize(int w, int h);		/* one output, "screen" */
 void core_nearest(double *x, double *y);	/* clamp a pointer to the outputs */
 void core_damageall(void);
-/* mods: held modifiers, as for core_key; they matter for presses only. */
+/* mods: held modifiers, as for core_key. */
 void core_mouse(int x, int y, int buttons, int mods, unsigned msec);
 /* Scrolling, by dx dy: 15 is a notch of a wheel. 0 0: the fingers are off
  * the touchpad. Values are the source's, as wl_pointer has them. */
 enum { Swheel, Sfinger, Scontinuous };
-void core_scroll(double dx, double dy, int source, unsigned msec);
+void core_scroll(double dx, double dy, int source, int mods, unsigned msec);
 /* Fingers on the touchpad begin a swipe, and go on by dx dy. */
 void core_swipebegin(void);
 void core_swipe(int fingers, double dx, double dy, int mods);

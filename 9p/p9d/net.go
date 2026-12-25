@@ -21,7 +21,6 @@ package main
 //	/dev         rw      glenda     (sound, camera, screen: 9p/dev/media)
 //	/proc        ro      glenda     (processes; rw: stop and kill them)
 //	/sd          ro      glenda     (disks)
-//	/res         ro      glenda     (how much of what is here, and how busy)
 //	cpu          rw      glenda     (may run commands: rcpu)
 //	post         rw      glenda     (may post services in /srv: rexport)
 //
@@ -67,7 +66,6 @@ type network struct {
 	srv     string // directory
 	devices map[string]srv9p.Node
 	log     *log.Logger
-	any     machines // any.go
 }
 
 // address takes host, host!port or tcp!host!port.
@@ -285,7 +283,7 @@ var powers = map[string]bool{"cpu": true, "post": true}
 
 // apart: a line for something above tree doesn't include it.
 func apart(tree string) string {
-	for _, d := range []string{"/dev", "/proc", "/sd", "/res"} {
+	for _, d := range []string{"/dev", "/proc", "/sd"} {
 		if tree == d || strings.HasPrefix(tree, d+"/") {
 			return d
 		}

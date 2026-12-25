@@ -17,7 +17,6 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -36,7 +35,7 @@ func viewCmd(args []string) error {
 		return viewStage2(args[1], args[2:])
 	}
 	if len(args) == 0 {
-		return errors.New("usage: view cmd [arg ...]")
+		return badUsage("view")
 	}
 	if h := viewHelper(); h != "" {
 		err := runHelper(h, args) // returns only if it fails

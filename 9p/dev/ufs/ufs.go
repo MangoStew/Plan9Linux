@@ -212,10 +212,14 @@ func (n *Node) WStat(d proto.Dir) error {
 
 type handle struct{ f *os.File }
 
-// Read is one read: the file may be a mounted device (rcpu), where ReadAt
-// would wait until p is full.
 func (h handle) Read(_ context.Context, p []byte, off int64) (int, error) {
-	c, err := h.f.SyscallConn()
+	return ReadOnce(h.f, p, off)
+}
+
+// ReadOnce is one read: the file may be a mounted device (rcpu, p9desk), where
+// ReadAt would wait until p is full.
+func ReadOnce(f *os.File, p []byte, off int64) (int, error) {
+	c, err := f.SyscallConn()
 	if err != nil {
 		return 0, err
 	}

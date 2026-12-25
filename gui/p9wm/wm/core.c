@@ -22,7 +22,7 @@
 #include "core.h"
 #include "policy.h"
 
-#define Bw style.border
+#define Bw style.border		/* a new window's; else borderof */
 #define min(a, b) ((a) < (b) ? (a) : (b))
 #define max(a, b) ((a) > (b) ? (a) : (b))
 
@@ -87,7 +87,8 @@ struct Ext {
 
 /* A bar, a wallpaper, a menu: a window that isn't in wins, so the policy
  * never hears of it. Made with "panel new", set up with "panel N ...". */
-enum { Lback, Lbottom, Ltop, Lover, Llock };	/* the first two are below the windows; the last is there only while the screen is locked */
+enum { Lback, Lbottom, Ltop, Lover, Llock,	/* the first two are below the windows; the last is there only while the screen is locked */
+	Ltitle };	/* a window's title bar: drawn, and pressed, as part of it */
 enum { Atop = 1, Abottom = 2, Aleft = 4, Aright = 8 };
 enum { Kbdnone, Kbdclick, Kbdall };
 enum { Maxin = 32 };
@@ -105,6 +106,7 @@ struct Panel {
 	int	named;		/* nowhere without that one */
 	int	away;		/* it isn't plugged in */
 	int	fresh;		/* nothing drawn yet: not there */
+	int	of;		/* the window it is the title bar of; 0: none */
 };
 
 struct Win {
@@ -117,6 +119,10 @@ struct Win {
 	int	nconn;
 	Ext	*ext;
 	int	full;		/* fullscreen: content is a monitor's */
+	int	head;		/* the policy leaves so much at the top, inside the border; */
+	Win	*title;		/* the panel there, which can ask for it too */
+	int	border;		/* its own, or -1: style's */
+	u32int	color[2][2];	/* the border's as style.inactive and active; 0: those */
 	int	allkeys;	/* its program wants our bindings' keys too; -1: not now, says the user */
 	int	anim;		/* how it is moving on the screen (Aopen...), */
 	uint	anim0;		/* since when, */
@@ -170,6 +176,8 @@ typedef struct Ghost Ghost;
 struct Ghost {
 	Tex	*tex;
 	Rectangle r;
+	int	border;
+	u32int	color[2];
 	uint	t0;
 	int	opaque;
 	int	panel;		/* no border; it slides */
@@ -195,6 +203,8 @@ static Win *cur;		/* current (focused) window */
 static Win **panels;		/* oldest first */
 static int npanel;
 static Win *hover;		/* the panel the pointer is in */
+static int pointed;		/* the window it is in, as the policy was told */
+static int keymods;		/* the modifiers held, when last we heard */
 static Win *inwin;		/* the window with pictures (shm) it was in */
 static Win *clickedpan;		/* the panel with Kbdclick that has the keyboard */
 
@@ -250,6 +260,7 @@ enum {
 	Keydown = 1<<24,	/* | the key's rune, unshifted */
 	Keyup = 2<<24,
 	Keynone = 3<<24,	/* all up, as far as this client is concerned */
+	Keymods = 4<<24,	/* for those with mods: | the key unshifted, + (modifiers)<<24. The rune it types is next */
 };
 static struct {
 	int code, r;
@@ -333,6 +344,13 @@ event(char *fmt, ...)
 	free(s);
 }
 
+enum { Maxtitle = 200 };
+static int titlethere(Win*);
+static void headchanged(Win*, int);
+static Memimage *col(u32int);
+static u32int xrgb(Memimage*);
+static void putkey(Conn*, int);
+static int drag(int, int);
 static void setout(Rectangle);
 static void uicancel(void);
 static Ext *overat(Point);
@@ -678,10 +696,78 @@ outline(Rectangle r, int w, Rectangle clip, Memimage *c)
 	fill(Rect(r.max.x-w, r.min.y+w, r.max.x, r.max.y-w), clip, c);
 }
 
+static int
+borderof(Win *w)
+{
+	return w->border >= 0 ? w->border : Bw;
+}
+
+/* What is inside the border: the title bar, if there is one, and the content. */
+static Rectangle
+inside(Win *w)
+{
+	return w->p ? w->r : insetrect(w->r, borderof(w));
+}
+
+/* How high the title bar is. */
+static int
+titleh(Win *w)
+{
+	int h;
+
+	if(w->p || w->full)
+		return 0;
+	h = max(w->head, w->title ? w->title->p->h : 0);
+	return h <= 0 ? 0 : max(0, min(h, Dy(inside(w)) - 1));
+}
+
+static Rectangle
+titlerect(Win *w)
+{
+	Rectangle r;
+
+	r = inside(w);
+	r.max.y = r.min.y + titleh(w);
+	return r;
+}
+
 static Rectangle
 content(Win *w)
 {
-	return w->p ? w->r : insetrect(w->r, Bw);
+	Rectangle r;
+
+	r = inside(w);
+	r.min.y += titleh(w);
+	return r;
+}
+
+/* The two colours of w's border, as ARGB. */
+static void
+bordercolors(Win *w, u32int *c)
+{
+	int act;
+	u32int *l;
+
+	act = w == cur;
+	l = w->color[act];
+	if(l[0] == 0)
+		l = act ? style.active : style.inactive;
+	c[0] = l[0] ? l[0] : xrgb(act ? titlecol : lighttitlecol) | 0xFF000000;	/* rio's */
+	c[1] = l[1] ? l[1] : c[0];
+}
+
+/* The first, for fill. */
+static Memimage*
+bordercolor(Win *w)
+{
+	static Memimage *m;
+	u32int c[2];
+
+	if(m == nil)
+		m = col(DBlack);
+	bordercolors(w, c);
+	*wordaddr(m, ZP) = c[0] | 0xFF000000;
+	return m;
 }
 
 static Conn*
@@ -922,8 +1008,15 @@ view(Win *w, double *alpha)
 {
 	double t;
 	Rectangle r;
+	Win *o;
 
 	*alpha = 1;
+	if(w->p && w->p->of && (o = winid(w->p->of)) != nil && o->anim){
+		/* it is stretched as its window is */
+		r = insetrect(view(o, alpha), borderof(o));
+		r.max.y = r.min.y + (int)((double)titleh(o)*Dy(r)/max(1, Dy(inside(o))) + 0.5);
+		return r;
+	}
 	if(w->anim == 0)
 		return w->r;
 	t = ease(w->anim0);
@@ -981,6 +1074,8 @@ moved(Win *w, int how)
 {
 	double a;
 
+	if(w->p && w->p->of)	/* with its window */
+		return;
 	if(!animated() || w->full && how == Amove){
 		w->anim = 0;
 		return;
@@ -1007,15 +1102,17 @@ ghost(Win *w)
 	Ghost *g;
 	Conn *c;
 	Ext *e;
-	int i;
+	int i, th;
+	Rectangle r;
+	Point o;
 
-	if(!animated() || w->hidden || w->full || !haspicture(w) || quitting || w->p && !panelthere(w))
+	if(!animated() || w->hidden || w->full || !haspicture(w) || quitting || w->p && (w->p->of || !panelthere(w)))
 		return;
 	e = w->ext;
 	c = top(w);
 	if(e == nil && c->c.screenimage == nil)
 		return;
-	t = target_new(Dx(content(w)), Dy(content(w)));
+	t = target_new(Dx(inside(w)), Dy(inside(w)));
 	if(t == nil || (g = mallocz(sizeof *g, 1)) == nil){
 		target_free(t);
 		return;
@@ -1023,17 +1120,26 @@ ghost(Win *w)
 	gpu_begin(t, 0, 0);
 	gpu_clear();
 	ongpu = 1;
+	th = titleh(w);
+	o = Pt(0, th);
+	r = Rect(0, th, Dx(content(w)), th + Dy(content(w)));
+	if(th > 0){
+		fill(Rect(0, 0, r.max.x, th), Rect(0, 0, r.max.x, th), bordercolor(w));
+		if(titlethere(w->title))
+			blitconn(ZP, Rect(0, 0, r.max.x, th), top(w->title), PIXMAN_OP_OVER);
+	}
 	if(e == nil)
-		blitconn(ZP, Rect(0, 0, Dx(content(w)), Dy(content(w))), c, PIXMAN_OP_SRC);
+		blitconn(o, r, c, PIXMAN_OP_SRC);
 	else if(e->npart == 0)
-		blitbuf(ZP, Rect(0, 0, Dx(content(w)), Dy(content(w))), &e->own, PIXMAN_OP_SRC);
+		blitbuf(o, r, &e->own, PIXMAN_OP_SRC);
 	else for(i = 0; i < e->npart; i++)
-		blitpart(ZP, Rect(0, 0, Dx(content(w)), Dy(content(w))), &e->part[i],
-			i == 0 ? PIXMAN_OP_SRC : PIXMAN_OP_OVER);
+		blitpart(o, r, &e->part[i], i == 0 ? PIXMAN_OP_SRC : PIXMAN_OP_OVER);
 	ongpu = 0;
 	gpu_end(0);
 	g->tex = target_tex(t);
 	g->r = w->r;
+	g->border = borderof(w);
+	bordercolors(w, g->color);
 	g->t0 = wm_msec();
 	g->opaque = !w->p && !(style.alpha && (e || c->alpha));
 	if(w->p){
@@ -1248,7 +1354,7 @@ static int
 winblurs(Win *w)
 {
 	return style.blur && !w->full && (!w->hidden || w->anim)
-		&& (opacity(w) < 1 || winthrough(w));
+		&& (opacity(w) < 1 || winthrough(w) || titleh(w) > 0 && titlethere(w->title) && connthrough(top(w->title)));
 }
 
 static int
@@ -1311,8 +1417,13 @@ layers(Layer **lp)
 			for(i = 0; i < nwin; i++){
 				w = wins[i];
 				l[n] = (Layer){ w, &w->blur, view(w, &a), ZR, winblurs(w) };
-				l[n].box = insetrect(l[n].r, Bw);
+				l[n].box = insetrect(l[n].r, borderof(w));
 				n++;
+				if(w->title){	/* the blur behind it is the window's */
+					l[n] = (Layer){ w->title, &w->title->blur, view(w->title, &a), ZR, 0 };
+					l[n].box = l[n].r;
+					n++;
+				}
 			}
 		if(pass == Ltop)
 			for(i = 0; i < next; i++)
@@ -1452,12 +1563,12 @@ argb(Memimage *c)
 static void
 fxwin(Win *w, Rectangle clip)
 {
-	Rectangle r, cr;
+	Rectangle r, cr, ir, tr;
 	Shape out, in;
 	double a, kx, ky, rad, dst[4], src[4];
-	int c[4], through, opaque, act, tw, th;
+	int c[4], ct[4], through, opaque, tw, th, bw;
 	int lags;	/* its program hasn't drawn at this size yet: for a while its edges go on */
-	u32int *col;
+	u32int col[2];
 	Conn *cn;
 	Tex *t;
 	Memimage *m;
@@ -1468,13 +1579,14 @@ fxwin(Win *w, Rectangle clip)
 	if(!rectclip(&clip, withshadow(r)) || !rectclip(&clip, back->r) || Dx(clip) <= 0 || Dy(clip) <= 0 || a <= 0)
 		return;
 	c[0] = clip.min.x; c[1] = clip.min.y; c[2] = clip.max.x; c[3] = clip.max.y;
-	act = w == cur;
+	bw = borderof(w);
+	bordercolors(w, col);
 	rad = w->full ? 0 : style.radius;
 	out = shape(r, rad, a);
-	cr = insetrect(r, Bw);
+	ir = insetrect(r, bw);
 	a *= opacity(w);
-	in = shape(cr, max(rad - Bw, 0), a);
-	if(Dx(cr) <= 0 || Dy(cr) <= 0)
+	in = shape(ir, max(rad - bw, 0), a);
+	if(Dx(ir) <= 0 || Dy(ir) <= 0)
 		return;
 	if(style.shadow > 0 && !w->full)
 		gpu_shadow(&out, style.shadow, style.shadowx, style.shadowy, style.shadowcolor, c);
@@ -1485,12 +1597,29 @@ fxwin(Win *w, Rectangle clip)
 		gpu_blur(&in, style.blur, nil, 0, 0, c, &w->blur);
 		in.alpha = a;
 	}
-	if(Bw > 0){
-		col = act ? style.active : style.inactive;
-		gpu_ring(&out, Bw + 0.5, col[0] ? col[0] : argb(act ? titlecol : lighttitlecol),
-			col[1] ? col[1] : col[0] ? col[0] : argb(act ? titlecol : lighttitlecol), 0.6, 0.8, c);
-	}
+	if(bw > 0)
+		gpu_ring(&out, bw + 0.5, col[0], col[1], 0.6, 0.8, c);
 	/* while it changes size, its picture is stretched */
+	cr = tr = ir;
+	if(titleh(w) > 0){
+		cr.min.y += (int)((double)titleh(w)*Dy(ir)/Dy(inside(w)) + 0.5);
+		tr.max.y = cr.min.y;
+		if(rectclip(&tr, clip) && Dx(tr) > 0 && Dy(tr) > 0){
+			ct[0] = tr.min.x; ct[1] = tr.min.y; ct[2] = tr.max.x; ct[3] = tr.max.y;
+			if(titlethere(w->title) && (t = conntex(top(w->title), &tw, &th)) != nil){
+				src[0] = src[1] = 0;
+				src[2] = tw; src[3] = th;
+				dst[0] = ir.min.x; dst[1] = ir.min.y;
+				dst[2] = (double)tw*Dx(ir)/Dx(inside(w));
+				dst[3] = (double)th*Dy(ir)/Dy(inside(w));
+				gpu_shaped(t, dst, src, &in, 0, ct);
+			}else
+				gpu_ring(&in, 1e6, col[0], col[0], 0, 0, ct);
+		}
+		if(!rectclip(&clip, cr) || Dx(clip) <= 0 || Dy(clip) <= 0)
+			return;
+		c[0] = clip.min.x; c[1] = clip.min.y; c[2] = clip.max.x; c[3] = clip.max.y;
+	}
 	lags = 0;
 	kx = (double)Dx(cr)/Dx(content(w));
 	ky = (double)Dy(cr)/Dy(content(w));
@@ -1551,16 +1680,15 @@ fxghosts(Rectangle clip)
 			continue;
 		}
 		s = shape(r, style.radius, 1-t);
-		if(Bw > 0)
-			gpu_ring(&s, Bw + 0.5, style.inactive[0] ? style.inactive[0] : argb(lighttitlecol),
-				style.inactive[1] ? style.inactive[1] : argb(lighttitlecol), 0.6, 0.8, c);
-		cr = insetrect(r, Bw);
+		if(g->border > 0)
+			gpu_ring(&s, g->border + 0.5, g->color[0], g->color[1], 0.6, 0.8, c);
+		cr = insetrect(r, g->border);
 		if(Dx(cr) <= 0 || Dy(cr) <= 0)
 			continue;
-		s = shape(cr, max(style.radius - Bw, 0), 1-t);
+		s = shape(cr, max(style.radius - g->border, 0), 1-t);
 		dst[0] = cr.min.x; dst[1] = cr.min.y; dst[2] = Dx(cr); dst[3] = Dy(cr);
 		src[0] = src[1] = 0;
-		src[2] = Dx(g->r) - 2*Bw; src[3] = Dy(g->r) - 2*Bw;
+		src[2] = Dx(g->r) - 2*g->border; src[3] = Dy(g->r) - 2*g->border;
 		gpu_shaped(g->tex, dst, src, &s, g->opaque, c);
 	}
 }
@@ -1654,7 +1782,7 @@ render(Rectangle r)
 	int i;
 	Win *w;
 	Conn *c;
-	Rectangle cr;
+	Rectangle cr, tr;
 
 	fx = !plain() && fxon();
 	if(fx)
@@ -1678,8 +1806,14 @@ render(Rectangle r)
 		}
 		if(w->hidden || !rectXrect(w->r, r))
 			continue;
-		outline(w->r, Bw, r, w == cur ? titlecol : lighttitlecol);
+		outline(w->r, borderof(w), r, bordercolor(w));
 		cr = content(w);
+		if(titleh(w) > 0){
+			tr = titlerect(w);
+			fill(tr, r, bordercolor(w));
+			if(titlethere(w->title) && rectclip(&tr, r) && rectclip(&tr, back->r))
+				blitconn(titlerect(w).min, tr, top(w->title), PIXMAN_OP_OVER);
+		}
 		c = top(w);
 		if(w->ext){
 			if(w->ext->pw < Dx(cr) || w->ext->ph < Dy(cr)
@@ -1753,6 +1887,13 @@ barhidden(Ext *e)
 	return w && w->full && rectinrect(e->r, content(w));
 }
 
+/* t, a window's title bar or nil, is to be drawn when that window is. */
+static int
+titlethere(Win *t)
+{
+	return t && !t->hidden && !t->p->away && !t->p->fresh && t->nconn > 0 && top(t)->c.screenimage != nil;
+}
+
 /* It has something to show and a monitor to show it on; whether it is hidden
  * is another matter. As bars do, one of the top layer gives way to a
  * fullscreen window. */
@@ -1763,6 +1904,8 @@ panelthere(Win *w)
 
 	if(w->p->away || w->p->fresh || w->nconn == 0 || w->p->layer == Llock && !lk.on)
 		return 0;
+	if(w->p->of)
+		return (t = winid(w->p->of)) != nil && !t->hidden && !lk.on;
 	if(w->p->layer != Ltop || w->p->kbd == Kbdall)
 		return 1;
 	t = topon(w->r);
@@ -2233,6 +2376,23 @@ panelmove(Win *w, Rectangle r)
 		newcontent(w);
 }
 
+/* w's title bar goes where w is. */
+static void
+placetitle(Win *w)
+{
+	int away;
+
+	if(w->title == nil)
+		return;
+	away = titleh(w) == 0;
+	if(!away)
+		panelmove(w->title, titlerect(w));
+	if(away != w->title->p->away){
+		w->title->p->away = away;
+		damagewin(w->r);
+	}
+}
+
 /* Put the panels where they belong: each edge's, oldest first, inwards from
  * p9wl's bars; then those that reserve nothing, in what is left. If tell,
  * the policy hears which monitors have another room for windows now. */
@@ -2251,6 +2411,8 @@ placepanels(int tell)
 		for(i = 0; i < npanel; i++){
 			w = panels[i];
 			p = w->p;
+			if(p->of)
+				continue;
 			res = p->reserve > 0 && p->layer != Llock && paneledge(p);
 			if(res != (pass == 0))
 				continue;
@@ -2336,7 +2498,7 @@ paneldrew(Win *w)
 	damagewin(w->r);
 }
 
-static char *layernames[] = { "background", "bottom", "top", "overlay", "lock" };
+static char *layernames[] = { "background", "bottom", "top", "overlay", "lock", "title" };
 static char *kbdnames[] = { "none", "click", "exclusive" };
 static char *anchornames[] = { "top", "bottom", "left", "right" };
 
@@ -2356,8 +2518,13 @@ panelset(Panel *p, int nf, char **f)
 	int i, k, v[4*Maxin];
 	char *e;
 
-	if(strcmp(f[0], "layer") == 0 && nf == 2)
-		return (p->layer = lookname(f[1], layernames, nelem(layernames)));
+	if(strcmp(f[0], "layer") == 0 && nf == 2){
+		if((k = lookname(f[1], layernames, Ltitle)) < 0)
+			return -1;
+		if(!p->of)
+			p->layer = k;
+		return 0;
+	}
 	if(strcmp(f[0], "keyboard") == 0 && nf == 2)
 		return (p->kbd = lookname(f[1], kbdnames, nelem(kbdnames)));
 	if(strcmp(f[0], "anchor") == 0){
@@ -2397,6 +2564,10 @@ panelset(Panel *p, int nf, char **f)
 		memmove(p->margin, v, sizeof p->margin);
 		return 0;
 	}
+	if(strcmp(f[0], "window") == 0 && nf == 2){
+		p->of = v[0];
+		return p->of > 0 ? 0 : -1;
+	}
 	if(strcmp(f[0], "reserve") == 0 && nf == 2){
 		p->reserve = v[0];
 		return 0;
@@ -2416,7 +2587,8 @@ panelreq(Win *w, int nf, char **f)
 {
 	Panel p;
 	Fmt fmt;
-	int i, n;
+	int i, n, th;
+	Win *o;
 
 	p = *w->p;
 	if(nf == 0){
@@ -2432,6 +2604,8 @@ panelreq(Win *w, int nf, char **f)
 		for(i = 0; i < p.nin; i++)
 			fmtprint(&fmt, " %d %d %d %d", p.in[i].min.x, p.in[i].min.y, p.in[i].max.x, p.in[i].max.y);
 		fmtprint(&fmt, "\noutput %s\n", p.out);
+		if(p.of)
+			fmtprint(&fmt, "window %d\n", p.of);
 		return fmtstrflush(&fmt);
 	}
 	for(; nf > 0; nf -= n+1, f += n+1){
@@ -2440,11 +2614,31 @@ panelreq(Win *w, int nf, char **f)
 		if(n > 0 && panelset(&p, n, f) < 0)
 			return reply("!bad panel setting: %s", f[0]);
 	}
+	o = nil;
+	if(p.of){
+		o = winid(p.of);
+		if(o == nil || o->p)
+			return reply("!no window %d", p.of);
+		if(o->title && o->title != w)
+			return reply("!window %d has a title bar", p.of);
+		if(w->p->of && w->p->of != p.of)
+			return reply("!it is another window's title bar");
+		if(p.h <= 0 || p.h > Maxtitle)
+			return reply("!a title bar is 1 to %d pixels high", Maxtitle);
+		p.layer = Ltitle;
+		p.kbd = Kbdnone;
+	}
 	if(clickedpan == w && p.kbd != Kbdclick)
 		clickedpan = nil;
 	lockchanged(w);
+	th = o ? titleh(o) : 0;
+	damagewin(w->r);
 	*w->p = p;
 	lockchanged(w);
+	if(o){
+		o->title = w;
+		headchanged(o, th);
+	}
 	placepanels(1);
 	damagewin(w->r);
 	return reply("");
@@ -2485,8 +2679,8 @@ panelat(Point p)
 		return nil;
 	if((w = panelin(Ltop, p)) != nil)
 		return w;
-	if(winat(p))
-		return nil;
+	if((w = winat(p)) != nil)
+		return w->title && panelin(Ltitle, p) == w->title ? w->title : nil;
 	if((w = panelin(Lbottom, p)) != nil)
 		return w;
 	return e ? nil : panelin(Lback, p);
@@ -2574,7 +2768,7 @@ core_outputs(const Output *no, int n)
 	rescuewins();
 	for(i = 0; i < nwin; i++)
 		if(wins[i]->full)
-			reshape(wins[i], insetrect(outrect(outof(wins[i])), -Bw));
+			reshape(wins[i], insetrect(outrect(outof(wins[i])), -borderof(wins[i])));
 	outsdirty = 1;
 	core_damageall();
 }
@@ -2733,9 +2927,9 @@ clientimage(Win *w)
 
 /* devdraw keeps the pointer in here; a panel is to know that it went. */
 static Rectangle
-mouserect(Memimage *m, Win *w)
+mouserect(Memimage *m, Win *w, Conn *c)
 {
-	return w->p ? Rect(-2*Maxdim, -2*Maxdim, 2*Maxdim, 2*Maxdim) : m->r;
+	return w->p || c->mods ? Rect(-2*Maxdim, -2*Maxdim, 2*Maxdim, 2*Maxdim) : m->r;
 }
 
 static Win*
@@ -2747,6 +2941,7 @@ newwin(Rectangle r)
 	w->id = nextid++;
 	w->r = r;
 	w->label = strdup("");
+	w->border = -1;
 	wins = realloc(wins, (nwin+1)*sizeof wins[0]);
 	wins[nwin++] = w;
 	moved(w, Aopen);
@@ -2837,6 +3032,20 @@ reshape(Win *w, Rectangle r)
 		w->sized = wm_msec() | 1;
 		newcontent(w);
 	}
+	placetitle(w);
+}
+
+/* The title bar's height changed from th, or the border's width: the content
+ * has what they leave. */
+static void
+headchanged(Win *w, int th)
+{
+	if(titleh(w) != th){
+		w->sized = wm_msec() | 1;
+		newcontent(w);
+	}
+	placetitle(w);
+	damagewin(w->r);
 }
 
 static void
@@ -2853,7 +3062,7 @@ newcontent(Win *w)
 		if((old = c->c.screenimage) == nil || (m = clientimage(w)) == nil)
 			continue;
 		r = m->r;
-		if(c->shm && !w->p){	/* nor a white flash: what is new is as its last corner */
+		if(c->shm && (!w->p || w->p->of)){	/* nor a white flash: what is new is as its last corner */
 			bg = *wordaddr(old, subpt(old->r.max, Pt(1, 1)));
 			for(y = 0; y < Dy(m->r); y++)
 				for(p = wordaddr(m, Pt(0, y)), x = 0; x < Dx(m->r); x++)
@@ -2862,7 +3071,7 @@ newcontent(Win *w)
 		if((w->p || c->shm) && rectclip(&r, old->r))	/* no gap until it draws */
 			for(y = r.min.y; y < r.max.y; y++)
 				memmove(byteaddr(m, Pt(r.min.x, y)), byteaddr(old, Pt(r.min.x, y)), 4*Dx(r));
-		c->c.mouserect = mouserect(m, w);
+		c->c.mouserect = mouserect(m, w, c);
 		c->stale = m->r;
 		gfx_replacescreenimage(&c->c, m);	/* queues a resize for the client */
 	}
@@ -2892,16 +3101,20 @@ outof(Win *w)
 static void
 setfull(Win *w, int on)
 {
+	int th;
+
 	on = on != 0;
 	if(on != w->full){
+		th = titleh(w);
 		event("full %d %d", w->id, on);
 		w->full = on;
 		if(on){
 			w->before = w->r;
-			reshape(w, insetrect(outrect(outof(w)), -Bw));
+			reshape(w, insetrect(outrect(outof(w)), -borderof(w)));
 			winraise(w);
 		}else
 			reshape(w, w->before);
+		headchanged(w, th);
 		damage(outrect(outof(w)));	/* bars, too */
 	}
 	if(w->ext)
@@ -3089,7 +3302,8 @@ core_extawake(int s, int on)
 static void
 delwin(Win *w)
 {
-	int i;
+	int i, th;
+	Win *t;
 
 	unwatch(w);
 	ghost(w);
@@ -3119,6 +3333,15 @@ delwin(Win *w)
 		clickedpan = nil;
 	lockchanged(w);
 	damagewin(w->r);
+	if((t = w->title) != nil){	/* it goes with it */
+		w->title = nil;
+		delwin(t);
+	}
+	if(w->p && w->p->of && (t = winid(w->p->of)) != nil && t->title == w){
+		th = titleh(t);
+		t->title = nil;
+		headchanged(t, th);
+	}
 	if(ui.w == w){
 		ui.w = nil;
 		if(ui.state != Idle && ui.state != Swallow){
@@ -3262,7 +3485,7 @@ core_attach(Conn *c, char *label, char *winsize)
 		werrstr("out of memory");
 		return nil;
 	}
-	c->c.mouserect = mouserect(m, w);
+	c->c.mouserect = mouserect(m, w, c);
 	c->stale = m->r;
 	c->win = w;
 	if(nout > 0)
@@ -3378,7 +3601,7 @@ core_resizewin(Conn *c, Rectangle r)
 	w = c->win;
 	if(w == nil || w->p)
 		return;
-	r = Rect(w->r.min.x, w->r.min.y, w->r.min.x + Dx(r) + 2*Bw, w->r.min.y + Dy(r) + 2*Bw);
+	r = Rect(w->r.min.x, w->r.min.y, w->r.min.x + Dx(r) + 2*borderof(w), w->r.min.y + Dy(r) + 2*borderof(w) + titleh(w));
 	if(goodrect(r))
 		reshape(w, r);
 }
@@ -3390,7 +3613,7 @@ core_resizeimg(Conn *c)
 
 	if(c->win == nil || (m = clientimage(c->win)) == nil)
 		return;
-	c->c.mouserect = mouserect(m, c->win);
+	c->c.mouserect = mouserect(m, c->win, c);
 	c->stale = m->r;
 	gfx_replacescreenimage(&c->c, m);
 }
@@ -3873,7 +4096,7 @@ setpixels(Conn *c, int fd, int w, int h, int stride)
 
 /*
  * shm N SESSION ...: size | buf FD w h stride | show [x0 y0 x1 y1] | drop
- *	| dmabuf (above) | show SLOT | awake 0|1 | alpha 0|1 | sock FD FD
+ *	| dmabuf (above) | show SLOT | awake 0|1 | alpha 0|1 | mods 0|1 | sock FD FD
  * The pixels are copied during show, so the program may draw again as soon
  * as it is answered, and the window keeps its picture without it.
  */
@@ -3911,6 +4134,11 @@ shm(Win *w, int session, int nf, char **f)
 			c->stale = m->r;
 		}
 		damagewin(w->r);
+		return reply("");
+	}
+	if(nf == 2 && strcmp(f[0], "mods") == 0){
+		c->mods = atoi(f[1]) != 0;
+		c->c.mouserect = mouserect(m, w, c);
 		return reply("");
 	}
 	if(nf == 3 && strcmp(f[0], "sock") == 0)
@@ -4077,7 +4305,7 @@ tapstate(int t)
 
 /* A rune for the Plan 9 window that has the keyboard, if one does. */
 static void
-typerune(int r)
+typerune(int r, int base, int mods)
 {
 	Conn *c;
 
@@ -4086,8 +4314,11 @@ typerune(int r)
 	if(tapped){
 		tapwindow();
 		wm_emit("tap c %d", r);
-	}else
+	}else{
+		if(c->mods && base >= 0)
+			putkey(c, Keymods + ((mods&15)<<24) + (base & 0xFFFFFF));
 		gfx_keystroke(&c->c, r);
+	}
 }
 
 static void
@@ -4650,6 +4881,8 @@ tomouse(Win *w, Point p, int b, uint ms)
 	}
 	if(w == nil || (c = top(w)) == nil || c->c.screenimage == nil)
 		return;
+	if(c->mods)
+		b |= (keymods&15)<<8;
 	cr = content(w);
 	if(c->hassock)
 		sockmouse(c, p.x - cr.min.x, p.y - cr.min.y, b, ms);
@@ -4676,7 +4909,7 @@ core_warp(Win *w, Point p)
 	|| ui.state != Idle && ui.state != Grab)
 		return "not the current window, or outside it";
 	backend->warp(p.x, p.y);
-	core_mouse(p.x, p.y, ui.b, 0, wm_msec());
+	core_mouse(p.x, p.y, ui.b, keymods, wm_msec());
 	return nil;
 }
 
@@ -4731,12 +4964,36 @@ dragto(Rectangle r)
 	style.anim = t;
 }
 
+/* w, which was dragged, is where it stays: the last geom is out. */
+static void
+dragend(Win *w, int state)
+{
+	if(w)
+		event("dragend %d %s %d %d", w->id, state == Moving ? "move" : "size", ui.xy.x, ui.xy.y);
+}
+
+/* The press that w had is for something else now: it hears that the button
+ * went up, but not in it, so that it isn't a click. */
+static void
+letgo(Win *w)
+{
+	Conn *c;
+
+	if(w && w->ext == nil && (c = top(w)) != nil && (w->p || c->mods))
+		tomouse(w, subpt(content(w).min, Pt(Maxdim, Maxdim)), 0, wm_msec());
+}
+
 /* ---- gestures, started by the policy ---- */
 
 /* Cancel a pending gesture before starting another. */
 static void
 uicancel(void)
 {
+	Win *w;
+	int state;
+
+	state = ui.state;
+	w = state == Moving || state == Bordering ? ui.w : nil;
 	setout(ZR);
 	if(ui.state == Menumode)
 		damage(ui.mr);
@@ -4745,6 +5002,7 @@ uicancel(void)
 	if(ui.state != Idle && ui.state != Grab && ui.state != Panelgrab)
 		ui.state = (ui.b & 7) ? Swallow : Idle;
 	dragtold();
+	dragend(w, state);
 	uidone(nil);
 }
 
@@ -4814,6 +5072,8 @@ drag(int id, int state)
 	if(lk.on || w == nil || w->p || w->hidden || (ui.b & 7) == 0)
 		return 0;
 	uicancel();
+	if(ui.state == Grab || ui.state == Panelgrab)
+		letgo(ui.w);
 	ui.w = w;
 	ui.p0 = ui.xy;
 	ui.held = ui.b & 7;
@@ -4883,12 +5143,47 @@ core_extdrag(void)
 	dragging(ui.xy, ui.b, wm_msec());
 }
 
+/* The window that moves of the pointer at p, and the wheel, are for: one that asked for
+ * them, wherever the focus is, or the current one. */
+static Win*
+motionwin(Point p)
+{
+	Win *w;
+	Conn *c;
+
+	w = winat(p);
+	if(w && w != cur && w->ext == nil && (c = top(w)) != nil && c->mods && ptinrect(p, content(w)))
+		return w;
+	return cur && ptinrect(p, content(cur)) ? cur : nil;
+}
+
+/* The policy hears that the pointer went into another window, if it moved. */
+static void
+entered(Point p)
+{
+	Win *w;
+	int id;
+
+	w = panelat(p);
+	if(w && w->p->of)
+		w = winid(w->p->of);
+	else if(w || overat(p))
+		return;		/* a bar, a menu */
+	else
+		w = winat(p);
+	id = w ? w->id : 0;
+	if(id == pointed)
+		return;
+	pointed = id;
+	event("enter %d", id);
+}
+
 void
 core_mouse(int x, int y, int b, int mods, uint ms)
 {
 	Point p;
-	int down, ob, id, hit;
-	Win *w;
+	int down, ob, id, hit, went;
+	Win *w, *m;
 	Ext *over;
 	Conn *c;
 	Rectangle r;
@@ -4899,8 +5194,10 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 	active();
 	p = Pt(x, y);
 	ob = ui.b;
+	went = !eqpt(p, ui.xy);
 	ui.xy = p;
 	ui.b = b;
+	keymods = mods;
 	if(lk.on)
 		return;
 	if(ui.state == Extdrag){
@@ -4909,8 +5206,11 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 	}
 	down = b & ~ob & 7;	/* newly pressed real buttons */
 
+	if(went && ui.state == Idle && (b & 7) == 0)
+		entered(p);
 	w = ui.state == Idle ? panelat(p) : ui.state == Panelgrab ? ui.w : nil;
-	if(inwin && ui.state == Idle && (w || !ptinrect(p, content(inwin)))){
+	m = ui.state == Idle && w == nil ? motionwin(p) : nil;
+	if(inwin && ui.state == Idle && inwin != m){
 		if((c = top(inwin)) != nil){	/* it left: say so with where it is, not the nearest edge */
 			r = c->c.mouserect;
 			c->c.mouserect = Rect(-2*Maxdim, -2*Maxdim, 2*Maxdim, 2*Maxdim);
@@ -4922,6 +5222,21 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 	if(w){
 		if(extmouse)
 			extmouseto(nil, p, b, ms);
+		if(down && ui.state == Idle && (id = w->p->of) != 0){
+			/* its window's: bindings and the focus as anywhere in that */
+			if(policy_button(id, "title", down, mods, p.x, p.y)){
+				if(ui.state == Idle)
+					ui.state = Swallow;
+				updatecursor();
+				return;
+			}
+			if((m = winid(id)) == nil || (w = m->title) == nil || ui.state != Idle)
+				return;
+			if(m != cur){
+				winraise(m);
+				focus(m);
+			}
+		}
 		if(down && ui.state == Idle){
 			ui.state = Panelgrab;
 			ui.w = w;
@@ -4971,16 +5286,17 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 
 	switch(ui.state){
 	case Idle:
-		if(!down){	/* motion, release, wheel: the current window */
-			if(cur && ptinrect(p, content(cur))){
-				tomouse(cur, p, b, ms);
-				if(top(cur) && top(cur)->shm)
-					inwin = cur;
+		if(!down){	/* motion, release, wheel */
+			if(m){
+				tomouse(m, p, b, ms);
+				if(top(m) && top(m)->shm)
+					inwin = m;
 			}
 			break;
 		}
 		w = winat(p);
-		where = w == nil ? "background" : ptinrect(p, content(w)) ? "window" : "border";
+		where = w == nil ? "background" : ptinrect(p, content(w)) ? "window"
+			: ptinrect(p, titlerect(w)) ? "title" : "border";
 		id = w ? w->id : 0;
 		if(!(mods && w && w == cur && w->allkeys > 0 && strcmp(where, "window") == 0)
 		&& policy_button(id, where, down, mods, p.x, p.y)){
@@ -5115,6 +5431,7 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 		if(rectXrect(r, back->r))
 			dragto(r);
 		dragtold();
+		dragend(ui.w, Moving);
 		ui.w = nil;
 		break;
 
@@ -5134,6 +5451,7 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 		if(goodrect(r))
 			dragto(r);
 		dragtold();
+		dragend(ui.w, Bordering);
 		ui.w = nil;
 		break;
 	}
@@ -5165,13 +5483,14 @@ scrollext(void)
 /* Wayland programs get it as fine as it comes, and sideways too; Plan 9 ones
  * have only a wheel up and down, buttons 4 and 5. */
 void
-core_scroll(double dx, double dy, int source, uint ms)
+core_scroll(double dx, double dy, int source, int mods, uint ms)
 {
 	Ext *e;
 	double k;
 	int b;
 
 	active();
+	keymods = mods;
 	if(back == nil || lk.on)
 		return;
 	k = inputs[source == Swheel ? Imouse : Itouchpad].scroll;
@@ -5191,8 +5510,8 @@ core_scroll(double dx, double dy, int source, uint ms)
 	notches += dy/15;
 	b = ui.b & 7;
 	for(; notches <= -1 || notches >= 1; notches += notches < 0 ? 1 : -1){
-		core_mouse(ui.xy.x, ui.xy.y, b | (notches < 0 ? 8 : 16), 0, ms);
-		core_mouse(ui.xy.x, ui.xy.y, b, 0, ms);
+		core_mouse(ui.xy.x, ui.xy.y, b | (notches < 0 ? 8 : 16), mods, ms);
+		core_mouse(ui.xy.x, ui.xy.y, b, mods, ms);
 	}
 }
 
@@ -5260,7 +5579,7 @@ core_key(int r, int base, int mods)
 	if(lk.on)
 		lockkey(r, mods);
 	else if(!escapekey(base, mods) && !bindkey(r, base, mods))
-		typerune(r);	/* Wayland clients repeat keys themselves */
+		typerune(r, base, mods);	/* Wayland clients repeat keys themselves */
 }
 
 void
@@ -5282,7 +5601,7 @@ core_keycode(int code, int down, int r, int base, int mods)
 	if(!bound)
 		keystate(code, down, base);
 	if(down && r >= 0 && !bound)
-		typerune(r);
+		typerune(r, base, mods);
 }
 
 /* A key that no keyboard sent (/wm/ctl): down, up or both. p9wl gets
@@ -5308,7 +5627,7 @@ injectkey(int r, int mods, int how)
 			keystate(code, 1, r);
 			if(how == Kdn && (r == Kshift || r == Kctl || r == Kalt || r == P9_Kaltgr || r == P9_Kmod4))
 				return;		/* held, not typed */
-			typerune(r);
+			typerune(r, r, mods);
 		}
 	}
 	if(how & Kupw)
@@ -5329,7 +5648,7 @@ core_rune(int r, int base, int mods)
 			ext_send("rune %d 0", r);
 		}else{
 			keystate(-1 - base, 1, base);
-			typerune(r);
+			typerune(r, base, mods);
 		}
 	}
 }
@@ -5695,6 +6014,15 @@ wctl(Win *w, int nf, char **f)
 
 	if(nf == 0)
 		return reply("!empty wctl message");
+	if(strcmp(f[0], "drag") == 0 && nf <= 2){	/* its program had a press in it, and gives it away */
+		if(nf == 2 && strcmp(f[1], "move") && strcmp(f[1], "size"))
+			return reply("!drag move, or drag size");
+		if(w->p && w->p->of == 0)
+			return reply("!it isn't a window");
+		if((ui.state == Grab || ui.state == Panelgrab) && ui.w == w)	/* else that is over */
+			drag(w->p ? w->p->of : w->id, nf == 2 && f[1][0] == 's' ? Bordering : Moving);
+		return reply("");
+	}
 	if(w->p && strcmp(f[0], "hide") && strcmp(f[0], "unhide") && strcmp(f[0], "show") && strcmp(f[0], "delete"))
 		return reply("!it is a panel: see its ctl");
 	if(strcmp(f[0], "move") == 0 && nf == 3){
@@ -5716,6 +6044,9 @@ wctl(Win *w, int nf, char **f)
 			unhide(w);
 		winraise(w);
 		focus(w);
+	}else if(strcmp(f[0], "focus") == 0 && nf == 1){	/* as current, but where it is */
+		if(!w->hidden)
+			focus(w);
 	}else if(strcmp(f[0], "full") == 0 && nf <= 2)
 		setfull(w, nf == 2 ? atoi(f[1]) : !w->full);
 	else if(strcmp(f[0], "keys") == 0 && nf == 2)
@@ -5877,8 +6208,8 @@ ctl(int nf, char **f, char *rest)
 		core_mouse(atoi(f[1]), atoi(f[2]), atoi(f[3]), nf == 5 ? strtol(f[4], nil, 0) : 0, wm_msec());
 		return reply("");
 	}
-	if(strcmp(f[0], "scroll") == 0 && (nf == 3 || nf == 4)){	/* DX DY [SOURCE] */
-		core_scroll(atof(f[1]), atof(f[2]), nf == 4 ? atoi(f[3]) & 3 : Swheel, wm_msec());
+	if(strcmp(f[0], "scroll") == 0 && nf >= 3 && nf <= 5){	/* DX DY [SOURCE [MODS]] */
+		core_scroll(atof(f[1]), atof(f[2]), nf >= 4 ? atoi(f[3]) & 3 : Swheel, nf == 5 ? strtol(f[4], nil, 0) : 0, wm_msec());
 		return reply("");
 	}
 	if(strcmp(f[0], "swipe") == 0 && (nf == 4 || nf == 5)){	/* FINGERS DX DY [MODS] */
@@ -6008,6 +6339,17 @@ dark(u32int c)
 	return (c>>16 & 0xFF)*299 + (c>>8 & 0xFF)*587 + (c & 0xFF)*114 < 128*1000;
 }
 
+static void
+borderchanged(Win *w)
+{
+	if(w->full)
+		reshape(w, insetrect(outrect(outof(w)), -borderof(w)));
+	else{
+		newcontent(w);
+		placetitle(w);
+	}
+}
+
 /* style NAME VALUE...: see doc/POLICY.org */
 static char*
 setstyle(int nf, char **f)
@@ -6021,12 +6363,9 @@ setstyle(int nf, char **f)
 		n = within(f[1], 0, 32);
 		if(n != Bw){
 			Bw = n;
-			for(i = 0; i < nwin; i++){
-				if(wins[i]->full)
-					reshape(wins[i], insetrect(outrect(outof(wins[i])), -Bw));
-				else
-					newcontent(wins[i]);
-			}
+			for(i = 0; i < nwin; i++)
+				if(wins[i]->border < 0)
+					borderchanged(wins[i]);
 		}
 	}else if(strcmp(f[0], "active") == 0 && (nf == 2 || nf == 3) && c[0]){
 		style.active[0] = c[0];
@@ -6072,6 +6411,33 @@ setstyle(int nf, char **f)
 	else
 		return reply("!bad style");
 	core_damageall();
+	return reply("");
+}
+
+/* border N, active C [C], inactive C [C]: this window's own; "-": style's again. */
+static char*
+setlook(Win *w, int nf, char **f)
+{
+	u32int c[2];
+	int i, dash;
+
+	dash = nf == 2 && strcmp(f[1], "-") == 0;
+	if(strcmp(f[0], "border") == 0 && nf == 2){
+		i = dash ? -1 : within(f[1], 0, 32);
+		if(i != w->border){
+			damagewin(w->r);
+			w->border = i;
+			borderchanged(w);
+		}
+	}else if((strcmp(f[0], "active") == 0 || strcmp(f[0], "inactive") == 0) && (nf == 2 || nf == 3)){
+		c[0] = dash ? 0 : color(f[1]);
+		c[1] = nf == 3 ? color(f[2]) : c[0];
+		if(!dash && (c[0] == 0 || c[1] == 0))
+			return reply("!bad colour");
+		memmove(w->color[f[0][0] == 'a'], c, sizeof c);
+	}else
+		return reply("!bad look (want border, active or inactive)");
+	damagewin(w->r);
 	return reply("");
 }
 
@@ -6173,6 +6539,22 @@ attached(int session)
 	return reply("!no such session");
 }
 
+/* What is under the pointer: a panel's or a window's id (0: neither), and
+ * where in its picture that is; then where on the screen. */
+static char*
+pointer(void)
+{
+	Win *w;
+	Point p;
+
+	w = nil;
+	if(!lk.on && (w = panelat(ui.xy)) == nil && overat(ui.xy) == nil
+	&& (w = winat(ui.xy)) != nil && !ptinrect(ui.xy, content(w)))
+		w = nil;
+	p = w ? subpt(ui.xy, content(w).min) : ZP;
+	return reply("%d %d %d %d %d", w ? w->id : 0, p.x, p.y, ui.xy.x, ui.xy.y);
+}
+
 char*
 core_request(const char *req)
 {
@@ -6197,6 +6579,8 @@ core_request(const char *req)
 		out = nf == 2 ? lockreq(f[1]) : reply("%d", lk.on);
 	else if(strcmp(f[0], "idle") == 0 && nf == 1)
 		out = idle();
+	else if(strcmp(f[0], "pointer") == 0 && nf == 1)
+		out = pointer();
 	else if(strcmp(f[0], "list") == 0){
 		fmtstrinit(&fmt);
 		for(i = 0; i < nwin; i++)
@@ -6335,6 +6719,14 @@ core_request(const char *req)
 		out = reply("!no such window");
 	else if(strcmp(f[0], "wctl") == 0 && nf >= 2)
 		out = wctl(w, nf-2, f+2);
+	else if(strcmp(f[0], "title") == 0 && nf == 3 && !w->p){
+		/* title N PIXELS: leave that at the top for a title bar */
+		i = titleh(w);
+		w->head = within(f[2], 0, Maxtitle);
+		headchanged(w, i);
+		out = reply("");
+	}else if(strcmp(f[0], "look") == 0 && nf >= 4 && !w->p)
+		out = setlook(w, nf-2, f+2);
 	else if(strcmp(f[0], "task") == 0 && nf == 4 && !w->p){
 		/* task N MAX MIN: have taskbars show it so */
 		ext_send("task %d %d %d %d %.1000s", w->id, w->ext ? w->ext->s : 0, atoi(f[2]) | atoi(f[3])<<1

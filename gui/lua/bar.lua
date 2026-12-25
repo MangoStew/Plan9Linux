@@ -20,9 +20,16 @@
 -- NAME the lines come from there: its events "tell NAME LINE" (wm.tell in
 -- Lua). Then "do NAME" asks for the first, and the line "quit" ends it.
 --
--- It is on every monitor, or that of -output. The other options, and what they
--- are without, are below; -reserve is what windows leave for it: its height,
--- if it is at the top or the bottom.
+-- With -tray, the icons that other programs want there (/wm/tray, by p9session)
+-- are at the right, before that text. A click opens the program, button 3 its menu.
+--
+-- The other options, and what they are without:
+--
+--	-output MONITOR       every monitor
+--	-anchor "top left right", -size 0x26 (0: as wide as the monitor), -margin 0,0,0,0
+--	-reserve N            what windows leave for it: its height, if it is at
+--	                      the top or the bottom
+--	-layer top, -font sans, -fontsize 14, -fg eeeeee, -bg 222222, -radius 0, -pad 10
 
 local opt = {
 	layer = "top", anchor = "top left right", size = "0x26", margin = "0,0,0,0", reserve = "", output = "",
@@ -34,9 +41,11 @@ do
 		local k = arg[i]:match("^%-%-?(%l+)$")
 		if k == "do" then
 			opt.act = true
+		elseif k == "tray" then
+			opt.icons = true
 		else
 			if not opt[k] or not arg[i + 1] then
-				io.stderr:write("p9ui :bar: what is ", arg[i], "? See p9ui's bar.lua\n")
+				io.stderr:write("p9ui :bar: what is ", arg[i], "? p9ui :bar -h lists the options\n")
 				os.exit(2)
 			end
 			i = i + 1
@@ -66,6 +75,47 @@ if not reserve then
 	reserve = (top and not bottom or bottom and not top) and size[2] or 0
 end
 local font = { size = points, font = opt.font }
+
+-- ---- the tray ----
+
+local tray = {}	-- its items, in the order they came
+local ui	-- what its menus are made with
+
+local function trayitem(id)
+	for i, it in ipairs(tray) do if it.id == id then return it, i end end
+end
+
+-- entries is a menu's as ui.menu has them.
+local function trayentries(id, l)
+	local t = {}
+	for _, e in ipairs(l) do
+		if e.line then
+			t[#t + 1] = "-"
+		else
+			t[#t + 1] = { e.label, function() pcall(wm.write, "tray/ctl", ("choose %d %d"):format(id, e.id)) end,
+				off = e.off, check = e.check, radio = e.radio, sub = e.sub and trayentries(id, e.sub) }
+		end
+	end
+	return t
+end
+
+local function trayclick(p, id, x, button)
+	local it = trayitem(id)
+	if not it then return end
+	local function act(what)
+		local all = wm.read("pointer")
+		local sx, sy = all:match("%S+ %S+ %S+ (%S+) (%S+)")
+		pcall(wm.write, "tray/ctl", ("%s %d %s %s"):format(what, id, sx, sy))
+	end
+	ui.tip()
+	if button == 2 then return act("middle") end
+	if button == 1 and not it.onlymenu then return act("click") end
+	if not it.menu then return act("menu") end
+	local ok, l = pcall(function() return json(wm.read("tray/" .. id .. "/menu")) end)
+	if not ok or #l == 0 then return end
+	local bottom = opt.anchor:find("bottom") and not opt.anchor:find("top")
+	ui.menu{ p = p, x = x, y = bottom and -4 or p.h + 4, up = bottom and true or nil, items = trayentries(id, l) }
+end
 
 -- ---- the language ----
 
@@ -203,6 +253,23 @@ local function newbar(name)
 		local left = pad + sum.l
 		local right = math.max(p.w - pad - sum.r, left)
 		local lo, hi = left + 16, right - 16
+		if #tray > 0 then
+			local w = round(h * 0.8)
+			local size = math.min(22, h - 2 * round(h / 6))
+			hi = hi - #tray * w
+			for i, it in ipairs(tray) do
+				local at = right - 8 - (#tray - i + 1) * w
+				if at > left then
+					if p.over == "tray" .. it.id then c:rect(at, round(h / 6), w, h - 2 * round(h / 6), { radius = 6, color = theme.fg .. "20" }) end
+					if it.icon == "" or not c:image(round(at + (w - size) / 2), round((h - size) / 2), size, size, it.icon) then
+						local s = (it.title ~= "" and it.title or it.name):match("[%z\1-\127\194-\244][\128-\191]*") or "?"
+						c:text(at + w / 2, h / 2, s:upper(), { size = points, font = opt.font, color = fg, align = "center" })
+					end
+					if it.urgent then c:circle(at + w - 6, round(h / 6) + 4, 3, { color = theme.urgent }) end
+					c:click(at, 0, w, h, "tray" .. it.id)
+				end
+			end
+		end
 		local x = { l = pad, r = right, c = math.min(math.max((p.w - sum.c) / 2, lo), math.max(hi - sum.c, lo)) }
 		local most = { l = p.w - pad, r = p.w - pad, c = hi }
 		for _, q in ipairs(ps) do
@@ -235,8 +302,27 @@ local function newbar(name)
 			end
 		end
 	end
-	function p.press(name, _, _, button) act(name, button) end
-	function p.wheel(name, way) act(name, way == "up" and 4 or 5) end
+	local function intray(name) return tonumber((name:match("^tray(%d+)$") or "")) end
+	function p.press(name, x, _, button)
+		if intray(name) then trayclick(p, intray(name), x, button) else act(name, button) end
+	end
+	function p.wheel(name, way)
+		if intray(name) then
+			pcall(wm.write, "tray/ctl", ("scroll %d %d"):format(intray(name), way == "up" and -120 or 120))
+		else
+			act(name, way == "up" and 4 or 5)
+		end
+	end
+	function p.enter(name)
+		local it = trayitem(intray(name))
+		if not it then return end
+		p:redraw()
+		local bottom = opt.anchor:find("bottom")
+		ui.tip(p, p.w, bottom and -36 or p.h + 6, it.tip ~= "" and it.tip:match("[^\n]*") or it.title)
+	end
+	function p.leave(name)
+		if intray(name) then ui.tip() p:redraw() end
+	end
 	function p.closed() if bars[name] == p then bars[name] = nil end end
 	return p
 end
@@ -277,6 +363,24 @@ end
 local function show(l)
 	line = l
 	redraw()
+end
+
+if opt.icons then
+	ui = require "widgets"
+	theme.size, theme.font = points, opt.font
+	wm.follow("tray/event", function(l)
+		if not l then
+			tray = {}	-- it starts anew
+		elseif l:sub(1, 5) == "item " then
+			local it = json(l:sub(6))
+			local _, i = trayitem(it.id)
+			tray[i or #tray + 1] = it
+		else
+			local _, i = trayitem(tonumber((l:match("^gone (%d+)$") or "")))
+			if i then table.remove(tray, i) end
+		end
+		redraw()
+	end)
 end
 
 wm.on(function(l)

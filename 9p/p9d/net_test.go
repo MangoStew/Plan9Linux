@@ -59,22 +59,6 @@ func server(t *testing.T, exports string) (addr, data string) {
 	return strings.Replace(nl.Addr().String(), ":", "!", 1), data
 }
 
-// serverRes exports only res, as /res.
-func serverRes(t *testing.T, exports string, res srv9p.Node) (addr string) {
-	t.Helper()
-	conf := t.TempDir()
-	write(t, conf+"/keys", "key proto=dp9ik dom=home user=glenda !password=bunny\n")
-	write(t, conf+"/exports", exports)
-	n := &network{conf: conf, devices: map[string]srv9p.Node{"res": res}}
-	l, err := n.listen("tcp!127.0.0.1!0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
-	go n.serve(l)
-	return strings.Replace(l.Addr().String(), ":", "!", 1)
-}
-
 func client(t *testing.T, pw string) *network {
 	conf := t.TempDir()
 	write(t, conf+"/keys", "key proto=dp9ik dom=home user=glenda !password="+pw+"\n")

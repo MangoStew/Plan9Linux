@@ -27,7 +27,7 @@ func hostTree(s string) (host, tree string) {
 // makes the connection (its keys file has the passwords) and serves it to
 // the kernel, which never sees the other machine's bytes.
 func importCmd(args []string) error {
-	usage := errors.New("usage: import [-abcC] [-ssh] [-p prog] [-u user] host tree [mountpoint [spec]]")
+	usage := badUsage("import")
 	user, prog, ssh := "", "", false
 	var opts []string
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {

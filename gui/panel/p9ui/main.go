@@ -33,6 +33,12 @@
 //	ui/window     the same, for an ordinary window. Its ctl has only label
 //	              TEXT; size W H, to float; full 0|1, current, top, bottom,
 //	              hide, unhide, show and delete
+//	              Both take, while a button is pressed in them, drag move or
+//	              drag size (the window goes with the pointer; a panel is then
+//	              a title bar, by the setting window ID) and
+//	              carry TYPE "LABEL" "DATA"...: that is dragged; carry: it isn't
+//	ui/image      write a file's name, and read its width and height, or have
+//	              an error
 //	ui/N/draw     write a picture, a command a line. It is shown when the
 //	              file closes, or at a line "show", in place of the last.
 //	              Read: the picture there is
@@ -52,12 +58,19 @@
 //	click X Y W H NAME
 //		a place for the mouse, which the events name
 //
+//	clip X Y W H, unclip
+//		what is between is drawn, and clicked, only there; they nest
+//
 //	size W H                    the first, and when it changes
-//	key NAME                    a, A, space, return, escape, up, ctrl-x, f1 ...
-//	click NAME X Y BUTTON       pressed and let go there
+//	key NAME [MODS]             a, A, space, return, escape, up, ctrl-x, f1 ...
+//	click NAME X Y BUTTON [MODS]    pressed and let go there. MODS are those of
+//	                            shift ctrl alt super that are held
 //	press, release, drag        the same; drag is a move in between
 //	enter NAME, leave NAME      the pointer
-//	wheel NAME up|down
+//	wheel NAME up|down [MODS]
+//	dragover NAME X Y TYPE [MODS]   something is dragged over it; dragout: not now
+//	drop NAME X Y TYPE [MODS] "DATA"...   and let go there
+//	dropped N                   what it gave (carry) fell on canvas N, or 0
 //	away                        a press outside, if it has the keyboard
 //	focus 1, focus 0            a window has the keyboard, or not
 //
@@ -73,23 +86,60 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"os"
+	"strings"
+
+	"plan9linux/9p/usage"
+	scripts "plan9linux/gui/lua"
 )
+
+const help = `usage: p9ui [SCRIPT.lua | :NAME] [ARGS]
+       p9ui :NAME -h
+       p9ui -lib
+
+Run a Lua script that draws menus, bars, popups or windows in p9wm. Without
+one, be the server of /wm/ui, which a script starts itself if need be.
+
+Built in; p9ui :menu -h, and so on, says more about one:
+  :menu         the launcher; ls | p9ui :menu -dmenu asks for a script
+  :bar          a line of text as a bar, for scripts
+  :wall FILE    a picture as the wallpaper
+  :power        lock, log out, shut down
+  :osd          notifications, and the volume as it changes
+  :login        the login screen, for p9greet
+  :lock         the lock screen's looks; p9wm does the locking
+`
+
+// scriptHelp is the comment that a built-in script begins with; "" for others,
+// which have their own arguments.
+func scriptHelp(file string) string {
+	name, ok := strings.CutPrefix(file, ":")
+	if !ok {
+		return ""
+	}
+	src, _ := scripts.UI.ReadFile(name + ".lua")
+	var b strings.Builder
+	for l := range strings.Lines(string(src)) {
+		if l, ok = strings.CutPrefix(l, "--"); !ok {
+			break
+		}
+		b.WriteString(strings.TrimPrefix(l, " "))
+	}
+	return b.String()
+}
 
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("p9ui: ")
 	lib := flag.Bool("lib", false, "print the Lua library")
-	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: p9ui [script.lua | :menu | :bar | :wall | :power | :osd | :login | :lock] [args]\n       p9ui -lib")
-	}
-	flag.Parse()
+	usage.Parse(help)
 	var err error
 	switch {
 	case *lib:
 		fmt.Print(library)
 	case flag.NArg() == 0:
 		err = serve()
+	case flag.NArg() == 2 && usage.Asked(flag.Arg(1)) && scriptHelp(flag.Arg(0)) != "":
+		fmt.Print(scriptHelp(flag.Arg(0)))
 	default:
 		err = run(flag.Arg(0), flag.Args()[1:])
 	}

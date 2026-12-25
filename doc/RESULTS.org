@@ -1444,3 +1444,81 @@ connection there was from its address, not this one's. 10 MB in 0.6 s by Wi-Fi.
 - p9way ran a Wayland program through =/wm='s files, also of another machine. What it was good for, waypipe does with
   compression, and p9wl does on one machine. The last commit with it is dd11528.
 - waypipe 0.11 with IceCat, both ends on this machine, on =p9wm -wl=: shows its page, takes typing. eweOS has no package.
+
+** p9desk between two real machines, and all it wants set up (2026-12-25; headless p9wm at both ends, tty2 untried)
+
+Tried without =-ssh=, which was being written that day (=gui/session/p9desk/ssh.go=). The desktop and glados, by Wi-Fi (a
+ping takes 27 to 105 ms), private p9d's with a password of their own. Step 30 on one machine: 34 of 34.
+
+- glados's desktop in a window here: the window after 0.07 s, its first picture after 0.6 to 0.7 s, a typed letter after 85 to 165 ms.
+  Still, it sends 6 KB/s. Made as large as 1348x750: 12 MB in 3 s, as pictures aren't compressed. =seq 20000= wasn't measured (it went
+  into the wrong place in 9term). Its programs use its network, and see our files on =/mnt/term=.
+- Our desktop in a window on glados: works, its sink and source are made in the real PipeWire here, and unloaded at the end.
+- Closing the window: over in 0.4 s, nothing left. The client killed with -9: all gone at the other end after 0.4 s.
+- *Bug*: =kill= of p9desk ends only the =p9 rfork= it became (=9p/p9/rfork.go=, =rforkMain=: it waits, and passes no signal on). The
+  desktop stays, here and there. Seen 3 times of 3. So the handling of SIGTERM in =near= is never reached that way.
+- When the other machine's =p9d -listen= is killed, the desktop ends, but an empty =/tmp/p9desk.N= stays there.
+- Not heard: sound. glados has pactl and PipeWire, but no sound server running and no =pw-cat=: "no sound", and the desktop goes on.
+
+What it wants besides p9 and p9d. The programs did what they should; this is what takes the time:
+
+| What | Where | Without it |
+|---+---+---|
+| p9mountd as root, the group =p9=, a new login; a =p9d= that root owns | both | no window |
+| =~/.config/p9/keys=, mode 600, the same password | both, for each user (glenda and gunter have their own) | =open .../keys: no such file= |
+| =cpu rw USER= in =~/.config/p9/exports= | there | =permission denied (no cpu line in exports)= |
+| =p9d -listen 'tcp!*!17019'=, started by hand: no service file has it, =p9run='s p9d lacks it | there | =connection refused= |
+| that p9d started again after each =p9run=, which kills all of the user's p9d but p9desk's own (=mine p9d=) | there | the same |
+| the port open in the firewall | there | not needed on these two |
+| p9desk in a login shell's PATH, else =-p= (here =-p /var/guix/profiles/per-user/gunter/p9/bin/p9desk=) | there | =p9desk: command not found=, 127 |
+| kitty in the PATH of the =p9run= beside that p9desk (glados: =out/= has it, =/usr/local/bin= doesn't) | there | 9term |
+| =pactl= and a running sound server; =pw-cat= here | there, here | no sound |
+| =xwayland-satellite=, =Xwayland= | there | no X programs |
+
+- The first seven are p9desk's own doing: two files there, one here, a daemon with a flag, a port, a path. =-ssh= is to take away the keys,
+  exports, =-listen=, the port and p9run's kill; p9mountd and =-p= stay. To take away the rest: look for p9desk
+  in =/usr/local/bin= and =/var/guix/profiles/per-user/*/p9/bin= when the PATH hasn't got it.
+- glados's =init.lua= makes alt the key for shortcuts, so in its window it is alt-return, not super-return.
+
+** p9desk -ssh, and p9invite (2026-12-25; headless only, tty2 untried)
+
+- =p9desk -ssh user@host= serves the other machine a tree of three things on ssh's input and output: =wm= (a new window by
+  wsyswin), =audio= and =desk= (what was asked for). It has no way to our files. =p9desk -there -stdio= is the other end; what
+  it does is in =desk=, so the command of a key can be fixed.
+- glados's desktop here, by Wi-Fi, 1.1 s from the command to its policy. A resize to 1360x760 with a photo as the
+  wallpaper: 8.5 MB, 1.6 to 1.9 s to the last picture. =ssh -C=: 5 MB, no faster. So it isn't set; =~/.ssh/config= can.
+- *Bug mended*: =9p/dev/export= read files with ReadAt, which waits until the buffer is full, so nothing came of a
+  directory with a mounted device below it (=/wm/kbd=). It uses =ufs.ReadOnce= now, as rcpu did.
+- =p9invite= makes a Linux user, since a desktop has a terminal in it: what a guest can't do is the kernel's
+  to say, not ours. A random name, no password, one key with =restrict,command==.
+- Found by its test in a VM: useradd without =-U= can put the guest in a group that others have; a password of "!" locks
+  the key out too; without pkill =-d= said "gone" while the programs ran (it goes by =/proc= now, and fails if some stay).
+- Not limited: memory, processors, disk and network use of a guest. No review by others.
+
+** experiments/, p9desk by ssh only, one installer (2026-12-25; headless only, tty2 untried)
+
+- =rcpu -h any=, =/srv/res=, =p9 vnet= and =p9invite= went to =experiments/=: nobody uses them, and p9 and p9d had code for
+  them. =rcpu-any= is a script now: it asks for the load by rcpu itself, so no machine has to export =/res=.
+- =p9desk HOST= went by rcpu, which needed keys, exports and =-listen=, and gave that machine our files. =-ssh= needs none of
+  it, so it is the only way, without the flag.
+- =install.sh=, =setup-wm.sh= and =install-lib.sh=: which one to run was not clear. Now =install.sh=, which asks if you want the
+  desktop too; the rest is in =etc/install/=. Tried with =--destdir= only, not as a real installation.
+- Tests that take a port by =20000 + $$ % 20000= can meet when they run together: step 30 has its own range.
+
+** What a desktop made of scripts needs (2026-12-25; headless only, tty2 untried)
+
+Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do without, or worked around:
+
+- p9ui hears of modifiers, by a message in =shm= (=mods 1=) that other programs don't send, so for them nothing changed. With
+  the key itself known, ctrl-h and backspace differ. Such windows also get the pointer when they aren't current.
+- Title bars are panels with a window: p9wm keeps their place, stacking, hiding and animation, so they can't lag. The
+  border and corners go round both; GPU and CPU draw the same pixels (=gpucheck=).
+- A press may become a move of the window (=drag= in its ctl). Its program then hears the button go up far outside, so no
+  click comes of it.
+- The policy has timers, =dragend=, =enter=, and borders per window; warren has =warren.follow=.
+- =clip=; an image that is bad is left out and told, where it ended the script before.
+- Widgets as a library, begun as XF9P's; drag and drop in p9ui's server; =/wm/tray=, over a D-Bus client of our own.
+- p9session has the tray by default only in p9run's own p9wm: one in a window would take the icons of the desktop it is in.
+- Not done: drag and drop with Wayland programs; tray icons of X's older kind.
+- *Bug mended*: p9session's D-Bus reader panicked if its connection was closed while it read; nothing did that before.
+- =test/step37-desktop.sh=: 93 checks, also with =P9WM_GPU=on=.

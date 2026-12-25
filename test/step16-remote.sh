@@ -22,7 +22,7 @@ mkdir -p "$T/far/srv" "$T/far/conf" "$T/near/srv" "$T/near/conf" "$T/pub" "$T/m"
 umask 077
 echo "key proto=dp9ik dom=test user=glenda !password='open sesame'" >"$T/far/conf/keys"
 echo "key proto=dp9ik dom=test user=glenda !password='open sesame'" >"$T/near/conf/keys"
-printf '%s rw glenda\n/dev rw glenda\n/proc rw glenda\n/sd ro glenda\n/res ro glenda\ncpu rw glenda\npost rw glenda\n' "$T/pub" >"$T/far/conf/exports"
+printf '%s rw glenda\n/dev rw glenda\n/proc rw glenda\n/sd ro glenda\ncpu rw glenda\npost rw glenda\n' "$T/pub" >"$T/far/conf/exports"
 cp "$T/far/conf/exports" "$T/exports"
 rules() { printf '%s\n' "$@" >"$T/far/conf/exports"; } # read anew each time
 all() { cp "$T/exports" "$T/far/conf/exports"; }
@@ -146,9 +146,8 @@ check "proc: read"                 near 'p9 import $A /proc $T/m && [ "$(cat $T/
 check "proc: kill"                 near 'p9 import $A /proc $T/m && echo kill >$T/m/'$Z'/ctl'
 check "proc: killed"               waitfor '! kill -0 '$Z
 check "sd: the list"               near 'p9 import $A /sd $T/m && cat $T/m/sdctl && for d in $(cut -d" " -f1 $T/m/sdctl); do grep -q "^geometry" $T/m/$d/ctl || exit 1; done'
-check "res: what it has"           near 'p9 import $A /res $T/m && grep -q "^cores [1-9]" $T/m/cpu && grep -q "^total [1-9]" $T/m/mem && [ "$(cat $T/m/sysname)" = "$(uname -n)" ] && cat $T/m/gpu $T/m/disk >/dev/null'
 rules "/ rw glenda"
-check "/ includes none of these"   near 'p9 import $A $T/pub $T/m && p9 unmount $T/m && for t in /dev /proc /sd /res /proc/self; do ! p9 import $A $t $T/m 2>/dev/null || exit 1; done'
+check "/ includes none of these"   near 'p9 import $A $T/pub $T/m && p9 unmount $T/m && for t in /dev /proc /sd /proc/self; do ! p9 import $A $t $T/m 2>/dev/null || exit 1; done'
 all
 
 # ---- /env

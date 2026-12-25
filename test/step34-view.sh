@@ -1,9 +1,9 @@
 #!/bin/sh
 # Step-34 test: p9view, setuid root, in a VM: windows of p9wm -ns with /wm and
 # sudo, and what a user may try with a setuid program; and p9greet under the
-# real greetd. It needs QEMU, and
+# real greetd; and p9invite with a real sshd. It needs QEMU, and
 # Guix: the VM runs the host's kernel and /gnu/store. Nothing here is root.
-#   ./dev.sh ./build.sh && ./dev.sh test/step34-view.sh [windows|hand|without|greetd ...]
+#   ./dev.sh ./build.sh && ./dev.sh test/step34-view.sh [windows|hand|without|greetd|guest|guestbb ...]
 # Each part has a VM of its own; they run at the same time.
 cd "$(dirname "$0")/.." || exit 1
 . ./cc.sh
@@ -26,11 +26,13 @@ python=$(command -v python3 >/dev/null && real python3 || echo "$(guix build pyt
 sudo=$(guix build sudo | tail -n 1)
 pam=$($PKG_CONFIG --variable=libdir pam)/security
 ln -s "$(real bash)" "$T/t/bash"
-cp bin/p9 bin/p9d bin/p9mountd bin/p9view bin/p9wm bin/p9greet bin/p9ui bin/p9msg gui/session/p9run etc/p9wm.desktop "$T/t/bin/"
+cp bin/p9 bin/p9d bin/p9mountd bin/p9view bin/p9wm bin/p9greet bin/p9ui bin/p9msg bin/p9desk gui/session/p9run experiments/p9invite etc/p9wm.desktop "$T/t/bin/"
 cp test/step34-inside.sh "$T/t/inside.sh"
 cat >"$T/t/env" <<X
 export PATH=/usr/local/bin:$GUIX_ENVIRONMENT/bin:$PLAN9/bin:$(dirname "$python")
-export PLAN9=$PLAN9 CC= SUDO=$sudo/bin/sudo GREETD=$(guix build greetd | tail -n 1)/sbin/greetd PAM=$pam UTIL=$(guix build util-linux | while read -r d; do [ -x "$d/bin/unshare" ] && echo "$d"; done)
+export SHADOW=$(guix build shadow | tail -n 1) BUSYBOX=$(guix build busybox | tail -n 1)/bin/busybox
+PATH=\$PATH:$(dirname "$(real ssh)"):$(dirname "$(real sshd)")
+export GUIX_ENVIRONMENT=$GUIX_ENVIRONMENT PLAN9=$PLAN9 CC= SUDO=$sudo/bin/sudo GREETD=$(guix build greetd | tail -n 1)/sbin/greetd PAM=$pam UTIL=$(guix build util-linux | while read -r d; do [ -x "$d/bin/unshare" ] && echo "$d"; done)
 X
 kvm=; [ ! -w /dev/kvm ] || kvm="-accel kvm -cpu host"
 vm() {	# PART: its console goes to $T/PART
@@ -41,7 +43,7 @@ vm() {	# PART: its console goes to $T/PART
 		-virtfs local,path="$T/$1.t",mount_tag=t,security_model=none,readonly=on \
 		</dev/null 2>&1 | tr -d '\r' >"$T/$1"
 }
-parts=${*:-windows hand without greetd}
+parts=${*:-windows hand without greetd guest guestbb}
 for p in $parts; do vm $p & done
 wait
 r=0

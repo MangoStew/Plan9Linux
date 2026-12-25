@@ -49,6 +49,8 @@ local warren = {
 	osd = true,		-- by p9ui: notifications, and the volume as it changes; or false
 	lock = ":lock",		-- the lock screen's looks, a script for p9ui; false: p9wm's own plain one
 	notify = true,		-- /wm/notify, by p9session, if nobody has it
+	tray = true,		-- icons of programs in the bar (/wm/tray, by p9session)
+	follow = false,		-- true: the window the pointer goes into is the current one
 	session = true,		-- under p9run: p9session is also /wm/session (idle and sleep lock, your programs) and /wm/settings
 	-- A burrow under the pines. The blue only says "you are here". The
 	-- windows', the menus' and the bar's; what wm.style is told in init.lua wins.
@@ -260,16 +262,18 @@ local function startwall()
 	haswall = warren.wallpaper and true or false
 	if haswall then wm.spawn("p9ui :wall -tell wallpaper " .. quoted(warren.wallpaper)) end
 end
+local theme
 local function startbar()
 	wm.tell("bar quit")
 	if warren.bar then
 		local more = type(warren.bar) == "string" and warren.bar
 			or "-size 0x32 -margin 10,14,0,14 -radius 16 -pad 8 -bg " .. warren.colors.bg:gsub("^#", ""):sub(1, 6) .. "d0"
-		wm.spawn(string.format("p9ui :bar -tell bar -do -font %s -fg %s -bg %s %s", quoted(warren.font), warren.colors.fg, warren.colors.bg, more))
+		wm.spawn(string.format("p9ui :bar -tell bar -do %s -font %s -fg %s -bg %s %s %s", warren.tray and "-tray" or "",
+			quoted(warren.font), warren.colors.fg, warren.colors.bg, more, theme()))
 	end
 end
 
-local function theme()
+function theme()
 	local c = warren.colors
 	return string.format("theme.bg=%sd8 theme.fg=%s theme.dim=%s theme.border=%s theme.accent=%s theme.ink=%s theme.urgent=%s theme.font=%s",
 		c.bg:gsub("^#", ""):sub(1, 6), c.fg, c.dim, c.border, c.accent, ink(c.accent), c.urgent, quoted(warren.font))
@@ -676,6 +680,32 @@ wm.on("geom", function(id, x0, y0, x1, y1)
 	end
 end)
 
+-- One that a title bar of its own moved (p:movewindow): tiled, it changes
+-- places with the window it was let go on.
+wm.on("dragend", function(id, how, x, y)
+	local w = win[id]
+	if not w or w.float or w.full or layoutof(monof(id)) == "float" then return end
+	x, y = tonumber(x), tonumber(y)
+	for _, o in ipairs(wm.windows()) do
+		if o.id ~= id and win[o.id] and visible(o.id) and not win[o.id].float and x >= o.x0 and x < o.x1 and y >= o.y0 and y < o.y1 then
+			local i, j = index(id), index(o.id)
+			order[i], order[j] = order[j], order[i]
+			w.mon, win[o.id].mon = win[o.id].mon, w.mon
+			w.ws, win[o.id].ws = win[o.id].ws, w.ws
+			break
+		end
+	end
+	warren.arrange()
+end)
+
+wm.on("enter", function(id)
+	if warren.follow and id ~= 0 and win[id] and id ~= sel then
+		select(id)
+		wm.focus(id, true)	-- not on top of others for that
+		status()
+	end
+end)
+
 wm.onplace(function()
 	local o = (out(selmon) or outs[1]).use
 	local w, h = o.x1 - o.x0, o.y1 - o.y0
@@ -870,7 +900,7 @@ function warren.start()
 		wm.spawn("sh -c 'p9msg -r " .. is .. " >/dev/null 2>&1 || exec p9session" .. args .. "'")
 	end
 	if warren.session and srv and os.getenv("P9WM_SESSION") == srv then
-		services("session/state", warren.notify and "" or " -only session,settings")
+		services("session/state", warren.notify and "" or " -only session,settings,tray")
 	elseif warren.notify then
 		services("notify/log", " -only notify")
 	end

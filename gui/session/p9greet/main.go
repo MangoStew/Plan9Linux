@@ -41,6 +41,7 @@ import (
 	"time"
 
 	"plan9linux/9p/srv9p"
+	"plan9linux/9p/usage"
 	"plan9linux/gui/lua"
 	"plan9linux/gui/wmsrv"
 )
@@ -186,6 +187,13 @@ func start(name string, args ...string) (*exec.Cmd, error) {
 	return c, c.Start()
 }
 
+const help = `usage: p9greet [flags] [theme.KEY=VALUE...]
+
+The login screen, for greetd to start (doc/INSTALL.org). It offers p9wm, the
+sessions of -session, and the Wayland ones that are installed. The log is
+~/.local/state/p9/greet.log.
+`
+
 func main() {
 	log.SetFlags(log.LstdFlags)
 	log.SetPrefix("p9greet: ")
@@ -204,7 +212,7 @@ func main() {
 		g.sessions = append(g.sessions, choice{name, cmd})
 		return nil
 	})
-	flag.Parse()
+	usage.Parse(help)
 
 	path := os.Getenv("GREETD_SOCK")
 	if path == "" {

@@ -87,6 +87,11 @@ import (
 //	         "alpha 1": the pixels are a8r8g8b8, premultiplied, and what is
 //	         behind shows through them, if the policy's look has alpha on and
 //	         a GPU draws it. A panel's (panel.go) are always so, and need neither
+//	         "mods 1": mouse's buttons have the modifiers held as well, 256
+//	         shift, 512 ctl, 1024 alt, 2048 super; moves and the wheel come
+//	         although another window is the current one; and a drag goes on
+//	         outside the window. Before a "c", kbd has a "b": a character
+//	         that is @ and those modifiers (1, 2, 4, 8), and the key, unshifted
 //
 // They work through a session: a devdraw client of the core, made when one
 // of the files is first opened. It covers the window's other clients (the
@@ -451,6 +456,8 @@ func (s *session) kbdPump() {
 				s.keys = nil
 				s.keyState('K')
 			}
+		case 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19: // Keymods
+			s.putKbd(string([]rune{'b', '@' + r>>24 - 4, r & 0xFFFFFF}))
 		default:
 			if s.kbdopen {
 				s.putKbd(string([]rune{'c', r}))
@@ -1017,8 +1024,8 @@ func openShm(s *session, _ uint8) (*devHandle, error) {
 			awake.Store(f[1] != "0")
 			_, err := req("awake " + f[1])
 			return err
-		case f[0] == "alpha" && len(f) == 2:
-			_, err := req("alpha " + f[1])
+		case (f[0] == "alpha" || f[0] == "mods") && len(f) == 2:
+			_, err := req(f[0] + " " + f[1])
 			return err
 		case f[0] == "show" && (len(f) == 1 || len(f) == 2 || len(f) == 5):
 			r, err := req(strings.Join(f, " "))
@@ -1032,7 +1039,7 @@ func openShm(s *session, _ uint8) (*devHandle, error) {
 			s.mu.Unlock()
 			return nil
 		}
-		return errors.New("bad shm message (want: buf pid fd width height stride, show [minx miny maxx maxy], dmabuf slot pid ..., show slot, sock pid fd fd, awake 0|1, or alpha 0|1)")
+		return errors.New("bad shm message (want: buf pid fd width height stride, show [minx miny maxx maxy], dmabuf slot pid ..., show slot, sock pid fd fd, awake 0|1, alpha 0|1, or mods 0|1)")
 	}
 	*h = devHandle{
 		write: func(p []byte) error {

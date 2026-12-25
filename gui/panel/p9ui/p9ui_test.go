@@ -183,9 +183,67 @@ func TestEvents(t *testing.T) {
 
 func TestKeyName(t *testing.T) {
 	for r, s := range map[rune]string{'a': "a", 'é': "é", ' ': "space", 24: "ctrl-x", 0xF005: "f5", 0xF011: "left", 0xF100: "0xF100"} {
-		if keyName(r) != s {
-			t.Error(r, keyName(r), s)
+		if got := keyName(panel.Event{Rune: r}); got != s {
+			t.Error(r, got, s)
 		}
+	}
+	for _, x := range []struct {
+		r, base rune
+		mods    panel.Mods
+		want    string
+	}{
+		{8, 'h', panel.Ctrl, "ctrl-h ctrl"}, {9, 'i', panel.Ctrl | panel.Shift, "ctrl-i shift ctrl"}, {9, 9, panel.Ctrl, "tab ctrl"},
+		{8, 8, panel.Ctrl, "backspace ctrl"}, {27, 27, panel.Alt, "escape alt"}, {0xF011, 0xF011, panel.Shift, "left shift"}, {'A', 'a', panel.Shift, "A shift"},
+	} {
+		if got := keyName(panel.Event{Rune: x.r, Base: x.base, Mods: x.mods}) + held(x.mods); got != x.want {
+			t.Error(got, x.want)
+		}
+	}
+}
+
+// clip is for what comes after it, and one in another is of both.
+func TestClip(t *testing.T) {
+	c := &canvas{}
+	h := &drawHandle{c: c}
+	for _, l := range []string{"clip 10 10 20 20", "rect 0 0 40 40", "click 0 0 40 40 a", "clip 0 0 15 40", "rect 0 0 40 40 color ff0000", "clip 30 0 9 9",
+		"rect 0 0 40 40", "unclip", "unclip", "unclip", "click 0 0 5 5 b"} {
+		if err := h.line(l); err != nil {
+			t.Fatal(l, err)
+		}
+	}
+	if h.line("unclip") == nil {
+		t.Error("one unclip too many")
+	}
+	v := panel.NewCanvas(80, 80)
+	if err := new(art).paint(v, h.ops, 2); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct{ x, y, r, a int }{{19, 30, 0, 0}, {20, 20, 255, 255}, {29, 59, 255, 255}, {31, 59, 0xe8, 255}, {59, 59, 0xe8, 255}, {60, 59, 0, 0}, {30, 60, 0, 0}} {
+		if k := 4 * (x.y*80 + x.x); int(v.Pix[k+2]) != x.r || int(v.Pix[k+3]) != x.a {
+			t.Error(x, v.Pix[k:k+4])
+		}
+	}
+	for _, x := range []struct {
+		x, y float64
+		want string
+	}{{4, 4, "b"}, {9, 12, ""}, {12, 12, "a"}, {31, 12, ""}} {
+		if got := under(h.ops, x.x, x.y); got != x.want {
+			t.Error(x, got)
+		}
+	}
+}
+
+// An image that is bad leaves the rest there, and its error gives way.
+func TestBadImage(t *testing.T) {
+	ops := []op{{kind: "image", w: 9, h: 9, s: `/no "such"`}, {kind: "rect", w: 9, h: 9, color: color.NRGBA{A: 255}, scale: 1}}
+	c := panel.NewCanvas(9, 9)
+	err := new(art).paint(c, ops, 1)
+	if err == nil || !strings.HasPrefix(err.Error(), badImageIs+`"/no \"such\"" "`) || alpha(c, 4, 4) != 255 {
+		t.Error(err)
+	}
+	ops = append(ops, op{kind: "text", s: "a", size: 9, font: "/none.ttf"})
+	if err := new(art).paint(c, ops, 1); err == nil || strings.HasPrefix(err.Error(), badImageIs) {
+		t.Error(err)
 	}
 }
 

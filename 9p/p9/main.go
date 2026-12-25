@@ -13,15 +13,12 @@
 //	rexport [-u user] [-s name] [-m mtpt] tree host [cmd ...]
 //	                                     give another machine a tree of ours
 //	rcpu [-n] [-u user] [-h host] [-c cmd ...]
-//	                                     run there, our namespace on /mnt/term;
-//	                                     host any: the least busy one of
-//	                                     ~/.config/p9/cpus
+//	                                     run there, our namespace on /mnt/term
 //	env [cmd ...]                        run cmd with the environment in /env
 //	view cmd ...                         run cmd with a window's files on /wm,
 //	                                     as p9wm -ns does; sudo works there
 //	unmount [new] old                    undo a bind or mount
 //	ns                                   print the namespace
-//	vnet [cmd ...]                       run cmd with its connections made by /net
 //
 // p9d makes the connections; outside a namespace p9 finds it through $P9SRV.
 // bind, mount, import and unmount only work inside an rfork namespace. In
@@ -32,6 +29,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"plan9linux/9p/usage"
 )
 
 var cmds = map[string]func([]string) error{
@@ -48,7 +47,6 @@ var cmds = map[string]func([]string) error{
 	"view":     viewCmd,
 	"unmount":  unmountCmd,
 	"ns":       nsCmd,
-	"vnet":     vnetCmd,
 }
 
 func main() {
@@ -60,25 +58,27 @@ func main() {
 		}
 		return
 	}
-	if st := os.Getenv(vnetEnv); st != "" {
-		if err := vnetStage(st, os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "vnet:", err)
-			os.Exit(1)
-		}
-		return
-	}
 	name, args := filepath.Base(os.Args[0]), os.Args[1:]
 	if _, ok := cmds[name]; !ok {
 		if len(args) == 0 {
-			fmt.Fprintln(os.Stderr, "usage: p9 rfork|newns|bind|mount|import|exportfs|rexport|rcpu|env|view|unmount|ns|vnet args...")
+			fmt.Fprint(os.Stderr, p9Help)
 			os.Exit(2)
+		}
+		if usage.Asked(args[0]) {
+			fmt.Print(p9Help)
+			return
 		}
 		name, args = args[0], args[1:]
 	}
 	run, ok := cmds[name]
 	if !ok {
-		fmt.Fprintf(os.Stderr, "p9: unknown command %q\n", name)
+		fmt.Fprintf(os.Stderr, "p9: unknown command %q; p9 -h lists them\n", name)
 		os.Exit(2)
+	}
+	// rcpu's -h with something after it is a host
+	if len(args) > 0 && usage.Asked(args[0]) && help[name] != "" && (name != "rcpu" || args[0] != "-h" || len(args) == 1) {
+		fmt.Print(help[name])
+		return
 	}
 	if err := run(args); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)

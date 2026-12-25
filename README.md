@@ -17,7 +17,7 @@ Three parts, all experimental:
 On Linux, x86_64:
 
 ```
-./install.sh          # p9d, p9, p9mountd; ./setup-wm.sh adds p9wm
+./install.sh          # asks if you want the desktop (p9wm) too
 p9d &                 # after logging in again
 export PATH=/usr/local/bin/9:$PATH
 rfork                 # a shell in a namespace of its own
@@ -35,6 +35,7 @@ elsewhere.
 | [DESIGN.org](doc/DESIGN.org) | design of the core: p9d, namespaces, import/export |
 | [RENDER.org](doc/RENDER.org) | design of the renderer |
 | [NEXT.org](NEXT.org) | state, open items, tests |
+| [experiments/](experiments/README.org) | things nobody uses yet: the least busy of several machines, any program by `/net`, guests |
 | [HACKING.org](doc/HACKING.org) | code map, pitfalls, decisions |
 | [RESULTS.org](doc/RESULTS.org) | findings and test results, by step |
 
@@ -116,7 +117,6 @@ files on `/mnt/term`; `rexport` gives the other machine a tree of ours:
 rcpu -h box                          # a shell there
 rcpu -h box -c make                  # our terminal, its processor
 rcpu -n -h box -c uptime             # without giving it our files
-rcpu -h any -c make                  # on the least busy machine
 rexport -s mine ~/src box            # there: mount /srv/mine /n/mine
 ```
 
@@ -125,28 +125,17 @@ need lines of their own in the other end's `exports`:
 
 ```
 cpu         rw      glenda           # may run any command as you
-/res        ro      glenda           # how busy this machine is, for -h any
 post        rw      glenda           # may post services in your /srv
 ```
 
 - `rcpu` lets the other machine read and write all your files while it
   runs, as 9front's does. Not one you trust? `-n`.
-- `any` is one of those in `~/.config/p9/cpus`, a line each: `host [user]`.
-  It goes by load for each core, and counts what we have running there; one
-  that is down is passed over. There is no limit on what a job uses there.
-- To compile with all of them, `make -j16 CC=farcc`, where `farcc` is
-  (each needs p9mountd, the compiler and its headers):
-
-  ```
-  #!/bin/sh
-  exec rcpu -h any -c sh -c 'cd "/mnt/term$1" && shift && exec cc "$@"' sh "$PWD" "$@" </dev/null
-  ```
 - 9front's scripts are recognised and done in Go; none is ever run.
 
 ### A desktop of another machine
 
 ```
-p9desk box                           # its desktop, in a window here
+p9desk glenda@box                    # its desktop, in a window here
 ```
 
 A new p9wm session on box, not what is on its screen. Programs in it are box's and
@@ -154,8 +143,8 @@ use its network; screen, keyboard, mouse, snarf buffer, speakers and microphone
 are yours. The window has all the keys, super too: `super-escape` takes them back,
 and gives them again. Closing the window ends the session.
 
-- box needs p9wm, p9mountd, `p9d -listen` and the `cpu` line above. It is an `rcpu`:
-  box can use your files while it runs.
+- box needs this package, p9mountd and sshd. It gets that window and your sound,
+  none of your files.
 - Sound is for programs that speak PulseAudio's protocol (`-sound=false`,
   `-mic=false`). The microphone is on only while one records.
 - Pictures aren't compressed: fine for text, poor for films.
@@ -163,7 +152,7 @@ and gives them again. Closing the window ends the session.
 
 ### Devices as files
 
-p9d posts `/srv/{net,dev,proc,sd,res}`; mount them where you like, or import them:
+p9d posts `/srv/{net,dev,proc,sd}`; mount them where you like, or import them:
 
 ```
 mount /srv/dev /n/dev; cat song.pcm >/n/dev/audio
@@ -176,12 +165,11 @@ import box /dev /n/box; mpv /n/box/cam/mjpeg
 | `dev/cam/`, `dev/screen/` | `ctl` (`fps 30`, `quality 80`, `res 1280x720`, `device /dev/video0`), `frame` (a JPEG), `stream` (each with its length), `mjpeg` |
 | `proc/N/` | proc(3): `args ctl fd note noteid notepg status text` |
 | `sd/` | sd(3): each disk's `ctl`, `data`, partitions; needs the rights to `/dev/sda` |
-| `res/` | what the machine has and how busy it is: `sysname cpu mem gpu disk`, sizes in bytes |
 | `/env` | in a namespace: a file for each variable; `p9 env cmd` runs cmd with them |
 
 - They use pw-cat or pacat, pactl, ffmpeg, and grim if the screen isn't p9wm's.
   The camera is on only while someone reads.
-- `/dev`, `/proc`, `/sd` and `/res` too need lines of their own in `exports`: `/` does not
+- `/dev`, `/proc` and `/sd` too need lines of their own in `exports`: `/` does not
   include them. `/dev` means microphone, camera and screen.
 - As a webcam for other programs: `ffmpeg -f mjpeg -i /n/box/cam/mjpeg -f v4l2 /dev/video9`
   (v4l2loopback; untried).

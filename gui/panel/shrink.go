@@ -82,7 +82,7 @@ func (p plane) shrink(w, h int, x0, y0, x1, y1 float64) []byte {
 // many times faster than the general way, which also takes a hundred
 // megabytes for a large one. False: it isn't for this one.
 func (c *Canvas) shrink(m image.Image, r, b image.Rectangle) bool {
-	if r.Empty() || !r.In(c.Bounds()) || 2*b.Dx() < 3*r.Dx() || 2*b.Dy() < 3*r.Dy() || !b.In(m.Bounds()) || m.Bounds().Min != (image.Point{}) {
+	if r.Empty() || !r.In(c.area()) || 2*b.Dx() < 3*r.Dx() || 2*b.Dy() < 3*r.Dy() || !b.In(m.Bounds()) || m.Bounds().Min != (image.Point{}) {
 		return false
 	}
 	var planes [3]plane

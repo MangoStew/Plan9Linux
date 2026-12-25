@@ -1,6 +1,6 @@
 #!/bin/sh
-# Step-30 test, headless: p9wm in a window (-b win), and p9desk, with two p9d's
-# on this machine: "far" has the desktop, "near" the window. Run as step 9:
+# Step-30 test, headless: p9wm in a window (-b win), and p9desk, by a real sshd of
+# ours on this machine: "far" has the desktop, "near" the window. Run as step 9:
 #   ./dev.sh ./build.sh
 #   P9D=$(guix build -f guix-tools.scm)/bin/p9d sg p9 -c "./dev.sh test/step30-desk.sh"
 # BIN=.../bin: a package's programs instead of bin/.
@@ -8,8 +8,8 @@
 cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9desk-test.XXXXXX")
 export T BIN=${BIN:-$PWD/bin}; export PATH="$BIN:$PATH" P9MOUNTD=${P9MOUNTD:-/run/p9mountd.sock} P9D=${P9D:-$PWD/bin/p9d}
-F= N= P= X= L=
-trap 'kill $X $P $L 2>/dev/null; sleep 0.3; kill $F $N 2>/dev/null; rm -rf "$T"' EXIT
+N= P= X= S=
+trap 'kill $X $P 2>/dev/null; sleep 0.3; kill $S $N 2>/dev/null; rm -rf "$T"' EXIT
 waitfor() { for i in $(seq 120); do eval "$1" >/dev/null 2>&1 && return 0; sleep 0.05; done; return 1; }
 pass=0 fail=0
 check() { d=$1; shift; if out=$("$@" 2>&1); then pass=$((pass+1)); echo "PASS $d"; else fail=$((fail+1)); echo "FAIL $d: $out"; fi; }
@@ -18,11 +18,9 @@ t() { eval "$1"; }
 unset DISPLAY WAYLAND_DISPLAY winid wsysid
 export XDG_CONFIG_HOME=$T/cfg XDG_CACHE_HOME=$T/cache
 
-mkdir -p "$T/far/srv" "$T/far/conf" "$T/far/run" "$T/near/srv" "$T/near/conf" "$T/near/ns" "$T/near/run" "$T/fake" "$T/cfg"
+mkdir -p "$T/far/run" "$T/near/srv" "$T/near/conf" "$T/near/ns" "$T/near/run" "$T/fake" "$T/cfg"
 chmod 700 "$T/far/run" "$T/near/run"
 umask 077
-echo "key proto=dp9ik dom=test user=glenda !password='open sesame'" | tee "$T/far/conf/keys" >"$T/near/conf/keys"
-echo "cpu rw glenda" >"$T/far/conf/exports"
 
 # far's sound server: a module is a fifo; use and unuse say that a program came or went
 cat >"$T/fake/pactl" <<'X'
@@ -39,17 +37,36 @@ cat >"$T/fake/pw-cat" <<'X'
 #!/bin/sh
 case $1 in -p) cat >>"$T/played";; -r) echo on >>"$T/mic"; while printf recorded; do sleep 0.05; done;; esac
 X
-printf '#!/bin/sh\nexec sh -c "$2"\n' >"$T/shell"	# no login shell: it could set PATH, and find the real pactl
-chmod +x "$T/fake/"* "$T/shell"
+chmod +x "$T/fake/"*
 use() { echo "1 7 x" >"$T/pulse/$1s"; : >"$T/pulse/$1.ev"; }
 unuse() { rm -f "$T/pulse/$1s"; : >"$T/pulse/$1.ev"; }
 
-PORT=$((20000 + $$ % 20000)); A="127.0.0.1!$PORT"
-SHELL=$T/shell XDG_RUNTIME_DIR=$T/far/run PATH=$T/fake:$PATH HOME=$T \
-	$P9D -srv "$T/far/srv" -conf "$T/far/conf" -listen "tcp!127.0.0.1!$PORT" 2>"$T/far/log" & F=$!
+SSHD=$(command -v sshd) && SSH=$(command -v ssh) || { echo "SKIP: no sshd or ssh"; exit 0; }
+SPORT=$((10000 + $$ % 10000)); A="127.0.0.1!$SPORT"
+DESK="p9desk -p $BIN/p9desk"
+mkdir "$T/home" "$T/ssh"
+echo "PATH=$T/fake:$PATH" >"$T/home/.bashrc"	# a login shell sets its own
+for k in host key only; do ssh-keygen -q -t ed25519 -N '' -f "$T/$k"; done
+{ cat "$T/key.pub"; echo "restrict,command=\"$BIN/p9desk -there\" $(cat "$T/only.pub")"; } >"$T/auth"
+cat >"$T/sshd.conf" <<X
+Port $SPORT
+ListenAddress 127.0.0.1
+HostKey $T/host
+AuthorizedKeysFile $T/auth
+PidFile none
+StrictModes no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+SetEnv HOME=$T/home T=$T XDG_RUNTIME_DIR=$T/far/run P9D=$P9D P9MOUNTD=$P9MOUNTD
+X
+"$SSHD" -D -e -f "$T/sshd.conf" 2>"$T/sshd.log" & S=$!
+echo "[127.0.0.1]:$SPORT $(cat "$T/host.pub")" >"$T/known"; echo "$T/key" >"$T/use"
+printf '#!%s\nexec %s -F none -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityFile=$(cat %s) -o UserKnownHostsFile=%s "$@"\n' \
+	"$(command -v sh)" "$SSH" "$T/use" "$T/known" >"$T/ssh/ssh"; chmod +x "$T/ssh/ssh"
+export PATH="$T/ssh:$PATH"
 export XDG_RUNTIME_DIR=$T/near/run P9SRV=$T/near/srv
 PATH=$T/fake:$PATH $P9D -srv "$P9SRV" -conf "$T/near/conf" 2>"$T/near/log" & N=$!
-waitfor '[ -S $T/near/srv/p9d ] && grep -q listening $T/far/log'
+waitfor '[ -S $T/near/srv/p9d ] && grep -q listening $T/sshd.log'
 cat >"$T/near.lua" <<'X'
 wm.bind("super-x", function() wm.log("near-has-super-x") end)
 wm.bind("super-button1", function() wm.log("near-has-super-button1") end)
@@ -70,7 +87,7 @@ cat >"$T/far.lua" <<'X'
 wm.bind("super-x", function() wm.log("far-has-super-x") end)
 wm.bind("super-button1", function() wm.log("far-has-super-button1") end)
 X
-p9desk -p "$BIN/p9desk" "$A" -init "$T/far.lua" -term "sleep 600" 2>"$T/desk.log" & X=$!
+$DESK "$A" -init "$T/far.lua" -term "sleep 600" 2>"$T/desk.log" & X=$!
 check "a window here"               waitfor '[ -n "$(win)" ]'
 check "with the machine's name"     waitfor '$W read win/$(win)/label | grep -qF "$A"'
 check "a desktop there"             waitfor '[ -S "$(fsrv)/wsys" ]'
@@ -90,6 +107,7 @@ typed() { tr '\0' '\n' <"$T/kbd" | grep -qx "$1"; }
 # a window there, whose program says what reaches it
 cat >"$T/prog" <<'X'
 #!/bin/sh
+ls /mnt/term >$T/given 2>&1; cat /mnt/term/audio/ctl /mnt/term/wm/../../etc/passwd >$T/more 2>/dev/null
 echo "$P9SRV $PULSE_SINK $PULSE_SOURCE" >$T/env
 cat /wm/label >$T/label
 cat /wm/kbd >$T/kbd &
@@ -98,6 +116,7 @@ X
 chmod +x "$T/prog"
 fc new -r 20 20 420 320 "$T/prog"
 check "a program there, its own /wm" waitfor '[ -s "$T/env" ] && ! grep -qF "$A" "$T/label"'
+check "it has no more of ours"      t '[ "$(sort "$T/given" | tr "\n" " ")" = "audio desk wm " ]'
 check "new things are shown"        waitfor same
 echo current | V write win/1/ctl; sleep 0.3
 x0=54 y0=44	# the inside of the window: 50 40 and its border
@@ -150,13 +169,15 @@ check "closed: p9desk ends"         waitfor '! kill -0 $X'
 check "nothing is left there"       t 'waitfor "[ -z \"\$(ls -A $T/far/run | grep -v ^wayland-)\" ] && ! pgrep -f $T/far/run/p9desk" || { ls -AR "$T/far/run"; pgrep -af "$T/far/run/p9desk"; false; }'
 check "nor here"                    waitfor '! ls "$T/near/run" | grep p9desk'
 check "its sound modules too"       t '[ $(grep -c unload-module "$T/pactl.log") = 2 ]'
-p9desk -p "$BIN/p9desk" -sound=false -mic=false "$A" -init "$T/far.lua" 2>"$T/desk2.log" & X=$!
+echo "$T/only" >"$T/use"	# a key that is good for this and no more
+$DESK -sound=false -mic=false "$A" -init "$T/far.lua" 2>"$T/desk2.log" & X=$!
 waitfor '[ -S "$(fsrv)/wsys" ]'; waitfor same
 fc quit
 check "quit there: p9desk ends"     waitfor '! kill -0 $X'
 check "and its window"              waitfor '[ -z "$($W ls win)" ]'
-echo "cpu ro glenda" >"$T/far/conf/exports"
-check "refused, and told"           t '! p9desk "$A" 2>"$T/err" && grep -q "permission denied" "$T/err"'
-[ $fail = 0 ] || for i in desk.log desk2.log wm.log far/log near/log; do echo "--- $i"; tail -n 15 "$T/$i"; done
+check "that key runs nothing else"  t '! timeout 10 ssh -p $SPORT 127.0.0.1 "echo a shell" </dev/null 2>&1 | grep -q "a shell"'
+: >"$T/auth"
+check "refused, and told"           t '! $DESK "$A" 2>"$T/err" && grep -qi "permission denied" "$T/err"'
+[ $fail = 0 ] || for i in sshd.log desk.log desk2.log wm.log near/log; do echo "--- $i"; tail -n 15 "$T/$i" 2>/dev/null; done
 echo "$pass passed, $fail failed"
 [ $fail = 0 ]

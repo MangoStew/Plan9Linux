@@ -1393,7 +1393,7 @@ inputevents(void)
 			dy = scrolled(p, b, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
 			if(!b || dx != 0 || dy != 0)
 				core_scroll(dx, dy, b ? Swheel : type == LIBINPUT_EVENT_POINTER_SCROLL_FINGER ?
-					Sfinger : Scontinuous, libinput_event_pointer_get_time(p));
+					Sfinger : Scontinuous, keymods(k.xstate), libinput_event_pointer_get_time(p));
 			break;
 		case LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN:
 			core_swipebegin();

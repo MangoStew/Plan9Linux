@@ -180,11 +180,7 @@ func (n *node) WStat(d proto.Dir) error {
 type handle struct{ f *os.File }
 
 func (h handle) Read(_ context.Context, p []byte, off int64) (int, error) {
-	n, err := h.f.ReadAt(p, off)
-	if err == io.EOF {
-		err = nil
-	}
-	return n, err
+	return ufs.ReadOnce(h.f, p, off)
 }
 func (h handle) Write(_ context.Context, p []byte, off int64) (int, error) {
 	return h.f.WriteAt(p, off)

@@ -269,6 +269,9 @@ wm_main(const char *bname, int w, int h, const char *drawname, const char *arg)
 		wait = core_animwait();
 		if(wait >= 0 && (t < 0 || wait < t))
 			t = wait;
+		wait = policy_wait();
+		if(wait >= 0 && (t < 0 || wait < t))
+			t = wait;
 		if(poll(p, n+nd, t) < 0){
 			if(errno == EINTR)
 				continue;

@@ -230,6 +230,13 @@ main(int argc, char **argv)
 	stdfds();
 	uid = getuid();
 	gid = getgid();
+	if(argc == 2 && (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0)){
+		drop();
+		printf("usage: p9view fd /program [arg ...]\n\n"
+			"Run program with a window's files on /wm; sudo works there. p9 view starts\n"
+			"it, with fd connected to p9d. It has to be installed setuid root.\n");
+		return 0;
+	}
 	if(argc < 3 || argv[2][0] != '/'){
 		fprintf(stderr, "usage: p9view fd /program [arg ...]\n");
 		return 2;

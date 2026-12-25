@@ -43,7 +43,13 @@ import (
 //		keyboard none | click | exclusive
 //		input all | none | X0 Y0 X1 Y1 ...
 //			where it takes the mouse; elsewhere that goes to what is below
+//		window ID
+//			it is the title bar of that window: inside its border, at the top, as
+//			wide as it, and as high as size says. It moves, shows and goes with
+//			it. No other setting but input counts, and it has no keyboard
 //
+//	               or, for a title bar with a button pressed in it: drag move,
+//	               drag size: the window goes with the pointer from now on
 //	               or, alone: hide | show | delete | run COMMAND (a Plan 9
 //	               program, that has the panel for its window)
 //	panel/N/...    else the files of a window: mouse, cons, kbd, shm, draw/, ...
@@ -82,6 +88,9 @@ func panelCtl(id int, m string) error {
 			return errWctlExtra
 		}
 		_, err := wm.Request(fmt.Sprintf("wctl %d %s", id, cmd))
+		return err
+	case "drag":
+		_, err := wm.Request(fmt.Sprintf("wctl %d %s", id, m))
 		return err
 	}
 	_, err := wm.Request(fmt.Sprintf("panel %d %s", id, strings.ReplaceAll(m, "\n", " ; ")))

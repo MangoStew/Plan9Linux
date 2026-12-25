@@ -1,5 +1,5 @@
-# The part of step34-view.sh that runs in the VM, as root: one of the four
-# below, $PART: windows, hand, without, greetd.
+# The part of step34-view.sh that runs in the VM, as root: one of those
+# below, $PART: windows, hand, without, greetd, guest (shadow), guestbb (busybox).
 . /t/env
 echo	# after what the firmware printed
 pass=0 fail=0
@@ -168,6 +168,64 @@ $UM --make-rprivate /; again
 check "a machine whose mounts are private" t "grep -qx 'winid 1' $o && grep -qx 'sudo 0' $o && ! grep -q ' /wm ' /proc/self/mountinfo"
 done_
 fi
+case $PART in guest*)	# p9invite, and what a guest can do
+case $PART in guest) PATH=$SHADOW/bin:$SHADOW/sbin:$PATH;; guestbb) mkdir /bb; for c in adduser addgroup deluser chpasswd; do ln -sf $BUSYBOX /bb/$c; done; PATH=/bb:$PATH;; esac
+mkdir -p /usr; ln -s $GUIX_ENVIRONMENT/bin /usr/bin
+of() { grep -lE "^Uid:.*[[:space:]]$1([[:space:]]|$)" $(grep -LE '^State:.*Z' /proc/[0-9]*/status) 2>/dev/null; }	# a user number's programs
+runs() { for p in $(of $1); do tr '\0' ' ' <${p%status}cmdline; echo; done | grep -q "$2"; }
+for f in p9desk p9invite p9run p9msg; do install -m 755 /t/bin/$f /usr/local/bin/; done
+$BUSYBOX ifconfig lo 127.0.0.1 up
+printf 'root:*:19000:0:99999:7:::\nann:*:19000:0:99999:7:::\n' >/etc/shadow; chmod 600 /etc/shadow
+echo 'sshd:x:74:74::/var/empty:/bin/false' >>/etc/passwd; mkdir -p /var/empty /etc/ssh; chmod 755 /home /var/empty
+echo ann-only >/home/ann/secret; chmod 700 /home/ann; chmod 755 /home/eve
+ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key
+as ann mkdir -m 700 /home/ann/.ssh; as ann ssh-keygen -q -t ed25519 -N '' -f /home/ann/.ssh/id_ed25519
+echo "127.0.0.1 $(cat /etc/ssh/ssh_host_ed25519_key.pub)" >/home/ann/.ssh/known_hosts; chown 1000 /home/ann/.ssh/known_hosts
+printf 'ListenAddress 127.0.0.1\nHostKey /etc/ssh/ssh_host_ed25519_key\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nSetEnv PATH=/usr/bin:/bin\n' >/etc/ssh/sshd_config
+$(command -v sshd) -e -f /etc/ssh/sshd_config 2>/tmp/sshd.log
+K=$(cat /home/ann/.ssh/id_ed25519.pub)
+check "not for others than root"    t '! as ann p9invite "$K" 2>/tmp/e && grep -q "only root" /tmp/e'
+check "no key, no user"             t '! p9invite "ssh-ed25519 nonsense" && ! p9invite "$K
+restrict $K" && ! p9invite -n "a:b" "$K" && ! grep -q ^p9- /etc/passwd'
+check "invited"                     t 'p9invite -n "a friend" "$K" >/tmp/inv 2>&1'
+G=$(sed -n 's/.*p9desk \(p9-[a-z0-9]*\)@.*/\1/p' /tmp/inv)
+check "in its own group, and p9"    t '[ "$(id -Gn $G)" = "$G p9" ]'
+check "listed, with the label"      t '[ "$(p9invite -l)" = "$G	a friend" ]'
+check "open homes are told of"      t 'grep -q "/home/eve" /tmp/inv && ! grep -q "into.*/home/ann" /tmp/inv'
+check "it is told this machine's key" t 'grep -qF "$(ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | cut -d" " -f2)" /tmp/inv'
+(cd /home/ann && as ann p9wm -b headless -size 800x600 -init none -term 'sleep 600' 2>/tmp/wm.log) &
+waitfor '[ -S /tmp/s/wsyswin ]'
+cat >/tmp/gprog <<'X'
+#!/bin/sh
+{ id -un; id -Gn; pwd; ls /mnt/term; cat /home/ann/secret; echo "ann $?"; ls /tmp/s; echo "srv $?"; sudo -n id -u; echo "sudo $?"; } >/tmp/guest.out 2>&1
+mv /tmp/guest.out /tmp/guest.done
+sleep 600
+X
+chmod 755 /tmp/gprog; chmod 700 /tmp/s
+(cd /home/ann && as ann p9desk -sound=false -mic=false $G@127.0.0.1 -init none -term /tmp/gprog 2>/tmp/desk.log; echo $? >/tmp/desk.rc) &
+U=$(id -u $G)
+waitfor 'runs $U p9wm'
+check "a desktop, as the guest"     t 'runs $U p9wm && [ -n "$($W ls win)" ]'
+$W write win/$($W ls win | head -n 1)/ctl <<X
+current
+X
+Sg=$(ls -d /tmp/p9desk.*/srv | head -n 1); waitfor "echo new | 9p -a unix!$Sg/wsys write ctl"
+waitfor '[ -e /tmp/guest.done ]'
+check "its programs are the guest"  t '[ "$(head -n 1 /tmp/guest.done)" = $G ] && grep -qx "/home/$G" /tmp/guest.done'
+check "it has the window, not our files" t 'grep -qx wm /tmp/guest.done && ! grep -qE "^(home|etc)$" /tmp/guest.done'
+check "nor those of others"         t 'grep -qx "ann [1-9]*" /tmp/guest.done && ! grep -q ann-only /tmp/guest.done && grep -qx "srv [1-9]*" /tmp/guest.done'
+check "nor sudo"                    t 'grep -qx "sudo [1-9]*" /tmp/guest.done'
+check "its key opens no shell"      t '! as ann timeout 5 ssh $G@127.0.0.1 "echo a shell" </dev/null 2>/dev/null | grep -q "a shell"'
+check "nor a tunnel"                t 'as ann timeout 5 ssh -v -N -o ExitOnForwardFailure=yes -R 7777:127.0.0.1:22 $G@127.0.0.1 2>&1 | grep -qi "remote port forwarding failed"'
+check "only a guest can be deleted" t '! p9invite -d ann && ! p9invite -d root && ! p9invite -d p9-none && grep -q ^ann: /etc/passwd'
+check "deleted, while it is there"  t 'p9invite -d $G >/tmp/del 2>&1 && ! grep -q ^$G: /etc/passwd && [ ! -e /home/$G ] && [ -z "$(p9invite -l)" ]'
+check "its programs have ended"     t '[ -z "$(of $U)" ]'
+check "and left nothing in /tmp"    t '[ -z "$(find /tmp -user $U)" ]'
+check "and ann's window is gone"    waitfor '[ -s /tmp/desk.rc ] && [ -z "$($W ls win)" ]'
+check "the key opens nothing now"   t '! as ann timeout 5 ssh $G@127.0.0.1 </dev/null'
+check "the others are as they were" t '[ "$(cat /home/ann/secret)" = ann-only ] && [ -d /home/eve ]'
+[ $fail = 0 ] || for f in inv del wm.log desk.log sshd.log guest.done mountd.log; do echo "--- $f"; tail -n 12 /tmp/$f; done
+esac
 if [ $PART = greetd ]; then
 for f in p9greet p9ui p9msg p9run; do install -m 755 /t/bin/$f /usr/local/bin/; done
 mkdir -p /etc/greetd /usr/share/wayland-sessions /home/greeter /var/run

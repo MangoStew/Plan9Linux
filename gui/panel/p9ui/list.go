@@ -48,6 +48,13 @@ type op struct {
 	once       bool   // the image isn't kept
 	s          string // text, file or name
 	path       []seg
+	clip       *area // nothing of it is outside; nil: anywhere
+}
+
+type area struct{ x0, y0, x1, y1 float64 }
+
+func (a *area) has(x, y float64) bool {
+	return a == nil || x >= a.x0 && y >= a.y0 && x < a.x1 && y < a.y1
 }
 
 // words splits a line. "..." is one word, in which \ is for the next
@@ -103,6 +110,9 @@ var commands = map[string]struct {
 	"line":  {4, "", " color width "},
 	"path":  {0, "the path", " at scale color width "},
 	"click": {4, "a name", ""},
+
+	"clip":   {4, "", ""}, // for those after it; these two aren't ops, see drawHandle
+	"unclip": {0, "", ""},
 }
 
 func parseOp(line string) (op, error) {
@@ -115,7 +125,7 @@ func parseOp(line string) (op, error) {
 	}
 	k, ok := commands[w[0]]
 	if !ok {
-		return op{}, fmt.Errorf("no command %q (rect, text, image, line, path, click, show)", w[0])
+		return op{}, fmt.Errorf("no command %q (rect, text, image, line, path, click, clip, unclip, show)", w[0])
 	}
 	o := op{kind: w[0], size: 14, scale: 1, font: "sans", color: color.NRGBA{0xe8, 0xe4, 0xd0, 0xff}}
 	if o.kind == "line" {
@@ -253,24 +263,42 @@ func (a *art) font(name string, size float64) (*panel.Font, error) {
 //go:embed pines.jpg
 var pines []byte
 
-// decode reads an image file; ":pines" is ours.
-func decode(file string) (image.Image, error) {
-	var f io.ReadSeeker = bytes.NewReader(pines)
-	if file != ":pines" {
-		o, err := os.Open(file)
-		if err != nil {
-			return nil, err
+// header opens an image file, and says how large it is.
+func header(file string) (f io.ReadSeekCloser, w, h int, err error) {
+	if file == ":pines" {
+		f = struct {
+			io.ReadSeeker
+			io.Closer
+		}{bytes.NewReader(pines), io.NopCloser(nil)}
+	} else {
+		// a pipe would have us wait
+		if st, err := os.Stat(file); err != nil {
+			return nil, 0, 0, err
+		} else if !st.Mode().IsRegular() {
+			return nil, 0, 0, fmt.Errorf("%s: not a file", file)
 		}
-		defer o.Close()
-		f = o
+		if f, err = os.Open(file); err != nil {
+			return nil, 0, 0, err
+		}
 	}
 	conf, _, err := image.DecodeConfig(f)
+	if err == nil && (conf.Width <= 0 || conf.Height <= 0 || conf.Width > 1<<26/conf.Height) {
+		err = errors.New("too large")
+	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
+		f.Close()
+		return nil, 0, 0, fmt.Errorf("%s: %w", file, err)
 	}
-	if conf.Width*conf.Height > 1<<26 {
-		return nil, fmt.Errorf("%s: too large", file)
+	return f, conf.Width, conf.Height, nil
+}
+
+// decode reads an image file; ":pines" is ours.
+func decode(file string) (image.Image, error) {
+	f, _, _, err := header(file)
+	if err != nil {
+		return nil, err
 	}
+	defer f.Close()
 	if _, err := f.Seek(0, 0); err != nil {
 		return nil, err
 	}
@@ -338,12 +366,13 @@ func (a *art) image(file string, w, h int, cover bool) (*panel.Canvas, error) {
 }
 
 // paint draws the list, k pixels to a unit. What can't be drawn is left out,
-// and the first such error returned.
+// and the first such error returned; one of an image only if there is no other.
 func (a *art) paint(c *panel.Canvas, ops []op, k float64) error {
 	var first error
 	c.Clear(color.Transparent)
 	for i := range ops {
-		if err := a.draw(c, &ops[i], k); err != nil && first == nil {
+		err := a.draw(c, &ops[i], k)
+		if err != nil && (first == nil || errors.As(first, new(badImage)) && !errors.As(err, new(badImage))) {
 			first = err
 		}
 	}
@@ -363,6 +392,14 @@ func around(l []seg, w float64) image.Rectangle {
 func (a *art) draw(c *panel.Canvas, o *op, k float64) error {
 	whole := func(v float64) float64 { return math.Floor(v + 0.5) }
 	x, y := o.x*k, o.y*k
+	if q := o.clip; q != nil {
+		c.Clip = image.Rect(int(whole(q.x0*k)), int(whole(q.y0*k)), int(whole(q.x1*k)), int(whole(q.y1*k)))
+		if q.x1 <= q.x0 || q.y1 <= q.y0 || c.Clip.Empty() {
+			c.Clip = image.Rectangle{}
+			return nil
+		}
+		defer func() { c.Clip = image.Rectangle{} }()
+	}
 	switch o.kind {
 	case "rect":
 		// on whole pixels, for sharp edges
@@ -444,21 +481,36 @@ func (a *art) draw(c *panel.Canvas, o *op, k float64) error {
 		}
 		if o.once {
 			at := image.Pt(int(whole(x)), int(whole(y)))
-			return once(c, o.s, image.Rectangle{at, at.Add(image.Pt(w, h))}, o.cover)
+			if err := once(c, o.s, image.Rectangle{at, at.Add(image.Pt(w, h))}, o.cover); err != nil {
+				return badImage{o.s, err}
+			}
+			return nil
 		}
 		m, err := a.image(o.s, w, h, o.cover)
 		if err != nil {
-			return err
+			return badImage{o.s, err}
 		}
 		c.Over(m, image.Pt(int(whole(x)), int(whole(y))))
 	}
 	return nil
 }
 
+// badImage is the error of a picture that is there but for an image.
+type badImage struct {
+	file string
+	err  error
+}
+
+func (b badImage) Error() string {
+	return badImageIs + string(quote(append(quote(nil, b.file), ' '), strings.TrimPrefix(b.err.Error(), b.file+": ")))
+}
+
+const badImageIs = "image: " // a script goes on after such an error: see host.sent
+
 // under is the name of the last click region that p is in, or "".
 func under(ops []op, x, y float64) string {
 	for i := len(ops) - 1; i >= 0; i-- {
-		if o := &ops[i]; o.kind == "click" && x >= o.x && y >= o.y && x < o.x+o.w && y < o.y+o.h {
+		if o := &ops[i]; o.kind == "click" && x >= o.x && y >= o.y && x < o.x+o.w && y < o.y+o.h && o.clip.has(x, y) {
 			return o.s
 		}
 	}

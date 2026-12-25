@@ -11,14 +11,36 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"io"
 	"log"
 	"os"
 	"strings"
 
 	"plan9linux/9p/proto"
+	"plan9linux/9p/usage"
 	"plan9linux/gui/wmsrv"
 )
+
+const help = `usage: p9msg MESSAGE...
+       p9msg -r FILE | -f FILE | -w FILE TEXT...
+
+Talk to the running p9wm by its files; without a flag, write MESSAGE to ctl.
+More about each:
+
+  p9msg -mh      the messages
+  p9msg do -h    what warren, the window manager, does on request
+  p9msg -rh      files to read
+  p9msg -fh      files to follow
+  p9msg -wh      files to write
+
+For example:
+
+  p9msg do view 3
+  p9msg -r status
+  p9msg -f event
+  p9msg -w settings/colors accent=5891d5
+`
 
 func main() {
 	log.SetFlags(0)
@@ -26,9 +48,15 @@ func main() {
 	read := flag.String("r", "", "print this `file`")
 	follow := flag.String("f", "", "print this `file` as it grows")
 	write := flag.String("w", "ctl", "write to this `file`")
-	flag.Parse()
+	if len(os.Args) > 1 {
+		if s := topic(os.Args[1:]); s != "" {
+			fmt.Print(s)
+			return
+		}
+	}
+	usage.Parse(help)
 	if (*read == "" && *follow == "") == (flag.NArg() == 0) {
-		log.Fatal("usage: p9msg MESSAGE... | -r FILE | -f FILE | -w FILE TEXT...")
+		usage.Fail(help)
 	}
 	w, err := wmsrv.Dial(nil)
 	if err != nil {

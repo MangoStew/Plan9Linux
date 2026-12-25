@@ -1,25 +1,32 @@
 #!/bin/sh
-# Install Plan9Linux's 9P part on this machine: p9, p9d, p9mountd and the
-# p9mountd service. Run it as yourself, in the source directory; it uses sudo
-# or doas for the steps that need root.
+# Install Plan9Linux on this machine. Run it as yourself, in the source
+# directory; it uses sudo or doas for the steps that need root, and says what
+# it will do to your packages and services before it does it.
 #
-#   ./install.sh                 that; it needs no compiler, and Go it can get itself
-#   ./install.sh --wm            and then ./setup-wm.sh, which adds p9wm:
-#                                it asks what you want, and gets what is missing
+#   ./install.sh                 asks if you want the desktop (p9wm) too
+#   ./install.sh --wm            with the desktop
+#   ./install.sh --tools         only p9, p9d and p9mountd: /net, namespaces,
+#                                other machines' files. No C compiler needed
+#   ./install.sh --check         only say what the desktop needs and has here
 #   ./install.sh --reinstall     remove what is installed, and build and install
-#                                it all again; with --wm p9wm too. Settings,
-#                                packages and plan9port stay
-#   ./install.sh --uninstall     remove what these two scripts installed
+#                                it all again. Settings, packages and plan9port stay
+#   ./install.sh --uninstall     remove all of it; with --wm only the desktop
 #
+#   --yes           don't ask: the desktop with the defaults, and the options below
 #   --init NAME     systemd, openrc, runit, dinit, sysv or none
 #                   (default: what is running)
-#   --user NAME     who may mount (default: you)
+#   --user NAME     who may use it (default: you)
 #   --prefix DIR    default /usr/local
 #   --build-only    build into out/ and stop, needing no root
 #   --prebuilt      install what out/ holds (built on another machine)
 #   --destdir DIR   only copy the files, under DIR, for making a package
-#   --yes, --parts LIST, --seat NAME, --no-udev
-#                   with --wm: for setup-wm.sh, see its --help
+#
+# For the desktop:
+#   --parts LIST    terminal,x,lock; or none (default: terminal,x,lock)
+#   --seat NAME     seatd or elogind, if neither runs (default: seatd);
+#                   none: leave that to me
+#   --no-udev       leave the device manager alone
+#   CC, PKG_CONFIG  in the environment: the C compiler (cc, clang or gcc), pkg-config
 #
 # On Guix System it installs the Guix package and prints what to add to the
 # system config. What each step does by hand: doc/INSTALL.org.
@@ -28,9 +35,9 @@ umask 022
 
 cd "$(dirname "$0")"
 self=$PWD/install.sh
-. ./install-lib.sh
+. ./etc/install/lib.sh
 
-wm= init= user= prefix=/usr/local destdir= mode=install stage= prebuilt= reinstall=
+wm= tools= init= user= prefix=/usr/local destdir= mode=install stage= prebuilt= reinstall=
 yes= parts= seat= noudev=
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -43,6 +50,8 @@ while [ $# -gt 0 ]; do
 		esac
 		shift;;
 	--wm) wm=1;;
+	--tools) tools=1;;
+	--check) mode=check;;
 	--yes|-y) yes=1;;
 	--no-udev) noudev=1;;
 	--build-only) mode=build;;
@@ -54,7 +63,8 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
-[ -n "$wm" ] || [ -z "$parts$seat$noudev" ] || die "--parts, --seat and --no-udev go with --wm"
+[ -z "$tools" ] || [ -z "$wm$parts$seat$noudev" ] || die "--tools is without the desktop: --wm, --parts, --seat and --no-udev don't go with it"
+[ -z "$parts$seat$noudev" ] || wm=1
 check_options
 
 root_stage() {	# run this script's root part
@@ -220,7 +230,7 @@ remove_tools() {
 uninstall() {
 	remove_tools
 	remove_wm
-	say "Left in place: group p9, packages from your distribution, and $prefix/plan9 if setup-wm.sh built it."
+	say "Left in place: group p9, packages from your distribution, and $prefix/plan9 if it was built here."
 }
 
 # ---- the root parts, called back by root_stage ----
@@ -242,6 +252,17 @@ esac
 
 # ---- main ----
 
+if [ $mode = check ]; then exec sh ./etc/install/wm.sh --check --init "$init" --user "$user" --prefix "$prefix"; fi
+
+if [ $mode != uninstall ] && [ -z "$wm$tools" ]; then
+	if [ -n "$yes" ]; then wm=1
+	else
+		printf 'The desktop (p9wm) too? Without it: /net, namespaces and other machines, by p9 and p9d. [Y/n] '
+		read -r a || { echo; die "no answer: say --wm or --tools"; }
+		case ${a:-y} in [Yy]*) wm=1;; esac
+	fi
+fi
+
 if on_guix && [ -z "$destdir" ] && [ $mode = install ]; then
 	f=guix-tools.scm
 	[ -z "$wm" ] || f=guix.scm
@@ -262,11 +283,15 @@ if on_guix && [ -z "$destdir" ] && [ $mode = install ]; then
 fi
 check_machine
 
-if [ $mode = uninstall ]; then root_stage uninstall; exit; fi
+if [ $mode = uninstall ]; then
+	[ -z "$tools" ] || die "the desktop needs the tools: --uninstall removes both, --uninstall --wm only the desktop"
+	[ -z "$wm" ] || exec sh ./etc/install/wm.sh --uninstall --init "$init" --user "$user" --prefix "$prefix"
+	root_stage uninstall; exit
+fi
 
-wm() {	# go on with setup-wm.sh, if asked for
+wm() {	# go on with p9wm, if asked for
 	[ -n "$wm" ] || exit 0
-	step "Now p9wm: setup-wm.sh"
+	step "Now the desktop, p9wm"
 	set -- --init "$init" --user "$user" --prefix "$prefix"
 	[ $mode != build ] || set -- "$@" --build-only
 	[ -z "$prebuilt" ] || set -- "$@" --prebuilt
@@ -276,7 +301,7 @@ wm() {	# go on with setup-wm.sh, if asked for
 	[ -z "$parts" ] || set -- "$@" --parts "$parts"
 	[ -z "$seat" ] || set -- "$@" --seat "$seat"
 	[ -z "$noudev" ] || set -- "$@" --no-udev
-	exec sh ./setup-wm.sh "$@"
+	exec sh ./etc/install/wm.sh "$@"
 }
 
 if [ -n "$prebuilt" ]; then
@@ -297,5 +322,5 @@ cat <<-X
 	  mount /srv/net /net && ls /net
 X
 [ -n "$wm" ] || say '
-For p9wm, the window system: ./setup-wm.sh'
+For the desktop: ./install.sh --wm'
 wm

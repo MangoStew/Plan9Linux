@@ -31,6 +31,7 @@ type server struct {
 	focus            int            // the window that has the keyboard
 	outs             []panel.Output // the monitors, or nil: not known now
 	outsn            int            // changes at each event about them
+	load             *load          // what is being dragged from one to another
 }
 
 func serve() error {
@@ -54,6 +55,7 @@ func serve() error {
 		return err
 	}
 	s.StaticDir = srv9p.NewDir("/", 0500,
+		&srv9p.OpenFile{Name: "image", Perm: 0600, New: func(context.Context, uint8) (srv9p.Handle, error) { return &imageHandle{}, nil }},
 		&srv9p.OpenFile{Name: "clone", Perm: 0600, New: func(context.Context, uint8) (srv9p.Handle, error) { return s.clone(false) }},
 		&srv9p.OpenFile{Name: "window", Perm: 0600, New: func(context.Context, uint8) (srv9p.Handle, error) { return s.clone(true) }})
 	// panels cover all and take the keyboard: not for any program
@@ -85,13 +87,23 @@ func (s *server) told(line string) {
 		s.outs = nil
 		s.outsn++
 		for _, c := range s.all {
-			if c.window {
+			if c.window || c.of != 0 {
 				go c.rescale()
 			}
 		}
 		return
 	}
 	var id int
+	if n, _ := fmt.Sscanf(line, "geom %d", &id); n == 1 {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, c := range s.all {
+			if c.of == id { // its title bar may be on another monitor now
+				go c.rescale()
+			}
+		}
+		return
+	}
 	if n, _ := fmt.Sscanf(line, "focus %d", &id); n != 1 {
 		return
 	}
@@ -137,6 +149,7 @@ type canvas struct {
 	id      int
 	window  bool
 	focused bool // guarded by s.mu
+	of      int  // the window it is the title bar of, or 0; s.mu too
 	dir     srv9p.Node
 	ev      events
 
@@ -151,6 +164,7 @@ type canvas struct {
 	over  string // the region it is in
 	held  int    // buttons
 	grab  string // the region they were pressed in
+	load  *load  // the press became this
 	begun bool   // that was in here
 	drawn int    // how often it was
 	gone  bool
@@ -240,13 +254,33 @@ func (c *canvas) scale(name string) error {
 		}
 		fmt.Sscan(s, &at.X, &at.Y)
 	}
+	c.scaleAt(outs, name, at)
+	return nil // it isn't there now: as it was
+}
+
+// scaleOf finds that of the monitor that window id is on.
+func (c *canvas) scaleOf(id int) error {
+	outs, err := c.s.outputs()
+	if err != nil {
+		return err
+	}
+	s, err := c.s.desk.Read(fmt.Sprintf("win/%d/ctl", id))
+	if err != nil {
+		return fmt.Errorf("no window %d", id)
+	}
+	var at image.Point
+	fmt.Sscan(s, &at.X, &at.Y)
+	c.scaleAt(outs, "", at)
+	return nil
+}
+
+func (c *canvas) scaleAt(outs []panel.Output, name string, at image.Point) {
 	for _, o := range outs {
 		if o.Name == name || name == "" && at.In(o.Rect) {
 			c.k = o.Scale
-			return nil
+			return
 		}
 	}
-	return nil // it isn't there now: as it was
 }
 
 func (c *canvas) state() (string, error) {
@@ -270,8 +304,25 @@ func (c *canvas) rescale() {
 	if c.gone || c.scale("") != nil || c.k == was || c.w == 0 {
 		return
 	}
+	if !c.window { // so many units high, still
+		if px, err := c.allPixels(c.set); err == nil {
+			c.p.Set(px...)
+		}
+	}
 	c.ev.send(c.size())
 	c.show()
+}
+
+// allPixels is a panel's settings as p9wm has them.
+func (c *canvas) allPixels(set []string) ([]string, error) {
+	px := make([]string, len(set))
+	for i, l := range set {
+		var err error
+		if px[i], err = c.pixels(l); err != nil {
+			return nil, err
+		}
+	}
+	return px, nil
 }
 
 // resized asks for the size; canvas is the picture, as large as it was then.
@@ -313,7 +364,7 @@ func (c *canvas) pixels(l string) (string, error) {
 			}
 			f[i+1] = strconv.Itoa(n)
 		}
-	case "layer", "anchor", "output", "keyboard":
+	case "layer", "anchor", "output", "keyboard", "window":
 	default:
 		return "", fmt.Errorf("no setting %q", f[0])
 	}
@@ -329,8 +380,11 @@ func (c *canvas) ctl(m string) error {
 	switch m = strings.TrimSpace(m); m {
 	case "":
 		return nil
-	case "hide", "show", "delete":
+	case "hide", "show", "delete", "drag", "drag move", "drag size":
 		return c.p.Set(m)
+	}
+	if cmd, rest, _ := strings.Cut(m, " "); cmd == "carry" {
+		return c.carry(rest)
 	}
 	set, k := slices.Clone(c.set), c.k
 	fail := func(err error) error { c.k = k; return err }
@@ -346,15 +400,21 @@ func (c *canvas) ctl(m string) error {
 				return fail(err)
 			}
 		}
-	}
-	px := make([]string, len(set))
-	for i, l := range set {
-		var err error
-		if px[i], err = c.pixels(l); err != nil {
-			return fail(err)
+		if id := 0; f[0] == "window" && len(f) == 2 {
+			fmt.Sscan(f[1], &id)
+			if err := c.scaleOf(id); err != nil {
+				return fail(err)
+			}
+			c.s.mu.Lock()
+			c.of = id
+			c.s.mu.Unlock()
 		}
 	}
-	if err := c.p.Set(px...); err != nil {
+	px, err := c.allPixels(set)
+	if err == nil {
+		err = c.p.Set(px...)
+	}
+	if err != nil {
 		return fail(err)
 	}
 	c.set = set
@@ -384,7 +444,9 @@ func (c *canvas) winctl(m string) error {
 				return errors.New("want size W H")
 			}
 			err = c.p.Resize(w, h)
-		case "full", "current", "top", "bottom", "hide", "unhide", "show", "delete":
+		case "carry":
+			err = c.carry(rest)
+		case "full", "current", "focus", "top", "bottom", "hide", "unhide", "show", "delete", "drag":
 			err = c.p.Set(strings.TrimSpace(cmd + " " + rest))
 		default:
 			err = fmt.Errorf("no setting %q for a window", cmd)
@@ -467,7 +529,7 @@ func (c *canvas) run() {
 				log.Print(c.id, ": ", err)
 			}
 		case panel.Key:
-			c.ev.send("key " + keyName(e.Rune))
+			c.ev.send("key " + keyName(e) + held(e.Mods))
 		case panel.Mouse:
 			c.mouse(e)
 		}
@@ -475,6 +537,7 @@ func (c *canvas) run() {
 	}
 	c.mu.Lock()
 	c.gone = true
+	c.unload(false)
 	c.mu.Unlock()
 	c.s.mu.Lock()
 	delete(c.s.all, c.id)
@@ -489,7 +552,20 @@ func orNone(s string) string {
 	return s
 }
 
+// held is the modifiers, as what follows in an event.
+func held(m panel.Mods) string {
+	if m == 0 {
+		return ""
+	}
+	return " " + strings.Join(m.Words(), " ")
+}
+
 func (c *canvas) mouse(e panel.Event) {
+	if c.load != nil && c.held != 0 {
+		c.carried(e)
+		return
+	}
+	mods := held(e.Mods)
 	at := pt{round(float64(e.At.X) / c.k), round(float64(e.At.Y) / c.k)}
 	moved := at != c.at
 	c.at, c.in = at, e.At.In(image.Rect(0, 0, c.w, c.h))
@@ -500,7 +576,8 @@ func (c *canvas) mouse(e panel.Event) {
 		if e.Buttons == 16 {
 			way = "down"
 		}
-		c.ev.send("wheel " + orNone(under(c.ops, at.x, at.y)) + " " + way)
+		c.hover()
+		c.ev.send("wheel " + orNone(under(c.ops, at.x, at.y)) + " " + way + mods)
 		return
 	case e.Buttons&7 != 0 && c.held == 0:
 		c.hover() // first: held, it stays where it was, and a tap comes from nowhere
@@ -510,18 +587,18 @@ func (c *canvas) mouse(e panel.Event) {
 			break
 		}
 		c.grab = c.over
-		c.ev.send(fmt.Sprintf("press %s %s %d", orNone(c.grab), where, button(c.held)))
+		c.ev.send(fmt.Sprintf("press %s %s %d%s", orNone(c.grab), where, button(c.held), mods))
 	case e.Buttons&7 != 0:
 		if moved && c.begun {
-			c.ev.send(fmt.Sprintf("drag %s %s %d", orNone(c.grab), where, button(c.held)))
+			c.ev.send(fmt.Sprintf("drag %s %s %d%s", orNone(c.grab), where, button(c.held), mods))
 		}
 	case c.held != 0:
 		b, begun := button(c.held), c.begun
 		c.held, c.begun = 0, false
 		if begun {
-			c.ev.send(fmt.Sprintf("release %s %s %d", orNone(c.grab), where, b))
+			c.ev.send(fmt.Sprintf("release %s %s %d%s", orNone(c.grab), where, b, mods))
 			if c.in && under(c.ops, at.x, at.y) == c.grab {
-				c.ev.send(fmt.Sprintf("click %s %s %d", orNone(c.grab), where, b))
+				c.ev.send(fmt.Sprintf("click %s %s %d%s", orNone(c.grab), where, b, mods))
 			}
 		}
 	}
@@ -570,6 +647,7 @@ type drawHandle struct {
 	part []byte // of a line
 	text strings.Builder
 	ops  []op
+	clip []*area // the last of these is for what comes
 	bad  bool
 }
 
@@ -616,7 +694,7 @@ func (h *drawHandle) Write(_ context.Context, b []byte, _ int64) (int, error) {
 }
 
 func (h *drawHandle) reset() {
-	h.part, h.ops, h.bad = nil, nil, false
+	h.part, h.ops, h.clip, h.bad = nil, nil, nil, false
 	h.text.Reset()
 }
 
@@ -632,10 +710,32 @@ func (h *drawHandle) line(l string) error {
 	if err != nil {
 		return err
 	}
-	if len(h.ops) >= maxOps {
+	if len(h.ops) >= maxOps || h.text.Len() > 1<<26 {
 		return errors.New("too many commands")
 	}
-	h.ops = append(h.ops, o)
+	n := len(h.clip)
+	switch o.kind {
+	case "clip":
+		a := &area{o.x, o.y, o.x + o.w, o.y + o.h}
+		if n > 0 {
+			b := h.clip[n-1]
+			a = &area{max(a.x0, b.x0), max(a.y0, b.y0), min(a.x1, b.x1), min(a.y1, b.y1)}
+		}
+		if n >= maxOps {
+			return errors.New("too many clips")
+		}
+		h.clip = append(h.clip, a)
+	case "unclip":
+		if n == 0 {
+			return errors.New("unclip: there is no clip")
+		}
+		h.clip = h.clip[:n-1]
+	default:
+		if n > 0 {
+			o.clip = h.clip[n-1]
+		}
+		h.ops = append(h.ops, o)
+	}
 	h.text.WriteString(l + "\n")
 	return nil
 }
@@ -649,7 +749,7 @@ func (h *drawHandle) show() error {
 		c.text = "\n" // nothing, and that is to be seen
 	}
 	c.drawn++
-	h.ops = nil
+	h.ops, h.clip = nil, nil
 	h.text.Reset()
 	err := c.show()
 	c.hover()
@@ -686,7 +786,7 @@ func (e *events) send(l string) {
 	defer e.mu.Unlock()
 	if n := len(e.lines); n > 0 { // only the last size, or place, matters
 		w, _, _ := strings.Cut(l, " ")
-		if last, _, _ := strings.Cut(e.lines[n-1], " "); w == last && (w == "size" || w == "drag") {
+		if last, _, _ := strings.Cut(e.lines[n-1], " "); w == last && (w == "size" || w == "drag" || w == "dragover") {
 			e.lines = e.lines[:n-1]
 		}
 	}
@@ -747,7 +847,13 @@ var keyNames = map[rune]string{
 	0xF014: "insert", 0xF018: "end", 0xF800: "down", 0x80: "down",
 }
 
-func keyName(r rune) string {
+// Ctrl with i, h, j, m or [ is tab, backspace, return or escape, but the key
+// itself tells.
+func keyName(e panel.Event) string {
+	r := e.Rune
+	if b := e.Base; e.Mods&panel.Ctrl != 0 && (r < ' ' || r == b) && (b >= 'a' && b <= 'z' || b == '[') {
+		return "ctrl-" + string(b)
+	}
 	if s := keyNames[r]; s != "" {
 		return s
 	}

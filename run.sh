@@ -4,6 +4,13 @@
 # On a VT, as yourself: builds, then runs.
 # In the desktop: builds, then prints the command to type on tty2. glenda
 # can't read this directory, so the build is linked where anyone can.
+case $1 in -h|-help|--help)
+	echo "usage: ./run.sh [p9wm flags]"
+	echo
+	echo "Build this checkout's Guix package. On a text VT, then run p9wm from it;"
+	echo "in the desktop, print the command to type on tty2."
+	exit;;
+esac
 cd "$(dirname "$0")" || exit 1
 link=/var/guix/profiles/per-user/$(id -un)/p9
 new=$link.new.$$

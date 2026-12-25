@@ -25,12 +25,12 @@ runs on a real laptop. Not tried: runit, SysV, and =--wm= on the other distribut
 * The scripts
 
 #+begin_example
-./install.sh              # the tools, and p9mountd as a service
-./setup-wm.sh             # adds p9wm: asks what you want, gets what is missing
-./install.sh --wm         # the one, then the other
-./setup-wm.sh --check     # only says what is there and what is missing
-./install.sh --wm --reinstall # removes what is installed, builds and installs it again
-./setup-wm.sh --uninstall # p9wm; ./install.sh --uninstall: everything
+./install.sh              # asks if you want the desktop (p9wm) too
+./install.sh --wm         # with it
+./install.sh --tools      # without: p9, p9d, and p9mountd as a service
+./install.sh --check      # only says what the desktop needs and has here
+./install.sh --reinstall  # removes what is installed, builds and installs it again
+./install.sh --uninstall  # everything; with --wm only the desktop
 #+end_example
 
 Run it as yourself; it asks for sudo or doas. It builds, installs in
@@ -38,7 +38,7 @@ Run it as yourself; it asks for sudo or doas. It builds, installs in
 =/net= once as a check. Without Go 1.27 it downloads Go into
 =~/.cache/plan9linux=.
 
-=setup-wm.sh= shows what it will do before it changes anything, and builds
+For the desktop it shows what it will do before it changes anything, and builds
 plan9port if there is none. =--yes= takes the defaults; =--parts= and =--seat=
 answer beforehand.
 
@@ -60,7 +60,7 @@ answer beforehand.
 For a machine without Go or a network: =./install.sh --build-only= here, copy
 the directory there, then =./install.sh --prebuilt=. =--help= lists the rest.
 
-=setup-wm.sh= also gets wlr-protocols where the distribution has no package of it.
+It also gets wlr-protocols where the distribution has no package of it.
 
 * Guix System
 
@@ -128,18 +128,15 @@ then start =p9d -listen 'tcp!*!17019'= (open that port in the firewall).
 | Line in =exports= | Lets that user |
 |---+---|
 | =/net rw USER=, =~/pub ro USER= | use that tree |
-| =cpu rw USER= | run commands (=rcpu=), have a desktop here (=p9desk=) |
+| =cpu rw USER= | run commands (=rcpu=) |
 | =post rw USER= | post services (=rexport=) |
 | =/dev=, =/proc=, =/sd= | have sound, camera and screen; processes; disks |
-| =/res ro USER= | see cores, load, memory, GPUs, disks; =rcpu -h any= needs it, and =cpu= |
-
-=rcpu -h any= chooses among the machines in =~/.config/p9/cpus= of the machine
-that asks: a line each, =host [user]=.
 
 Sound and camera files need PipeWire's =pw-cat= and =pactl=, and =ffmpeg=, in
 p9d's PATH.
 
-=p9desk HOST= opens a desktop of that machine in a window (README.md). Both need
+=p9desk USER@HOST= opens a desktop of that machine in a window (README.md): no keys, exports
+or =-listen=, only sshd. Both machines need
 p9wm and p9mountd. If its =p9desk= isn't in a login shell's PATH: =-p /its/path=.
 For sound that machine needs =pactl= and a sound server that runs for that user.
 
@@ -513,7 +510,7 @@ Ctrl-Alt-Backspace quits. The logs are in =~/.local/state/p9/=.
 
 ** sudo in the windows of p9run -ns
 
-=p9view= gives a window its =/wm=, and is setuid root for it (=setup-wm.sh= installs it so). Without it, or with an
+=p9view= gives a window its =/wm=, and is setuid root for it (=install.sh= installs it so). Without it, or with an
 older p9mountd, windows are started under =p9 rfork= as before: =/wm=, but no sudo; =p9wm.log= says why if it was tried.
 
 - =bind= and =mount= of p9 are refused in such a window: =p9 rfork= first. In there sudo doesn't work.
@@ -523,7 +520,7 @@ older p9mountd, windows are started under =p9 rfork= as before: =/wm=, but no su
 
 ** Logging in with gdm, sddm, lightdm...
 
-Choose "p9wm" there: =setup-wm.sh= and the Guix package install =wayland-sessions/p9wm.desktop= (=etc/p9wm.desktop=). It
+Choose "p9wm" there: =install.sh= and the Guix package install =wayland-sessions/p9wm.desktop= (=etc/p9wm.desktop=). It
 starts p9run, which has the screen to itself; no other compositor is involved. Untried with each of them.
 
 ** Logging in with greetd and p9greet

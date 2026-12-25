@@ -235,7 +235,7 @@ func newArgs(msg string) (req string, m wctlMsg, err error) {
 // short: a message in our own form, not rio's.
 func short(f []string) bool {
 	switch f[0] {
-	case "full", "show", "keys":
+	case "full", "show", "keys", "drag", "focus":
 		return true
 	case "move", "resize":
 		return len(f) > 1 && !strings.HasPrefix(f[1], "-") || len(f) > 1 && isNumber(f[1])

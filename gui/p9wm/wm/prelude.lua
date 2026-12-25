@@ -122,7 +122,8 @@ function wm.spawn(cmd) return wm.req("spawn " .. cmd) end
 wm.wayland = os.getenv("P9WM_WL") ~= nil
 
 function wm.exec(id, cmd) return wm.req("exec " .. id .. " " .. (cmd or "")) end
-function wm.focus(id) return wm.wctl(id, "current") end
+-- where: true: it stays where it is, perhaps under others.
+function wm.focus(id, where) return wm.wctl(id, where and "focus" or "current") end
 function wm.raise(id) return wm.wctl(id, "top") end
 function wm.lower(id) return wm.wctl(id, "bottom") end
 function wm.hide(id) return wm.wctl(id, "hide") end
@@ -136,6 +137,21 @@ end
 function wm.full(id, on)
 	return wm.wctl(id, "full" .. (on == nil and "" or on and " 1" or " 0"))
 end
+-- Leave n pixels at the top of a window, inside its border, for a title bar;
+-- 0: none. panel{ window = id } of p9ui draws it.
+function wm.title(id, n) return wm.req(string.format("title %d %d", id, n)) end
+
+-- A border of its own: wm.look(id, { border = 1, active = "ff0000", inactive =
+-- {"ffcb00", "ff7a00"} }); false: wm.style's again.
+function wm.look(id, t)
+	for k, v in pairs(t) do
+		if type(v) == "table" then v = table.concat(v, " ") end
+		local ok, err = wm.req(string.format("look %d %s %s", id, k, v or "-"))
+		if not ok then return nil, err end
+	end
+	return ""
+end
+
 function wm.reload() return wm.ctl("reload") end
 function wm.quit() return wm.ctl("quit") end
 function wm.lock() return wm.ctl("lock") end	-- only a password unlocks
@@ -224,7 +240,44 @@ function wm._event(line)
 	run("*", name, table.unpack(args))
 end
 
--- buttons: wm.onbutton(fn); fn{id=, where="window"|"border"|"background",
+-- timers: wm.after(ms, fn), wm.every(ms, fn); wm.cancel(what they returned)
+
+local timers, lasttimer = {}, 0
+
+function wm.after(ms, fn, again)
+	assert(type(ms) == "number" and type(fn) == "function", "want milliseconds and a function")
+	ms = math.max(1, math.ceil(ms))
+	lasttimer = lasttimer + 1
+	timers[lasttimer] = { at = wm.msec() + ms, fn = fn, again = again and ms }
+	wm._wake(ms)
+	return lasttimer
+end
+function wm.every(ms, fn) return wm.after(ms, fn, true) end
+function wm.cancel(id) if id then timers[id] = nil end end
+
+function wm._tick()
+	local now, due, nxt = wm.msec(), {}, nil
+	for id, t in pairs(timers) do
+		if t.at <= now then due[#due+1] = id end
+	end
+	table.sort(due, function(a, b)
+		local x, y = timers[a].at, timers[b].at
+		if x ~= y then return x < y end
+		return a < b
+	end)
+	for _, id in ipairs(due) do
+		local t = timers[id]
+		if t then	-- one before it may have cancelled it
+			if t.again then t.at = now + t.again else timers[id] = nil end
+			local ok, err = pcall(t.fn)
+			if not ok then wm.log("timer: " .. tostring(err)) end
+		end
+	end
+	for _, t in pairs(timers) do nxt = math.min(nxt or t.at, t.at) end
+	if nxt then wm._wake(nxt - wm.msec()) end
+end
+
+-- buttons: wm.onbutton(fn); fn{id=, where="window"|"title"|"border"|"background",
 -- buttons=, mods=, x=, y=} returns true when it handled the press.
 -- Unhandled presses focus the window, or go to its program if it is
 -- current. A binding (wm.bind "super-button1") is tried first.

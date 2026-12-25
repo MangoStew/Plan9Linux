@@ -268,7 +268,7 @@ func addMember(old string, m member, mfd int, f flags) error {
 func bindCmd(args []string) error {
 	f, args, err := parseFlags(args)
 	if err != nil || len(args) != 2 {
-		return fmt.Errorf("usage: bind [-abcC] new old%s", errSuffix(err))
+		return fmt.Errorf("%w%s", badUsage("bind"), errSuffix(err))
 	}
 	newp, err1 := absClean(args[0])
 	old, err2 := absClean(args[1])
@@ -293,7 +293,7 @@ func bindCmd(args []string) error {
 func mountCmd(args []string) error {
 	f, args, err := parseFlags(args)
 	if err != nil || len(args) < 2 || len(args) > 3 {
-		return fmt.Errorf("usage: mount [-abcC] srvfile old [spec]%s", errSuffix(err))
+		return fmt.Errorf("%w%s", badUsage("mount"), errSuffix(err))
 	}
 	srv, err1 := absClean(args[0])
 	old, err2 := absClean(args[1])
@@ -325,7 +325,7 @@ func mountCmd(args []string) error {
 
 func unmountCmd(args []string) error {
 	if len(args) < 1 || len(args) > 2 {
-		return errors.New("usage: unmount [new | host!tree] old")
+		return badUsage("unmount")
 	}
 	old, err := absClean(args[len(args)-1])
 	if err != nil {

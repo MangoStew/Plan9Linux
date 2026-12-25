@@ -1,5 +1,6 @@
 // P9session is what a p9wm desktop has beside its window manager, as files in
 // p9wm's /wm (gui/p9wm/services.go): /wm/notify, the notifications (notify.go);
+// /wm/tray, other programs' icons for the bar (tray.go);
 // /wm/settings, colours and wallpaper (settings.go); and /wm/session, which keeps
 // the desktop's programs running, and locks and ends it:
 //
@@ -16,7 +17,9 @@
 //
 //	p9session [-only NAME,...] [COMMAND...]
 //
-// -only: these of session, settings and notify. Without session nothing locks,
+// -only: these of session, settings, notify and tray. tray is without it only
+// for p9run's own p9wm: another mustn't take the icons of the desktop it is
+// in. Without session nothing locks,
 // and no COMMAND is run: for a p9wm in a window, say.
 //
 // Each COMMAND, and each line of ~/.config/p9wm/session/run, is a shell
@@ -50,6 +53,7 @@ import (
 	"time"
 
 	"plan9linux/9p/srv9p"
+	"plan9linux/9p/usage"
 	"plan9linux/gui/wmsrv"
 )
 
@@ -261,18 +265,33 @@ func (s *session) own() {
 	}
 }
 
+const help = `usage: p9session [-only NAME,...] [COMMAND...]
+
+What a p9wm desktop has beside its window manager, as files in /wm: notify,
+settings, tray and session, which locks, logs out and keeps programs running. warren
+starts it.
+
+Each COMMAND, and each line of ~/.config/p9wm/session/run, is a shell command
+to keep running. p9msg -w session/ctl lock, logout or idle MINUTES tells it what to do.
+`
+
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("p9session: ")
-	names := []string{"notify", "settings", "session"}
+	names := []string{"notify", "settings", "session", "tray"}
 	only := flag.String("only", strings.Join(names, ","), "which of these to be")
-	flag.Parse()
+	usage.Parse(help)
 	want := map[string]bool{}
 	for _, n := range strings.Split(*only, ",") {
 		if !slices.Contains(names, n) {
 			log.Fatalf("-only: no %q; there are %s", n, strings.Join(names, ", "))
 		}
 		want[n] = true
+	}
+	explicit := false
+	flag.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "only" })
+	if srv := os.Getenv("P9SRV"); !explicit && (srv == "" || os.Getenv("P9WM_SESSION") != srv) {
+		want["tray"] = false
 	}
 	s := &session{idle: defaultIdle, reidle: make(chan struct{}, 1)}
 	told := s.told
@@ -301,6 +320,12 @@ func main() {
 	serve("notify", full, view)
 	set := newSettings(w)
 	serve("settings", set.tree(true), set.tree(false))
+	if want["tray"] {
+		t := newTray()
+		go t.run()
+		defer func() { os.RemoveAll(t.icons) }()
+		serve("tray", t, nil)
+	}
 	if want["session"] {
 		s.run(flag.Args())
 	}

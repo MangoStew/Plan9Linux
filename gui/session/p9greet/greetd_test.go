@@ -94,7 +94,7 @@ func TestGreetd(t *testing.T) {
 	if got[6]["response"] != nil || got[7]["response"] != " p w " {
 		t.Errorf("answers %v, %v", got[6], got[7])
 	}
-	if e := got[8]["env"]; !strings.Contains(strings.Join(strs(e), " "), "XKB_DEFAULT_LAYOUT=de") {
+	if e := strings.Join(strs(got[8]["env"]), " "); !strings.Contains(e, "XKB_DEFAULT_LAYOUT=de") || !strings.Contains(e, "P9LOGIN=1") {
 		t.Errorf("env %v", e)
 	}
 }

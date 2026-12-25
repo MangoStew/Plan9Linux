@@ -2,7 +2,7 @@ package main
 
 // exportfs [-r] tree: serve a tree of this machine by 9P on the standard input
 // and output. import runs it by ssh (9p/p9d/ssh.go). The tree is a directory, or
-// one that p9d or p9wm posts: /net, /dev, /proc, /sd, /res, /srv/NAME, or
+// one that p9d or p9wm posts: /net, /dev, /proc, /sd, /srv/NAME, or
 // what is below. It checks nobody: whoever runs it is this user already. To
 // let a key do only this, in ~/.ssh/authorized_keys:
 //
@@ -37,7 +37,7 @@ func (stdio) Close() error                { return errors.Join(os.Stdin.Close(),
 func service(tree string) (name, below string) {
 	first, rest, _ := strings.Cut(strings.TrimPrefix(tree, "/"), "/")
 	switch first {
-	case "net", "dev", "proc", "sd", "res":
+	case "net", "dev", "proc", "sd":
 		return first, rest
 	case "srv":
 		name, below, _ = strings.Cut(rest, "/")
@@ -71,7 +71,7 @@ func exportfsCmd(args []string) error {
 		args = args[1:]
 	}
 	if len(args) != 1 || !strings.HasPrefix(args[0], "/") {
-		return errors.New("usage: exportfs [-r] tree")
+		return badUsage("exportfs")
 	}
 	tree := path.Clean(args[0])
 	name, below := service(tree)

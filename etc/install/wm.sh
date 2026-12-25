@@ -1,23 +1,7 @@
 #!/bin/sh
-# Add p9wm, the window system, to a machine that has ./install.sh's tools.
-# It looks at what is there, asks what you want, says which packages are
+# The part of ./install.sh that adds p9wm, the window system: run that, not
+# this. It looks at what is there, asks what you want, says which packages are
 # missing, and then installs those, builds p9wm and sets up what it needs.
-# Run it as yourself, in the source directory; again whenever you like.
-#
-#   ./setup-wm.sh                ask, then do it
-#   ./setup-wm.sh --check        only say what is there and what is missing
-#   ./setup-wm.sh --yes          don't ask: the defaults, and the options below
-#   ./setup-wm.sh --reinstall    remove p9wm first, and build it all again
-#   ./setup-wm.sh --uninstall    remove p9wm, leaving the tools
-#
-#   --parts LIST    terminal,x,lock; or none
-#                   (default: terminal,x,lock)
-#   --seat NAME     seatd or elogind, if neither runs (default: seatd);
-#                   none: leave that to me
-#   --no-udev       leave the device manager alone
-#   --init NAME, --user NAME, --prefix DIR, --build-only, --prebuilt,
-#   --destdir DIR   as for install.sh
-#
 # CC and PKG_CONFIG choose the C compiler (cc, clang or gcc) and pkg-config.
 # What it does, by hand: doc/INSTALL.org.
 set -eu
@@ -26,9 +10,9 @@ umask 022
 p9p_commit=b379c7cc9dd9a810a9873d444e9742fcad3f5997	# the one Guix has
 wlr_commit=1106a4a1c57562ddd438c547da4c0d6dc150d624
 
-cd "$(dirname "$0")"
-self=$PWD/setup-wm.sh
-. ./install-lib.sh
+cd "$(dirname "$0")/../.."
+self=$PWD/etc/install/wm.sh
+. ./etc/install/lib.sh
 
 init= user= prefix=/usr/local destdir= mode=install stage= prebuilt= reinstall= yes=
 parts= asked= seat= udev=ask pkgs= extra=
@@ -52,8 +36,7 @@ while [ $# -gt 0 ]; do
 	--prebuilt) prebuilt=1;;
 	--reinstall) reinstall=1;;
 	--uninstall) mode=uninstall;;
-	-h|--help) usage; exit 0;;
-	*) die "unknown option $1 (see --help)";;
+	*) die "unknown option $1 (see ./install.sh --help)";;
 	esac
 	shift
 done
@@ -62,7 +45,7 @@ check_options
 [ "$parts" != none ] || parts=
 parts=$(echo "$parts" | tr , ' ')
 for p in $parts; do
-	case $p in terminal|x|lock) ;; *) die "no part $p (see --help)";; esac
+	case $p in terminal|x|lock) ;; *) die "no part $p (see ./install.sh --help)";; esac
 done
 case $seat in ''|seatd|elogind|none) ;; *) die "--seat is seatd, elogind or none";; esac
 share=$prefix/share/plan9linux
@@ -194,7 +177,7 @@ part_line() {	# part_line NAME PACKAGES
 
 report() {
 	step "What is here ($os, $init)"
-	if [ -x "$bin/p9d" ]; then line tools "ok, in $bin"; else line tools "missing: ./install.sh"; fi
+	if [ -x "$bin/p9d" ]; then line tools "ok, in $bin"; else line tools "missing"; fi
 	if [ -x "$bin/p9wm" ]; then line p9wm "installed"; else line p9wm "not installed yet"; fi
 	if [ -n "$(seat_now)" ]; then line seat "ok, $(seat_now)"
 	else line seat "missing: nothing here gives p9wm the screen (seatd or elogind)"; fi
@@ -475,7 +458,7 @@ root_stage() {	# run this script's root part
 # ---- main ----
 
 if on_guix && [ -z "$destdir" ] && [ $mode != build ]; then
-	die "on Guix System the package has it all: ./install.sh --wm"
+	die "on Guix System the package has it all: ./install.sh"
 fi
 check_machine
 
@@ -485,7 +468,7 @@ uninstall) root_stage uninstall; say "Left in place: the tools, your packages, t
 esac
 
 if [ $mode = install ] && [ -z "$destdir" ]; then
-	[ -x "$bin/p9d" ] || die "no tools in $bin: run ./install.sh first (./install.sh --wm does both)"
+	[ -x "$bin/p9d" ] || die "no tools in $bin: run ./install.sh"
 	report
 	questions
 	plan
@@ -510,4 +493,4 @@ step "Done"
 ! pgrep -x p9wm >/dev/null 2>&1 || say "The p9wm that is running is still the old one: quit it (Ctrl-Alt-Backspace) and start it again."
 [ "$seat$udev" = noneno ] || say "Log out and in again first (if it doesn't start then: reboot)."
 say "On a text console (Ctrl-Alt-F2), run p9run. Ctrl-Alt-Backspace quits."
-say "What is missing, if anything: ./setup-wm.sh --check"
+say "What is missing, if anything: ./install.sh --check"

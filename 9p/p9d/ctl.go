@@ -26,8 +26,7 @@ package main
 //     name can mean something that happens, as wsys's new does. Host
 //     ssh!... goes by ssh (ssh.go), with "prog" for p9 there, and "agent"
 //   {"op":"connect","host":...,"user":...,"script":...}
-//     -> the connection itself, on which p9 serves 9P (rcpu, rexport);
-//     host "any" is the least busy one of <conf>/cpus (any.go)
+//     -> the connection itself, on which p9 serves 9P (rcpu, rexport)
 //   {"op":"describe","id":N} -> {"members":[{"path":...,"create":...}]}
 
 import (
@@ -191,27 +190,16 @@ func (u *unions) handle(req *ctlReq, fds []int) (ctlReply, []int) {
 		return ctlReply{}, []int{fd}
 	}
 	if req.Op == "connect" {
-		var conn net.Conn
-		var err error
-		done := func() {}
-		if req.Host == "any" {
-			conn, done, err = u.net.connectAny(req.User, req.Script)
-		} else {
-			conn, err = u.net.connect(req.Host, req.User, req.Script)
-		}
+		conn, err := u.net.connect(req.Host, req.User, req.Script)
 		if err != nil {
 			return ctlReply{Err: err.Error()}, nil
 		}
 		ours, peer, err := socketpair("connect")
 		if err != nil {
 			conn.Close()
-			done()
 			return ctlReply{Err: err.Error()}, nil
 		}
-		go func() {
-			join(ours, conn)
-			done()
-		}()
+		go join(ours, conn)
 		return ctlReply{}, []int{peer}
 	}
 	return ctlReply{Err: "unknown op " + strconv.Quote(req.Op)}, nil

@@ -41,7 +41,7 @@ func connect(host, user, script string) (net.Conn, error) {
 }
 
 func rexportCmd(args []string) error {
-	usage := errors.New("usage: rexport [-abcC] [-u user] [-s name] [-m mountpoint] tree host [cmd ...]")
+	usage := badUsage("rexport")
 	var user, name, mtpt string
 	var mopt []string
 	for ; len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-'; args = args[1:] {
@@ -60,9 +60,6 @@ func rexportCmd(args []string) error {
 	}
 	if len(args) < 2 {
 		return usage
-	}
-	if args[1] == "any" { // rcpu's
-		return errors.New("which host? any is for rcpu")
 	}
 	if name == "" && mtpt == "" {
 		return errors.New("want -s name (there: mount /srv/name) or -m mountpoint")
@@ -95,7 +92,7 @@ func rexportCmd(args []string) error {
 // ---- rcpu ----
 
 func rcpuCmd(args []string) error {
-	usage := errors.New("usage: rcpu [-n] [-u user] [-h host|any] [-c cmd ...]")
+	usage := badUsage("rcpu")
 	host, user := os.Getenv("cpu"), ""
 	files := true
 	var cmd []string

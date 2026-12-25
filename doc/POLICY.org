@@ -132,6 +132,22 @@ function p.key(k) if k == "escape" then quit() end end
 =window{ title = "Hello" }= in place of =panel{...}= makes it an ordinary window: tiled, or floating if it has
 a =size=. =p.focus(on)= says when it has the keyboard. =gui/examples/calc.lua= is a calculator.
 
+Buttons, text fields, lists, menus, tabs, sliders and questions are in =require "widgets"= (=gui/lua/widgets.lua=, whose
+top lists them; =gui/examples/widgets.lua= shows them all). Clicks and keys tell the modifiers held, the pointer is
+heard of in windows that aren't current, =c:clip= keeps a drawing in its place, and =c:image= of a bad file returns
+nil and why.
+
+A title bar of your own for any window, p9ui's or not: it is part of that window, inside its border.
+
+#+begin_src lua
+local bar = panel{ window = id, size = {0, 28} }
+function bar.draw(c) c:rect(0, 0, bar.w, bar.h, { color = theme.accent, click = "bar" }) end
+function bar.drag() bar:movewindow() end        -- the window goes with the pointer
+#+end_src
+
+Drag and drop, between any windows and panels of p9ui's: =p:carry{ type = "files", data = {"/a/b"}, label = "b" }= in
+=p.drag=, =function p.drop(name, x, y, type, data, mods)= in the other. Not to or from Wayland programs.
+
 =p9ui -lib= prints all there is to call. =p9ui :power= is a script too (=gui/lua/power.lua=): lock,
 log out, suspend, restart, shut down; warren's super-shift-p. Without logind the last three
 are by sudo, which has to allow it: see the top of that file. Below it are files, =/wm/ui=, for any
@@ -185,6 +201,16 @@ p9msg -r notify/log                     # what you missed
 =warren.osd= or =warren.notify= is false. To do it your own way, read =event= and write
 =dismiss ID= to =ctl=. The =/wm= of a window has =send= and
 =urgent= only. What programs send by D-Bus doesn't come here: mako shows it (a line in =~/.config/p9wm/session/run=).
+
+=/wm/tray= has the icons that programs put on a bar (StatusNotifier; not the older kind of X): =event= tells of them,
+=N/menu= is one's menu, =ctl= takes the clicks (the top of =gui/session/p9session/tray.go=). =p9ui :bar -tray= shows them;
+warren's bar does, unless =warren.tray= is false. It takes a D-Bus session bus, at =$DBUS_SESSION_BUS_ADDRESS= or
+=$XDG_RUNTIME_DIR/bus=. If nothing starts one, this line in =~/.config/p9wm/session/run= does:
+
+#+begin_example
+dbus-daemon --session --nofork --address=unix:path=$XDG_RUNTIME_DIR/bus
+#+end_example
+
 A new service in Go: package =wmsrv= does all but the files.
 
 =/wm/session= keeps the desktop's programs running (its
@@ -222,7 +248,8 @@ what was typed.
 
 =p9run= keeps =~/.local/state/p9/locked= while it is locked. p9wm starts
 locked if that is there: after a crash, and after a reboot with an automatic
-login. Ctrl-Alt-Backspace does nothing meanwhile; Ctrl-Alt-Fn still works, so
+login. Not after a login at =p9greet=, which has just asked for the password
+(it sets =P9LOGIN=, and =p9run= then removes the file). Ctrl-Alt-Backspace does nothing meanwhile; Ctrl-Alt-Fn still works, so
 other VTs need logins of their own. If p9wm can't start any more, remove the
 file as root. The lock is against who is at the keyboard, not against the
 user's own programs. Dead keys and Compose don't work in the password.
@@ -246,7 +273,9 @@ Requests (they return the reply, or nil and the error):
 
 | =wm.new([x0, y0, x1, y1], [cmd])= | make a window and run =cmd= in it (nil: =-term=, false: nothing); returns its id |
 | =wm.exec(id, [cmd])= | run a command in a window |
-| =wm.focus(id)=, =wm.raise(id)=, =wm.lower(id)= |  |
+| =wm.focus(id)=, =wm.raise(id)=, =wm.lower(id)= | focus raises too; =wm.focus(id, true)= leaves it where it is |
+| ~wm.look(id, {border = 1, active = "ff0000", inactive = {"ffcb00", "ff7a00"}})~ | a border of the window's own; false: =wm.style='s again |
+| =wm.title(id, n)= | leave n pixels at its top, inside the border, for a title bar (a panel with =window ID=); in the border's colour until that is there |
 | =wm.hide(id)=, =wm.unhide(id)=, =wm.delete(id)= |  |
 | =wm.full(id, on)= | fullscreen, or back; without =on=, the other. Programs ask for it too |
 | =wm.moveto(id, x, y)=, =wm.resize(id, x0, y0, x1, y1)= | outer rectangle |
@@ -267,16 +296,18 @@ Gestures: they start now and call back when done (nil: cancelled):
 | =wm.menu(items, fn)= | menu under the pointer while the pressed button is held; =fn(i)= |
 | =wm.sweep(fn, [box])= | the next press sweeps a rectangle; =fn(x0, y0, x1, y1)= |
 | =wm.pick(fn, [onpress])= | the next press chooses a window; =fn(id)= at the release (or at the press) |
-| =wm.move(id)=, =wm.edge(id)= | drag-move or drag-resize while the buttons stay down |
+| =wm.move(id)=, =wm.edge(id)= | drag-move or drag-resize while the buttons stay down; =dragend= tells when they are let go |
+
+Timers: =wm.after(ms, fn)=, =wm.every(ms, fn)=; =wm.cancel(what they returned)=. A reload ends them.
 
 Hooks:
 
-| =wm.onbutton(fn)= | =fn{id, where, buttons, mods, x, y}= for each press outside a grab; =where= is =window=, =border= or =background=; return true when handled. Unhandled: focus the window, or give the click to its program if it is current |
+| =wm.onbutton(fn)= | =fn{id, where, buttons, mods, x, y}= for each press outside a grab; =where= is =window=, =title=, =border= or =background=; return true when handled. Unhandled: focus the window, or give the click to its program if it is current |
 | =wm.spawn("kitty")= | run a program that opens its own window (Wayland, needs =p9wm -wl=; =wm.wayland= tells); in warren set =warren.term=, =warren.menu= |
 | =wm.bind("super-shift-j", fn)= | modifiers =shift ctl alt super=; keys are characters or =return tab space esc backspace delete up down left right home end pgup pgdown f1= to =f12=, or =volumeup volumedown mute micmute brightnessup brightnessdown play next prev=. A bound key does not reach the program |
 | =wm.bind("super-button1", fn)= | the same for a button press (=button1= to =button3=), before =onbutton=; =fn= gets the same table and may start a gesture (=wm.move(b.id)=); returning false passes the press on |
 | =wm.bind("swipe3-left", fn)= | three fingers (to 5) on a touchpad go =left right up down=; modifiers too. Once a swipe, as soon as it is long enough |
-| =wm.on(event, fn)= | =new id=, =close id=, =focus id=, =label id text=, =geom id x0 y0 x1 y1= (each step of a drag; =/wm/event= has 10 a second and the last), =hide id=, =unhide id=, =full id 0/1=, =output add/change/del NAME WxH x y=; ="*"= gets them all as =(name, ...)= |
+| =wm.on(event, fn)= | =new id=, =close id=, =focus id=, =label id text=, =geom id x0 y0 x1 y1= (each step of a drag; =/wm/event= has 10 a second and the last), =dragend id move/size x y= (after the last =geom=; the pointer), =enter id= (the pointer went into that window, 0: none; for a focus that follows it), =hide id=, =unhide id=, =full id 0/1=, =output add/change/del NAME WxH x y=; ="*"= gets them all as =(name, ...)= |
 | =wm.onplace(fn)= | =fn(dx, dy)= returns the outer rectangle for a new window with no rectangle given |
 
 Constants: =wm.B1 B2 B3=, =wm.SHIFT CTL ALT SUPER=.

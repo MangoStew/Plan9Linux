@@ -66,7 +66,7 @@ check "rcpu says it can't"     near '! "$P9" rcpu -h "ssh!$H" -c true 2>$T/err &
 python3 -c 'import socket;s=socket.create_server(("127.0.0.1",'$((PORT+1))'));c,_=s.accept();c.sendall(b"got "+c.recv(100));c.close()' & W=$!
 sleep 0.3
 check "/net, and connect by it" near 'i $H /net $T/m && exec 3<>$T/m/tcp/clone && { read n <&3 || [ -n "$n" ]; } && echo "connect 127.0.0.1!'$((PORT+1))'" >&3 && exec 4<>$T/m/tcp/$n/data && printf ping >&4 && [ "$(head -c 8 <&4)" = "got ping" ]'
-check "below a service"        near 'i $H /res $T/m && grep -q cores $T/m/cpu && i $H /net/tcp $T/m && ls $T/m | grep -q clone'
+check "below a service"        near 'i $H /proc $T/m && grep -q p9 $T/m/'$N'/args && i $H /net/tcp $T/m && ls $T/m | grep -q clone'
 
 # lost: the ssh dies, and the next use makes another
 check "made again when lost"   near 'i $H $T/pub $T/m && cat $T/m/hello >/dev/null && kill $(pgrep -f "ssh -F none .*$T/pub") && sleep 0.5 && [ "$(cat $T/m/sub/deep)" = deep ] && grep -q "connecting again: done" $T/near.log'

@@ -169,6 +169,13 @@ run() { rm -f "$T/runs"; HOME=$T/home XDG_RUNTIME_DIR=$T/run P9RUN_PROC=$T/proc 
 check "p9run: again while locked" t "[ \"\$(run)\" = '0 2' ]"
 touch "$T/dologout"
 check "p9run: log out"         t "[ \"\$(run)\" = '3 2' ]"
+cp "$b/p9wm" "$T/p9wm.runs"	# one that only says if it would start locked, and what it was given
+printf '#!/bin/sh\n[ -e %s ] && l=locked || l=open; echo $l$P9LOGIN >%s; rm -f %s\n' "$T/home/.local/state/p9/locked" "$T/began" "$T/home/.local/state/p9/locked" >"$b/p9wm"
+touch "$T/home/.local/state/p9/locked"; run >/dev/null 2>&1
+check "p9run: a lock left behind holds" t "[ \"\$(cat $T/began)\" = locked ]"
+touch "$T/home/.local/state/p9/locked"; P9LOGIN=1 run >/dev/null 2>&1
+check "but not after p9greet's login" t "[ \"\$(cat $T/began)\" = open ]"
+cp "$T/p9wm.runs" "$b/p9wm"
 sleep 60 & s=$!; mkdir "$T/proc/$s"; echo p9d >"$T/proc/$s/comm"; run >/dev/null
 check "p9run: an old p9d goes" t "! kill -0 $s 2>/dev/null"
 mkdir "$T/proc/1"; echo p9wm >"$T/proc/1/comm"

@@ -1,5 +1,6 @@
-// Package res is what this machine has and how busy it is, for other
-// machines to read: rcpu -h any chooses by it. All sizes are in bytes.
+package main
+
+// What is in /srv/res. All sizes are in bytes.
 //
 //	sysname   the machine's name
 //	cpu       "cores N", then "load 1min 5min 15min"
@@ -11,7 +12,6 @@
 //	          spaces in names are \040, as in /proc/mounts
 //
 // Lines and words may be added at the end: skip those you don't know.
-package res
 
 import (
 	"errors"

@@ -44,7 +44,7 @@ conv(int n, const struct pam_message **m, struct pam_response **out, void *arg)
 }
 
 int
-main(void)
+main(int argc, char **argv)
 {
 	struct pam_conv c = { conv, NULL };
 	pam_handle_t *h;
@@ -55,6 +55,13 @@ main(void)
 	size_t n;
 	int r, tty;
 
+	if(argc > 1){
+		int help = strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0;
+		fprintf(help ? stdout : stderr, "usage: p9auth\n\n"
+			"Read a line, and ask PAM if it is your password. p9wm unlocks the screen with\n"
+			"it. Exit status: 0 yes, 1 no, 2 it can't tell.\n");
+		return help ? 0 : 2;
+	}
 	tty = tcgetattr(0, &t) == 0;
 	if(tty){
 		quiet = t;

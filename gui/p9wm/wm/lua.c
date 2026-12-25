@@ -14,7 +14,9 @@
  *	wm.pick(fn, onpress)	choose a window by clicking; fn(id) or fn(nil)
  *	wm.move(id), wm.edge(id)	drag-move / drag-resize while buttons stay down
  *	wm.log(s)
- * and the core calls wm._button, wm._key, wm._swipe, wm._place, wm._event (prelude.lua).
+ *	wm.msec()		a clock, in milliseconds
+ *	wm._wake(ms)		have wm._tick called then, or sooner
+ * and the core calls wm._button, wm._key, wm._swipe, wm._place, wm._event, wm._tick (prelude.lua).
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -37,6 +39,9 @@ static int nmods;
 
 static char *evq[1024];
 static int nev;
+
+static int waking;		/* wm._tick is due */
+static uint32_t wakeat;		/* then */
 
 void
 policy_addmodule(const char *name, const char *src)
@@ -198,6 +203,17 @@ policy_event(char *line)
 	evq[nev++] = strdup(line);
 }
 
+int
+policy_wait(void)
+{
+	int32_t d;
+
+	if(!waking)
+		return -1;
+	d = wakeat - wm_msec();
+	return d > 0 ? d : 0;
+}
+
 void
 policy_pump(void)
 {
@@ -210,6 +226,11 @@ policy_pump(void)
 			fprintf(stderr, "p9wm: reload: %s\n", err);
 			free(err);
 		}
+	}
+	if(policy_wait() == 0){
+		waking = 0;	/* _tick asks for the next */
+		if(hook("_tick"))
+			call(L, 0, 0);
 	}
 	/* events may cause events; stop a runaway policy */
 	for(n = 0; nev > 0 && n < 1000; n++){
@@ -342,7 +363,40 @@ l_log(lua_State *l)
 	return 0;
 }
 
+static int
+l_msec(lua_State *l)
+{
+	static uint32_t last;
+	static lua_Integer t;	/* wm_msec starts again after 49 days */
+	uint32_t now;
+
+	now = wm_msec();
+	t += (uint32_t)(now - last);
+	last = now;
+	lua_pushinteger(l, t);
+	return 1;
+}
+
+/* A new policy, or one that couldn't be loaded, may have left an earlier
+ * time than the one that runs has asked for: a _tick too many does nothing. */
+static int
+l_wake(lua_State *l)
+{
+	lua_Integer ms;
+	uint32_t t;
+
+	ms = luaL_checkinteger(l, 1);
+	ms = ms < 1 ? 1 : ms > 1<<30 ? 1<<30 : ms;
+	t = wm_msec() + ms;
+	if(!waking || (int32_t)(t - wakeat) < 0)
+		wakeat = t;
+	waking = 1;
+	return 0;
+}
+
 static const luaL_Reg wmlib[] = {
+	{"msec", l_msec},
+	{"_wake", l_wake},
 	{"req", l_req},
 	{"menu", l_menu},
 	{"sweep", l_sweep},

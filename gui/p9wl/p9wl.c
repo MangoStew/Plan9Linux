@@ -4535,6 +4535,12 @@ main(int argc, char **argv)
 	const char *name;
 	int i;
 
+	if(argc == 2 && (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0)){
+		printf("usage: p9wl socket\n\n"
+			"Wayland programs in p9wm, which starts this for p9wm -wl. It connects to\n"
+			"p9wm at socket and prints the display's name, for WAYLAND_DISPLAY.\n");
+		return 0;
+	}
 	if(argc != 2 || strlen(argv[1]) >= sizeof sa.sun_path){
 		fprintf(stderr, "usage: p9wl socket (p9wm starts it)\n");
 		return 2;

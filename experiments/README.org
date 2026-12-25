@@ -1,0 +1,49 @@
+#+TITLE: Experiments
+
+Things that work, more or less, but that nobody uses yet. They aren't built, installed or
+promised to stay. The rest of Plan9Linux doesn't need them.
+
+| | What it does | How far |
+|---+---+---|
+| =rcpu-any= | =rcpu= on the least busy of your machines | tested on one machine (=test/step26-any.sh=) |
+| =res/= | posts =/srv/res=: cores, load, memory, GPUs, disks, as files | step 26 too |
+| =vnet/= | runs any program with its network made by =/net=, which may be another machine's | TCP and names over IPv4 (=test/step36-vnet.sh=) |
+| =p9invite= | makes a Linux user for a guest, whose key opens a =p9desk= and nothing else | in a VM (=test/step34-view.sh guest guestbb=); no real guest yet |
+
+=rcpu-any= and =p9invite= are scripts: run them from here. The others, for example:
+
+#+begin_src sh
+go build -o ~/.local/bin/vnet ./experiments/vnet
+#+end_src
+
+* rcpu-any
+
+=~/.config/p9/cpus= has a line for each machine, =host [user]=; each has =cpu rw USER= in its =exports=.
+
+#+begin_src sh
+experiments/rcpu-any -c make
+#+end_src
+
+It goes by the load for each core, counts what it has running there itself, and passes over a machine that is down.
+To compile with all of them, =make -j16 CC=farcc=, where =farcc= is (each needs p9mountd, the compiler and its headers):
+
+#+begin_src sh
+#!/bin/sh
+exec rcpu-any -c sh -c 'cd "/mnt/term$1" && shift && exec cc "$@"' sh "$PWD" "$@" </dev/null
+#+end_src
+
+* res
+
+Run it beside p9d. =mount /srv/res /n/res= has =sysname cpu mem gpu disk=, sizes in bytes; for other machines,
+=/srv/res ro USER= in =exports=.
+
+* vnet
+
+In a namespace of =rfork=, with a =/net= imported or mounted: =vnet curl https://example.org=. For a browser,
+=ssh -D= does as well.
+
+* p9invite
+
+As root, on the machine that has the desktop: =p9invite 'ssh-ed25519 AAAA...'=, with the guest's public key. It says what
+they type. =-l= lists them; =-d p9-NAME= ends their programs and deletes user and files. In the desktop they are an
+ordinary user: they can use the network, and read what every user there may. Not on Guix System, which makes its users itself.

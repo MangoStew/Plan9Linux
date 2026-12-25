@@ -18,11 +18,20 @@ import (
 type Canvas struct {
 	Pix  []byte
 	W, H int
+	Clip image.Rectangle // nothing is drawn outside, unless it is empty
 }
 
-func NewCanvas(w, h int) *Canvas { return &Canvas{make([]byte, 4*w*h), w, h} }
+func NewCanvas(w, h int) *Canvas { return &Canvas{Pix: make([]byte, 4*w*h), W: w, H: h} }
 
 func (c *Canvas) Bounds() image.Rectangle { return image.Rect(0, 0, c.W, c.H) }
+
+// area is where it can be drawn on.
+func (c *Canvas) area() image.Rectangle {
+	if c.Clip.Empty() {
+		return c.Bounds()
+	}
+	return c.Bounds().Intersect(c.Clip)
+}
 func (c *Canvas) ColorModel() color.Model { return color.RGBAModel }
 func (c *Canvas) At(x, y int) color.Color {
 	if !image.Pt(x, y).In(c.Bounds()) {
@@ -32,7 +41,7 @@ func (c *Canvas) At(x, y int) color.Color {
 	return color.RGBA{p[2], p[1], p[0], p[3]}
 }
 func (c *Canvas) Set(x, y int, v color.Color) {
-	if image.Pt(x, y).In(c.Bounds()) {
+	if image.Pt(x, y).In(c.area()) {
 		k := color.RGBAModel.Convert(v).(color.RGBA)
 		p := c.Pix[4*(y*c.W+x):]
 		p[0], p[1], p[2], p[3] = k.B, k.G, k.R, k.A
@@ -56,7 +65,7 @@ func ParseColor(s string) (color.NRGBA, error) {
 func (c *Canvas) Clear(k color.Color) { c.ClearRect(c.Bounds(), k) }
 
 func (c *Canvas) ClearRect(r image.Rectangle, k color.Color) {
-	r = r.Intersect(c.Bounds())
+	r = r.Intersect(c.area())
 	if r.Empty() {
 		return
 	}
@@ -74,7 +83,7 @@ func (c *Canvas) ClearRect(r image.Rectangle, k color.Color) {
 // FillRect is Fill of a rectangle of whole pixels, without the work of an
 // outline: a row like the one above is copied.
 func (c *Canvas) FillRect(r image.Rectangle, k color.Color) {
-	r = r.Intersect(c.Bounds())
+	r = r.Intersect(c.area())
 	v := color.RGBAModel.Convert(k).(color.RGBA)
 	if r.Empty() || v.A == 0 {
 		return
@@ -108,7 +117,7 @@ func (c *Canvas) FillRect(r image.Rectangle, k color.Color) {
 func (c *Canvas) mask(m *image.Alpha, at image.Point, k color.Color) {
 	l := newLay(k)
 	d := at.Sub(m.Rect.Min)
-	r := m.Rect.Add(d).Intersect(c.Bounds())
+	r := m.Rect.Add(d).Intersect(c.area())
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		l.row(c.Pix[4*(y*c.W+r.Min.X):], m.Pix[m.PixOffset(r.Min.X-d.X, y-d.Y):][:r.Dx()])
 	}
@@ -137,7 +146,7 @@ func (c *Canvas) Fill(k color.Color, f func(Path)) { c.FillIn(c.Bounds(), k, f) 
 
 // FillIn is Fill of what is in r: faster, if that is small.
 func (c *Canvas) FillIn(r image.Rectangle, k color.Color, f func(Path)) {
-	r = r.Intersect(c.Bounds())
+	r = r.Intersect(c.area())
 	if r.Empty() {
 		return
 	}
@@ -149,7 +158,7 @@ func (c *Canvas) FillIn(r image.Rectangle, k color.Color, f func(Path)) {
 
 // Over lays another canvas over this one, its corner at p.
 func (c *Canvas) Over(m *Canvas, p image.Point) {
-	r := m.Bounds().Add(p).Intersect(c.Bounds())
+	r := m.Bounds().Add(p).Intersect(c.area())
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		src := m.Pix[4*((y-p.Y)*m.W+r.Min.X-p.X):]
 		dst := c.Pix[4*(y*c.W+r.Min.X) : 4*(y*c.W+r.Max.X)]

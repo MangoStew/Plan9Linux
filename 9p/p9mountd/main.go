@@ -42,6 +42,7 @@ import (
 	"plan9linux/9p/internal/fdmsg"
 	"plan9linux/9p/internal/mountapi"
 	"plan9linux/9p/srv9p"
+	"plan9linux/9p/usage"
 )
 
 func init() { runtime.LockOSThread() } // keep the main thread's namespaces untouched
@@ -57,12 +58,18 @@ var (
 	safeText  = regexp.MustCompile(`^[A-Za-z0-9._/!:+=@-]*$`)
 )
 
+const help = `usage: p9mountd [flags]
+
+Make 9P mounts for users, in namespaces of their own (p9 rfork). It runs as
+root, as a service.
+`
+
 func main() {
 	sock := flag.String("s", "/run/p9mountd.sock", "socket path")
 	group := flag.String("group", "", "group allowed to use the socket (default: everyone)")
 	p9d := flag.String("p9d", "", "comma-separated p9d paths to trust instead of the strict ownership rule (development only)")
 	share := flag.Bool("share", false, "first make all mounts shared, as systemd does: else one made in a window (sudo mount) is seen only there")
-	flag.Parse()
+	usage.Parse(help)
 	if os.Geteuid() != 0 {
 		log.Fatal("p9mountd must run as root")
 	}

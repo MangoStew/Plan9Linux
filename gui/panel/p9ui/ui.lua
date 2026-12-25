@@ -13,6 +13,8 @@
 --	lines(fn)		fn(line) for each of standard input's, and fn() at its end
 --	json(text)		what it says, as a table
 --	textwidth(words, { size, font })
+--	imagesize(file)		its width and height; or nil, and what is wrong with it
+--	require "widgets"	buttons, text fields, lists, menus...: see gui/lua/widgets.lua
 --	theme			colours: bg fg dim border accent ink urgent, and font
 --	arg			the script's arguments; theme.KEY=VALUE sets that
 --
@@ -25,17 +27,34 @@
 --	keyboard = true		it has the keys; "click": when clicked
 --	output = "eDP-1"	the monitor
 --	input = "none"		clicks go to what is below
+--	window = ID		it is that window's title bar, size = {0, H}: at its top,
+--				inside the border, as wide, and it goes where that goes.
+--				ID is p.id of a window here, or from p9wm's events
 --
 -- Then these, of which you write those you need. After any of them
 -- p:redraw() has it drawn again; p:close() ends it. p.w and p.h are its size, p.over
 -- the click name that the pointer is on.
 --	function p.draw(c)			see "canvas", below
---	function p.key(name)			"a", "return", "escape", "up", "ctrl-x"...
---	function p.click(name, x, y, button)	also press, release, drag
+--	function p.key(name, mods)		"a", "return", "escape", "up", "ctrl-x"...
+--	function p.click(name, x, y, button, mods)	also press, release, drag
 --	function p.enter(name), p.leave(name)
---	function p.wheel(name, way)		"up", "down"
+--	function p.wheel(name, way, mods)	"up", "down"
 --	function p.away()			a click elsewhere
+--	function p.bad(file, message)		an image couldn't be drawn; the rest was
 --	function p.closed()
+-- mods has shift, ctrl, alt, super: true for those that are held.
+--
+-- In p.press or p.drag, of a window or a title bar:
+--	p:movewindow(), p:sizewindow()	it goes with the pointer from now on. There
+--					is no click then, and release is far outside
+--	p:carry{ type = "files", data = "/a/b", label = "b" }
+--		drag that to any other window or panel of p9ui's, and drop it. data
+--		can be a list of strings. p:carry() calls it off. Here, at the end:
+--	function p.dropped(id)		the window or panel it fell on, or 0
+--		and there:
+--	function p.dragover(name, x, y, type, mods)	it is above
+--	function p.dragout()				it isn't any more, or was let go
+--	function p.drop(name, x, y, type, data, mods)	data: a list, always
 --
 -- A window has the same functions, and
 --	function p.focus(on)	it has the keys now, or hasn't
@@ -69,10 +88,13 @@ end
 --	c:text(x, y, words, { size, font, align = "center" or "right", width })
 --		y is its middle; it is cut to width
 --	c:image(x, y, w, h, file, { cover = true, once = true })
---		once: it isn't kept for the next picture, which will be long in coming
+--		once: it isn't kept for the next picture, which will be long in coming.
+--		true; or nil and a message, if it isn't an image: nothing is drawn
 --	c:line(x, y, x, y, { width })
 --	c:path(d, { at = {x, y}, scale, width })	d: as in an SVG file
 --	c:click(x, y, w, h, name)
+--	c:clip(x, y, w, h)	nothing is drawn, or clicked, outside this, nor outside
+--		the clip before it, until c:unclip()
 local canvas = {}
 canvas.__index = canvas
 
@@ -126,11 +148,39 @@ function canvas:text(x, y, s, o)
 	end
 end
 
+-- An image that was there once is taken to be there, until p.bad says no.
+local images, badfor = {}, 1	-- s
+function imagesize(file)
+	images[file] = nil
+	local w, h = sys.imagesize(file)
+	if w then images[file] = true else images[file] = { h, os.time() } end
+	return w, h
+end
+
 function canvas:image(x, y, w, h, file, o)
 	known("image", o, "cover once click")
 	o = o or {}
+	file = tostring(file)
+	local i = images[file]
+	if not i or i ~= true and os.time() - i[2] > badfor then
+		imagesize(file)
+		i = images[file]
+	end
+	if i ~= true then return nil, i[1] end
 	self[#self + 1] = line("image", o, imageopts, 5, x, y, w, h, file)
 	if o.click then self:click(x, y, w, h, o.click) end
+	return true
+end
+
+function canvas:clip(x, y, w, h)
+	self.clips = (self.clips or 0) + 1
+	self[#self + 1] = line("clip", nil, nil, 0, x, y, w, h)
+end
+
+function canvas:unclip()
+	if (self.clips or 0) == 0 then error("unclip: there is no clip", 3) end
+	self.clips = self.clips - 1
+	self[#self + 1] = "unclip"
 end
 
 function canvas:line(x0, y0, x1, y1, o)
@@ -153,7 +203,7 @@ local methods = {}
 local function settings(t)
 	local l = {}
 	local function add(k, v) l[#l + 1] = k .. " " .. tostring(v) end
-	for _, k in ipairs{ "output", "layer", "anchor", "reserve", "input" } do
+	for _, k in ipairs{ "output", "layer", "anchor", "reserve", "input", "window" } do
 		if t[k] then add(k, t[k]) end
 	end
 	if t.size then add("size", table.concat(t.size, " ")) end
@@ -168,7 +218,7 @@ local function settings(t)
 	return table.concat(l, "\n")
 end
 
-local panelhas, windowhas = "size anchor margin reserve layer keyboard output input", "title size full color"
+local panelhas, windowhas = "size anchor margin reserve layer keyboard output input window", "title size full color"
 
 local function make(p, lines, kind)
 	setmetatable(p, { __index = methods })
@@ -213,6 +263,22 @@ function methods:set(t)
 	local ok, err = pcall(sys.write, file, l)
 	-- if it was closed just now, "gone" is on its way
 	if not ok and pcall(sys.read, file) then error(err, 2) end
+end
+local function ctl(p, l) sys.write("ui/" .. p.id .. "/ctl", l) end
+function methods:movewindow() ctl(self, "drag move") end
+function methods:sizewindow() ctl(self, "drag size") end
+function methods:carry(t)
+	if not t then return ctl(self, "carry") end
+	known("carry", t, "type data label")
+	local d = type(t.data) == "table" and t.data or { t.data }
+	assert(t.type and #d > 0, "carry{ type = NAME, data = TEXT }")
+	local l = "carry " .. t.type
+	for i = 0, #d do
+		local s = tostring(i == 0 and (t.label or "") or d[i])
+		if i > 0 and s:find("[\r\n]") then error("carry: a new line in data", 2) end
+		l = l .. ' "' .. s:gsub("[\r\n]", " "):gsub('[\\"]', "\\%0") .. '"'
+	end
+	ctl(self, l)
 end
 function methods:redraw() if self.sized then self.dirty = true end end
 function methods:close()
@@ -262,6 +328,13 @@ function cancel(id) timers[id] = nil end
 spawn = sys.spawn
 function quit() os.exit(0) end
 
+-- The words after an event are the modifiers held.
+local function held(s)
+	local t = {}
+	for k in (s or ""):gmatch("%a+") do t[k] = true end
+	return t
+end
+
 local function event(p, line)
 	local what, rest = line:match("^(%S+) ?(.*)$")
 	if what == "size" then
@@ -270,20 +343,46 @@ local function event(p, line)
 	elseif what == "gone" then
 		p:close()
 	elseif what == "key" then
-		if p.key then p.key(rest) end
+		if p.key then
+			local k, m = rest:match("^(%S+) ?(.*)$")
+			p.key(k, held(m))
+		end
+	elseif what == "bad" then
+		local file, err = sys.words(rest)	-- "FILE" "MESSAGE"
+		if file then images[file] = { err, os.time() } end
+		if p.bad then p.bad(file, err) else io.stderr:write("p9ui: ", tostring(file), ": ", err, "\n") end
+	elseif what == "dragout" then
+		if p.dragout then p.dragout() end
+	elseif what == "dropped" then
+		if p.dropped then p.dropped(tonumber(rest)) end
+	elseif what == "dragover" then
+		if p.dragover then
+			local name, x, y, kind, m = rest:match("(%S+) (%S+) (%S+) (%S+) ?(.*)")
+			p.dragover(name, tonumber(x), tonumber(y), kind, held(m))
+		end
+	elseif what == "drop" then
+		if p.drop then
+			local name, x, y, kind, m, d = rest:match('(%S+) (%S+) (%S+) (%S+) ([^"]*)(.*)')
+			p.drop(name, tonumber(x), tonumber(y), kind, { sys.words(d) }, held(m))
+		elseif p.dragout then
+			p.dragout()
+		end
 	elseif what == "enter" or what == "leave" then
 		p.over = what == "enter" and rest or nil
 		if p[what] then p[what](rest) end
 	elseif what == "wheel" then
-		if p.wheel then p.wheel(rest:match("(%S+) (%S+)")) end
+		if p.wheel then
+			local name, way, m = rest:match("(%S+) (%S+) ?(.*)")
+			p.wheel(name, way, held(m))
+		end
 	elseif what == "focus" then
 		p.focused = rest == "1"
 		if p.focus then p.focus(p.focused) end
 	elseif what == "away" then
 		if p.away then p.away() end
 	elseif p[what] then	-- click, press, release, drag
-		local name, x, y, b = rest:match("(%S+) (%S+) (%S+) (%S+)")
-		p[what](name, tonumber(x), tonumber(y), tonumber(b))
+		local name, x, y, b, m = rest:match("(%S+) (%S+) (%S+) (%S+) ?(.*)")
+		p[what](name, tonumber(x), tonumber(y), tonumber(b), held(m))
 	end
 end
 

@@ -1,0 +1,123 @@
+#!/bin/sh
+# p9invite: let somebody have a desktop on this machine (p9desk), as a
+# Linux user made for them. As root:
+#
+#	p9invite [-n label] 'ssh-ed25519 AAAA... '	their public key; says what they type
+#	p9invite -l					who is invited
+#	p9invite -d p9-NAME				no longer: ends their programs, deletes their files
+#
+# The user has a random name, no password and one key, which opens a desktop
+# and nothing else. In that desktop they are that user: they can run any
+# program, use the network, and read what every user here may read. What keeps
+# them from the rest is Linux's own permissions, nothing of ours.
+set -u
+export LC_ALL=C
+say() { echo "p9invite: $*" >&2; }
+die() { say "$*"; exit 1; }
+usage() { sed -n '5,7s/^#	//p' "$0" >&2; exit 2; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# A guest is a user that we made: by its name, and by this in its description.
+mark='p9 guest'
+guests() { awk -F: -v m="$mark" '$1 ~ /^p9-[a-z0-9]+$/ && index($5, m) == 1 && $3 >= 1000 { print $1 ":" $3 ":" $5 ":" $6 }' /etc/passwd; }
+
+# stop ends all programs of a user number; it fails if some won't end.
+stop() {
+	for n in $(seq 50); do
+		p=$(awk -v u="$1" '/^Uid:/ && ($2 == u || $3 == u || $4 == u) { split(FILENAME, f, "/"); print f[3] }
+			/^State:.*Z/ { nextfile }' /proc/[0-9]*/status 2>/dev/null)
+		[ -n "$p" ] || return 0
+		kill -KILL $p 2>/dev/null
+		sleep 0.1
+	done
+	return 1
+}
+
+label= op=add
+while getopts n:ld o; do
+	case $o in n) label=$OPTARG;; l) op=list;; d) op=delete;; *) usage;; esac
+done
+shift $((OPTIND - 1))
+
+if [ $op = list ]; then
+	[ $# = 0 ] || usage
+	guests | awk -F: '{ sub(/^p9 guest */, "", $3); print $1 "\t" $3 }'
+	exit
+fi
+[ $# = 1 ] || usage
+[ "$(id -u)" = 0 ] || die "only root makes and deletes users: sudo p9invite ..."
+
+if [ $op = delete ]; then
+	g=$(guests | grep "^$1:") || die "$1 is no guest (p9invite -l lists them)"
+	uid=$(echo "$g" | cut -d: -f2) home=$(echo "$g" | cut -d: -f4)
+	[ "$home" = "/home/$1" ] || die "$1's home is $home, not /home/$1: delete that user yourself"
+	# Their programs may start others while we stop them, or log in again.
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		stop "$uid"
+		if have userdel; then userdel -r "$1" >/dev/null 2>&1; else deluser --remove-home "$1" >/dev/null 2>&1; fi
+		grep -q "^$1:" /etc/passwd || break
+		sleep 0.2
+	done
+	grep -q "^$1:" /etc/passwd && die "$1 is still there: userdel or deluser failed"
+	stop "$uid" || die "$1 can't log in any more, but programs of user $uid still run"
+	# Nobody has that number now, till the next new user.
+	find /tmp /var/tmp /dev/shm -xdev -depth -user "$uid" -delete 2>/dev/null
+	[ ! -e "$home" ] || say "$home is still there"
+	echo "$1 is gone"
+	exit
+fi
+
+# ---- a new one ----
+key=$1
+case $key in
+*'
+'*) die "one key, please";;
+'ssh-'*' '*|'ecdsa-'*' '*|'sk-'*' '*) ;;
+*) die "that is no public key (theirs is in ~/.ssh/id_ed25519.pub; ssh-keygen makes one)";;
+esac
+tmp=$(mktemp) || exit 1
+trap 'rm -f "$tmp"' EXIT
+printf '%s\n' "$key" >"$tmp"
+print=$(ssh-keygen -lf "$tmp" 2>/dev/null) || die "ssh-keygen can't read that key"
+case $label in *[!A-Za-z0-9\ ._@-]*) die "label: letters, digits, blanks and ._@- only";; esac
+
+[ ! -e /run/current-system ] || die "Guix System makes its users from its config, so not here: there, add a user-account
+in the group p9, and its key to openssh-service-type's authorized-keys, with this before it:
+restrict,command=\"/run/current-system/profile/bin/p9desk -there\""
+desk=$(command -v p9desk) || for d in "$(dirname "$0")" /usr/local/bin; do [ ! -x "$d/p9desk" ] || desk=$d/p9desk; done
+case $desk in /*) ;; *) die "no p9desk here";; esac
+case $desk in *[!A-Za-z0-9/._-]*) die "odd path: $desk";; esac
+grep -q '^p9:' /etc/group || die "no group p9 here: install p9mountd first"
+
+while name=p9-$(tr -dc a-z0-9 </dev/urandom | head -c 6); grep -q "^$name:" /etc/passwd; do :; done
+home=/home/$name
+undo() { say "$1"; if have userdel; then userdel -r "$name"; else deluser --remove-home "$name"; fi >/dev/null 2>&1; exit 1; }
+# "*" is a password that nothing matches. "!", which the tools set, would
+# lock the user: then sshd refuses the key too.
+if have useradd; then
+	# -U: a group of its own, whatever the default here is
+	useradd -m -U -d "$home" -c "$mark $label" -s /bin/sh "$name" || die "useradd failed"
+	usermod -a -G p9 "$name" && usermod -p '*' "$name" || undo "usermod failed"
+elif have adduser; then
+	adduser -D -h "$home" -g "$mark $label" -s /bin/sh "$name" >/dev/null || die "adduser failed"
+	addgroup "$name" p9 >/dev/null && echo "$name:*" | chpasswd -e >/dev/null 2>&1 || undo "addgroup or chpasswd failed"
+else
+	die "neither useradd nor adduser here"
+fi
+[ "$(id -Gn "$name" | tr ' ' '\n' | sort | tr '\n' ' ')" = "p9 $name " ] || undo "it would be in the groups $(id -Gn "$name")"
+# The guest has done nothing yet: root may still write in this home.
+{ chmod 700 "$home" && mkdir -p "$home/.ssh" && chmod 700 "$home/.ssh" &&
+	echo "restrict,command=\"$desk -there\" $key" >"$home/.ssh/authorized_keys" &&
+	chmod 600 "$home/.ssh/authorized_keys" && chown -R "$name:" "$home/.ssh"; } || undo "can't write $home/.ssh"
+
+echo "invited: $print"
+echo "They type, where a p9wm runs:
+
+	p9desk $name@$(uname -n)
+
+or this machine's address for its name. The first time ssh shows this machine's key; it should be"
+for k in /etc/ssh/ssh_host_*_key.pub; do [ ! -e "$k" ] || ssh-keygen -lf "$k" | awk '{ print "\t" $2 " " $NF }'; done
+echo "
+To end it: p9invite -d $name"
+open=$(find /home -mindepth 1 -maxdepth 1 -type d -perm -o+r ! -name "$name" 2>/dev/null | tr '\n' ' ')
+[ -z "$open" ] || say "careful: every user here, so this guest too, can look into $open(chmod o-rwx closes them)"

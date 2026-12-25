@@ -63,14 +63,14 @@ p9 (one program, by its name): rfork newns bind mount unmount ns import rexport 
 Folders:
 
 #+begin_example
-9p/                   the 9P half: no graphics (./install.sh, guix-tools.scm)
+9p/                   the 9P half: no graphics (./install.sh --tools, guix-tools.scm)
   p9/ p9d/ p9mountd/  the programs
   proto/              9P2000 message codec (own; ~13 message types, needs exact Tflush semantics)
   srv9p/              server framework: fid table, blocking reads, flush/cancel
   client9p/           client
-  dev/                ipnet (/net) ufs export union remote proc res sd media
+  dev/                ipnet (/net) ufs export union remote proc sd media
   internal/           dp9ik ed448pak tlspsk ccpoly rcscript mountapi fdmsg
-gui/                  the window system (./setup-wm.sh, guix.scm); uses 9p/, never the reverse
+gui/                  the window system (./install.sh, guix.scm); uses 9p/, never the reverse
   p9wm/               the window system: its files; wm/ is the C core
   p9wl/               Wayland programs in p9wm
   lua/                the desktop's Lua: warren, and p9ui's bar, menu, lock and others
@@ -79,6 +79,7 @@ gui/                  the window system (./setup-wm.sh, guix.scm); uses 9p/, nev
   tools/              p9msg p9mcp
   wmsrv/              Go package: p9wm's socket, and services in /wm
   ports/              p9win.c, p9gl.c, mpv, kitty, sdl/
+experiments/          not built or installed: rcpu-any res vnet p9invite
 #+end_example
 
 Use our own 9P codec rather than a library: =hugelgupf/p9= is
@@ -206,7 +207,7 @@ unprivileged user, while the user controls what is shared.
   through v4l2loopback and PipeWire (see README.md).
 - *Sharing resources*:
   - cores via =cpu= (run with your namespace on a remote machine);
-    =rcpu -h any= takes the least busy one (done),
+    =experiments/rcpu-any= takes the least busy one,
   - storage via exported trees,
   - memory: hard. A Plan 9 model only gets as far as a remote swap or
     ramdisk file server.

@@ -5,6 +5,23 @@
 # X programs work too, given xwayland-satellite and Xwayland (-x=false: no).
 # Installed by guix.scm, which fills in @PLAN9@; see run.sh.
 # Ctrl-Alt-Backspace quits (not while locked). Exit status 3: log out. Logs: ~/.local/state/p9/{p9wm,p9d}.log
+case $1 in -h|-help|--help)
+	cat <<-'X'
+		usage: p9run [p9wm flags]
+
+		Start the desktop on this text VT: p9d, then p9wm -b kms -wl with the flags
+		given here (p9wm -h lists them).
+
+		  p9run -ns           each window's programs in a namespace of their own
+		  p9run -init FILE    another policy than ~/.config/p9wm/init.lua
+		  p9run -wl=false     no Wayland programs
+		  p9run -x=false      no X programs
+
+		Ctrl-Alt-Backspace quits, but not while locked. Exit status 3: logged out.
+		Logs: ~/.local/state/p9/p9wm.log and p9d.log
+	X
+	exit;;
+esac
 bin=$(dirname "$(readlink -f "$0")")
 export PLAN9=@PLAN9@
 # our kitty comes first: another would go through Wayland. The X server comes last: your own, if installed, wins
@@ -47,6 +64,10 @@ echo "$(date): p9run $bin $*" >>"$log/p9wm.log"
 # While the screen is locked there is $log/locked. p9wm starts locked then, and
 # if it dies it is started again: a shell here would be open to anyone.
 rm -f "$P9SRV/logout"
+# But p9greet has just asked for the password: a lock left by the last session
+# (the machine went down while locked) would only ask again.
+[ -z "$P9LOGIN" ] || rm -f "$log/locked"
+unset P9LOGIN	# not for what runs in the session
 export P9WM_SESSION="$P9SRV"	# warren starts p9session for this one
 while :; do
 	stty -isig 2>/dev/null	# no Ctrl-C out of this

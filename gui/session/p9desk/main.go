@@ -1,6 +1,6 @@
-// Command p9desk opens the desktop of another machine in a window here:
+// Command p9desk opens the desktop of another machine in a window here, by ssh:
 //
-//	p9desk [-u user] [-sound=false] [-mic=false] host [p9wm flags]
+//	p9desk [-sound=false] [-mic=false] [user@]host[!port] [p9wm flags]
 //
 // It is a new desktop, p9wm with its default policy, not what is on that
 // machine's screen. Programs in it are that machine's, and use its network;
@@ -11,15 +11,13 @@
 // The window has all the keys, those that are bound here too. super-escape
 // takes them back, and gives them again.
 //
-// Here it needs p9wm, p9d and p9mountd; there, this package, p9d -listen,
-// p9mountd, and a line "cpu rw USER" in ~/.config/p9/exports. rcpu does the
-// connecting: while the desktop is open, that machine can read and write our
-// files, as with any rcpu.
+// Here it needs p9wm, p9d, p9mountd and ssh; there, this package, p9mountd and
+// sshd. That machine gets the window and our sound, no files.
 //
 // How: "p9desk -in" runs here in a namespace of its own, with a new window on
-// /wm and our sound (/srv/dev) in a directory, and calls rcpu. That runs
-// "p9desk -there" on the other machine, which finds both under /mnt/term, and
-// starts a p9d and "p9wm -b win" for this desktop alone.
+// /wm and our sound (/srv/dev) in a directory, and serves both to ssh (ssh.go).
+// That runs "p9desk -there" on the other machine, which mounts them on /mnt/term,
+// and starts a p9d and "p9wm -b win" for this desktop alone.
 package main
 
 import (
@@ -32,44 +30,39 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+
+	"plan9linux/9p/usage"
 	"runtime"
 	"strings"
 	"syscall"
 	"time"
 )
 
-type list []string
-
-func (l *list) String() string     { return strings.Join(*l, " ") }
-func (l *list) Set(s string) error { *l = append(*l, s); return nil }
-
 var (
-	in    = flag.Bool("in", false, "for p9desk itself: in the namespace here")
-	there = flag.Bool("there", false, "for p9desk itself: on the other machine")
-	user  = flag.String("u", "", "`user` to be there: picks a key from ~/.config/p9/keys")
-	path  = flag.String("p", "p9desk", "p9desk's `path` there, if it isn't in $PATH")
+	in    = flag.Bool("in", false, usage.Internal+"in the namespace here")
+	there = flag.Bool("there", false, usage.Internal+"on the other machine, at the end of an ssh")
+	path  = flag.String("p", "", "p9desk's `path` there, if it isn't in $PATH")
 	sound = flag.Bool("sound", true, "play its sound here")
 	mic   = flag.Bool("mic", true, "programs there may record from the microphone here")
-	dev   = flag.String("dev", "", "for p9desk itself: where our sound is, there")
-	xkb   list
 )
+
+const help = `usage: p9desk [flags] [user@]host[!port] [p9wm flags]
+
+Open a new desktop of another machine in a window here, by ssh, with our sound
+and microphone. super-escape in the window: keys for the desktop here, or there
+again.
+`
 
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("p9desk: ")
-	flag.Var(&xkb, "xkb", "for p9desk itself: a variable of the keyboard's `layout`")
-	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: p9desk [-u user] [-p path] [-sound=false] [-mic=false] host [p9wm flags]\n"+
-			"super-escape in the window: keys for the desktop here, or there again")
-	}
-	flag.Parse()
+	usage.Parse(help)
 	var err error
 	switch {
 	case *there:
-		err = far(flag.Args())
+		err = enterThere()
 	case flag.NArg() < 1:
-		flag.Usage()
-		os.Exit(2)
+		usage.Fail(help)
 	case *in:
 		err = near(flag.Arg(0), flag.Args()[1:])
 	default:
@@ -124,34 +117,31 @@ func near(host string, args []string) error {
 	if err := os.WriteFile("/wm/label", []byte(host), 0); err != nil {
 		log.Print(err)
 	}
-	cmd := []string{*path, "-there", fmt.Sprintf("-sound=%t", *sound), fmt.Sprintf("-mic=%t", *mic)}
+	dir := "" // where our sound is
 	if *sound || *mic {
-		dir, err := os.MkdirTemp(os.Getenv("XDG_RUNTIME_DIR"), "p9desk-dev.")
+		d, err := os.MkdirTemp(os.Getenv("XDG_RUNTIME_DIR"), "p9desk-dev.")
 		if err != nil {
 			return err
 		}
-		defer os.Remove(dir)
-		if err := p9("mount", "/srv/dev", dir); err != nil {
+		defer os.Remove(d)
+		if err := p9("mount", "/srv/dev", d); err != nil {
 			log.Printf("no sound: %v", err)
+			*sound, *mic = false, false
 		} else {
-			defer p9("unmount", dir)
-			cmd = append(cmd, "-dev", dir)
+			defer p9("unmount", d)
+			dir = d
 		}
 	}
+	var xkb []string
 	for _, k := range []string{"RULES", "MODEL", "LAYOUT", "VARIANT", "OPTIONS"} {
 		if v := os.Getenv("XKB_DEFAULT_" + k); v != "" {
-			cmd = append(cmd, "-xkb", "XKB_DEFAULT_"+k+"="+v)
+			xkb = append(xkb, "XKB_DEFAULT_"+k+"="+v)
 		}
 	}
-	rcpu := []string{"rcpu"}
-	if *user != "" {
-		rcpu = append(rcpu, "-u", *user)
+	c, serve, err := overSSH(host, dir, request{Sound: *sound, Mic: *mic, XKB: xkb, Args: args})
+	if err != nil {
+		return err
 	}
-	rcpu = append(append(append(rcpu, "-h", host, "-c"), append(cmd, "--")...), args...)
-	c := exec.Command(beside("p9"), rcpu...) // no terminal: its input is /dev/null
-	c.Dir = "/"
-	c.Stdout, c.Stderr = os.Stderr, os.Stderr
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // signals come by us
 
 	sig := make(chan os.Signal, 4)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
@@ -164,15 +154,17 @@ func near(host string, args []string) error {
 		return err
 	}
 	done := make(chan error, 1)
-	go func() { done <- c.Wait() }()
+	go func() {
+		serve() // until the connection ends
+		done <- c.Wait()
+	}()
 	select {
 	case err := <-done:
 		return err
 	case <-closed:
 	case <-sig:
 	}
-	// p9wm there sees the window go. If the connection is dead it doesn't:
-	// rcpu hangs up after two seconds.
+	// p9wm there sees the window go, and p9desk there the connection.
 	c.Process.Signal(syscall.SIGHUP)
 	select {
 	case <-done:
@@ -204,11 +196,8 @@ func untilClosed() {
 
 // ---- there ----
 
-func far(args []string) error {
+func far() error {
 	runtime.LockOSThread() // Pdeathsig is about this thread
-	if _, err := os.Stat("/wm/winid"); err != nil {
-		return errors.New("rcpu brought no window (no /wm/winid): does p9mountd run on this machine?")
-	}
 	// Its sockets are its own: this machine may have a p9wm already.
 	dir, err := os.MkdirTemp(os.Getenv("XDG_RUNTIME_DIR"), "p9desk.")
 	if err != nil {
@@ -224,11 +213,6 @@ func far(args []string) error {
 	}
 	if os.Getenv("XDG_RUNTIME_DIR") == "" {
 		os.Setenv("XDG_RUNTIME_DIR", dir)
-	}
-	for _, v := range xkb {
-		if k, v, _ := strings.Cut(v, "="); strings.HasPrefix(k, "XKB_DEFAULT_") {
-			os.Setenv(k, v)
-		}
 	}
 	if exe, err := os.Executable(); err == nil { // p9wm runs p9
 		os.Setenv("PATH", filepath.Dir(exe)+":"+os.Getenv("PATH"))
@@ -263,15 +247,29 @@ func far(args []string) error {
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	if *dev != "" {
-		undo, err := startSound(dir, filepath.Join("/mnt/term", *dev, "audio"), *sound, *mic)
+	r, err := takeStdio(srv, func() {
+		select {
+		case sig <- syscall.SIGHUP:
+		default:
+		}
+	})
+	if err != nil {
+		return err
+	}
+	for _, v := range r.XKB {
+		if k, v, _ := strings.Cut(v, "="); strings.HasPrefix(k, "XKB_DEFAULT_") {
+			os.Setenv(k, v)
+		}
+	}
+	if r.Sound || r.Mic {
+		undo, err := startSound(dir, "/mnt/term/audio", r.Sound, r.Mic)
 		if err != nil {
 			log.Printf("no sound: %v", err)
 		}
 		defer undo()
 	}
 
-	argv := append([]string{beside("p9wm"), "-b", "win", "-wl", "-srv", srv}, args...)
+	argv := append([]string{beside("p9wm"), "-b", "win", "-wl", "-srv", srv}, r.Args...)
 	if run := beside("p9run"); filepath.IsAbs(run) { // it knows where plan9port and kitty are
 		argv = append([]string{run, "-env"}, argv...)
 	}

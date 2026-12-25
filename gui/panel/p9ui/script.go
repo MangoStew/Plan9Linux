@@ -32,6 +32,7 @@ type host struct {
 	desk  *panel.Desk
 	told  bool // of p9wm's events, or a file's
 	font  map[string]*panel.Font
+	image *client9p.Fid
 	open  map[int]*client9p.Fid // each canvas's clone
 	draw  map[int]*client9p.Fid
 	busy  map[int]*sending // the last picture of each
@@ -64,6 +65,7 @@ func run(file string, args []string) error {
 		"clone": h.clone, "close": h.close, "picture": h.picture,
 		"read": h.read, "write": h.write, "listen": h.listen, "after": h.after, "spawn": h.spawn,
 		"follow": h.follow, "json": h.json, "width": h.width, "line": h.line, "lines": h.lines,
+		"imagesize": h.imagesize, "words": h.words,
 	} {
 		sys.RawSetString(name, L.NewFunction(func(L *lua.LState) int {
 			n, err := f(L)
@@ -79,6 +81,12 @@ func run(file string, args []string) error {
 		arg.RawSetInt(i+1, lua.LString(a))
 	}
 	L.SetGlobal("arg", arg)
+	// require "widgets"
+	widgets, err := L.Load(strings.NewReader(scripts.Widgets), "widgets.lua")
+	if err != nil {
+		return err
+	}
+	L.SetField(L.GetField(L.GetGlobal("package"), "preload"), "widgets", widgets)
 	lib, err := L.Load(strings.NewReader(library), "ui.lua")
 	if err != nil {
 		return err
@@ -264,6 +272,15 @@ func (h *host) sent(id int) error {
 	}
 	<-s.done
 	delete(h.busy, id)
+	if s.err != nil {
+		if e, ok := strings.CutPrefix(s.err.Error(), badImageIs); ok { // the rest is there
+			select {
+			case h.what <- [2]string{strconv.Itoa(id), "bad " + e}:
+			default: // it doesn't listen anyway
+			}
+			return nil
+		}
+	}
 	return s.err
 }
 
@@ -456,6 +473,52 @@ func luaValue(L *lua.LState, v any) lua.LValue {
 		return t
 	}
 	return lua.LNil
+}
+
+// words(line): each word or "quoted string" of it.
+func (h *host) words(L *lua.LState) (int, error) {
+	w, _, err := words(L.CheckString(1))
+	for _, s := range w {
+		L.Push(lua.LString(s))
+	}
+	return len(w), err
+}
+
+// imagesize(file): its width and height; or nil, and what is wrong with it.
+// The server says it, which will have to draw it.
+func (h *host) imagesize(L *lua.LState) (int, error) {
+	var err error
+	if h.image == nil {
+		if h.image, err = h.server("image"); err != nil {
+			h.image = nil
+			return 0, err
+		}
+	}
+	bad := func(err error) (int, error) {
+		L.Push(lua.LNil)
+		L.Push(lua.LString(err.Error()))
+		return 2, nil
+	}
+	if _, err = h.image.WriteAt(bg, []byte(L.CheckString(1)), 0); err != nil {
+		var e client9p.Error
+		if !errors.As(err, &e) { // the server went: ask the next
+			h.image.Forget()
+			h.image = nil
+		}
+		return bad(err)
+	}
+	var b [64]byte
+	n, err := h.image.ReadAt(bg, b[:], 0)
+	if err != nil {
+		return bad(err)
+	}
+	var x, y int
+	if _, err := fmt.Sscan(string(b[:n]), &x, &y); err != nil {
+		return bad(err)
+	}
+	L.Push(lua.LNumber(x))
+	L.Push(lua.LNumber(y))
+	return 2, nil
 }
 
 // width(text, size, font)

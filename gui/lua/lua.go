@@ -1,6 +1,7 @@
 // Package lua holds the desktop's scripts, for the programs that have them
 // built in: warren, p9wm's default policy; greet, the policy of the login
-// screen's p9wm; and p9ui's own scripts, "p9ui :bar" and the others.
+// screen's p9wm; p9ui's own scripts, "p9ui :bar" and the others; and widgets,
+// a library for more of them.
 //
 // What they call is elsewhere: gui/p9wm/wm/prelude.lua (wm.*, Lua 5.4) and
 // gui/panel/p9ui/ui.lua (Lua 5.1).
@@ -16,3 +17,8 @@ var Greet []byte
 
 //go:embed bar.lua lock.lua login.lua menu.lua osd.lua power.lua wall.lua
 var UI embed.FS
+
+// Widgets is what a script of p9ui's gets by require "widgets".
+//
+//go:embed widgets.lua
+var Widgets string
