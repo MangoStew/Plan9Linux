@@ -10,7 +10,7 @@ promised to stay. The rest of Plan9Linux doesn't need them.
 | =vnet/= | runs any program with its network made by =/net=, which may be another machine's | TCP and names over IPv4 (=test/step36-vnet.sh=) |
 | =p9invite= | makes a Linux user for a guest, whose key opens a =p9desk= and nothing else | in a VM (=test/step34-view.sh guest guestbb=); no real guest yet |
 | =dwlfs/= | p9wm's files for dwl, a Wayland window manager on wlroots: =ctl event outputs snarf win/N/{ctl,label}= | headless, two dwls, here and on the slow machine (=test/step38-dwl.sh=) |
-| =wmfs/= | a compositor of others, unpatched, as files for agents: windows, pictures, typing, clicks; so far Hyprland | headless (=test/step39-wmfs.sh=); a real screen untried |
+| =wmfs/= | a compositor of others, unpatched, as files for agents: windows, pictures, typing, clicks, commands in terminals; so far Hyprland | headless and on an Omarchy's screen, in a VM (=test/step39-wmfs.sh=) |
 | =agenttest/= | which interface to p9wm serves an AI agent best: files, better files, p9msg or MCP | 96 sessions, headless (=doc/RESULTS.org=) |
 
 =rcpu-any= and =p9invite= are scripts: run them from here. The others, for example:
@@ -108,14 +108,20 @@ experiments/wmfs/try.sh		# on a free tty: a small Hyprland with wmfs, its progra
 P9SRV=$XDG_RUNTIME_DIR/p9-hyprland bin/p9msg -r README	# from another terminal
 #+end_src
 
-In your own Hyprland: =go build -o ~/.local/bin/ ./experiments/wmfs=, and in =hyprland.lua=
-=hl.on("hyprland.start", function() hl.exec_cmd("wmfs") end)=. It needs grim (pictures) and wl-clipboard. For =cat= and
-=echo=, =mount /srv/wsys /wm= in a namespace of =rfork=, with p9d running; =p9msg -r=, =-w=, =-l= and =wait= do without.
+In your own Hyprland, Omarchy's too: =go build -o ~/.local/bin/ ./experiments/wmfs ./gui/tools/p9msg=, then once
+=experiments/wmfs/setup.sh=: it adds a few marked lines to =hyprland.lua= (wmfs starts with it), =foot.ini= and =~/.bashrc=
+(a terminal's text and commands). It needs grim (pictures), wl-clipboard, and foot and bash for terminals. For =cat= and =echo=, =mount /srv/wsys /wm= in a namespace of =rfork=, with p9d running; =p9msg -r=, =-w=, =-l= and =wait= do without.
 
 - =host.go= is what a compositor must do for us, =hypr.go= is Hyprland's; =main.go=, the files, knows neither.
 - Text for a window goes there whichever has the focus: Hyprland does one =eval= at a time, so nothing of the user's gets in
   between. Its characters are on keys of a keyboard of our own (=keys.go=, =wayland.go=). From one X window to another the focus
   changes for a moment. A click always takes the focus and the pointer.
-- Missing: the text in a terminal (=win/N/text=, =p9msg run=), dragging, titles to write, events of windows that move,
+- =win/N/text=, =cmd= and =p9msg run= are for foot with bash: foot hands over its text at a key that no keyboard has, and
+  =shell.bash= says when a command starts and ends. Other terminals: a picture only.
+- =fit= fills a place with title bar and border too, =place= without them. Behind a locked screen what would go to the lock
+  (focus, clicks, keys for no window) is refused; the rest works, so whoever has the files can still run commands.
+- =SKILL.md= is the page for agents. =headless.sh= keeps a Hyprland for them without a screen, =tasks.py= gives them
+  =agenttest='s jobs, there or on the real screen.
+- Missing: terminals other than foot, dragging, titles to write, events of windows that move,
   =hyprland.conf= (gone in 0.57).
 - Who can open =/srv/wsys= can run commands as you, as with p9wm.

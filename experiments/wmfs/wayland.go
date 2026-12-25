@@ -28,7 +28,7 @@ type inputs struct {
 
 	seat, kbds uint32 // to make a keyboard
 	kbd, ptr   uint32
-	extra    []rune // in the keymap, beside those of a US keyboard
+	extra      []rune // in the keymap, beside those of a US keyboard
 }
 
 const (

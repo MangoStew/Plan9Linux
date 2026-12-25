@@ -31,7 +31,7 @@ type hypr struct {
 	mu    sync.Mutex
 	addr  map[string]string // a window's address there -> its stableId
 	deco  decoration
-	was   map[string]Win    // stableId -> a window as hide found it: Hyprland moves those at an edge a little
+	was   map[string]Win // stableId -> a window as hide found it: Hyprland moves those at an edge a little
 }
 
 const hiddenAt = "wmfs-hidden" // a special workspace: they don't show unless asked for

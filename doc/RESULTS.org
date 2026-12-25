@@ -1637,3 +1637,69 @@ container without display or seat, inside a headless labwc (its headless backend
   comparison with =agenttest='s numbers. What it missed: a terminal's text, and knowing when a command is done.
 - It found that Hyprland moves a window at the screen's edge by a pixel when it changes workspace; hide and show now undo that.
 - An error on the kernel mount is "Unknown error 526", as p9d passes on only its text; =/wm/error= has the words.
+
+** Omarchy: wmfs on an installed desktop, and agents on it (2026-12-25 and 26)
+
+Omarchy 4.6.2 (Arch, Hyprland 0.57.2) from its ISO in a QEMU VM: 6 cores, 8 GB, virtio GPU. "Screen" is that VM's own, on
+the desktop as installed; "headless" is a second Hyprland in the same VM (=headless.sh=). *No real hardware.*
+
+- =./install.sh --tools= worked the first time, in 15 s. Then =setup.sh=. After a reboot wmfs was there by itself (tried once, in emulation).
+- =test/step39-wmfs.sh=: 73 of 73 here with Hyprland 0.55.4; on Omarchy 72 of 72 twice headless (before =fit=), 66 of 66 twice on the screen.
+- =p9msg run= in a new terminal 0.11 s (the first one 0.23 s), 30 ms in an open one; =windows= 2 ms; wmfs takes 12 MB.
+
+Agents (Sonnet 5.6, seconds in all and calls), with =agenttest='s jobs. The last column is =agent-test='s warren: the
+first two rows headless on the fast machine, the hard ones on the slow machine's screen. *So the hard rows compare machines
+as well as desktops.* One run each unless it says otherwise: read them as "about".
+
+| Job | Omarchy's screen | Omarchy headless | warren |
+|---+---+---+---|
+| type a command (screen: median of 5; headless: of 2) | 6.5 s, 2 | 7.0 s, 2 | 10.1 s, 5 |
+| workspace with three terminals: first | 5.9 s, 3 | 8.9 s, 3 | 13.7 s |
+| ... the next agent | 8.2 s, 3 | 7.3 s, 4 | 10.4 s |
+| ... alone | 6.6 s, 3 | 6.5 s, 3 | 13.7 s |
+| which window has the focus | 4.5 s, 2 | 4.7 s, 2 | |
+| two halves | 10.2 s, 4 | 7.0 s, 3 | |
+| hide all but one | 6.1 s, 3 | 5.7 s, 3 | |
+| grid of four | 10.9 s, 4 | 8.7 s, 4 | |
+| sum of the clipboard | 4.8 s, 3 | 6.1 s, 3 | |
+| wait for a window, move it (most of it waiting) | 28.2 s, 3 | 33.6 s, 4 | |
+| write a program and run it | 15.3 s, 4 | 14.9 s, 5 | 27 s, 6 |
+| a full-screen program and a code in a picture | 14.6 s, 7 | 14.8 s, 7 | 25 s, 7 |
+| workspace 4: three terminals and a picture | 12.8 s, 4 | 15.7 s, 6 | 38 s, 7 |
+| workspace 5, the next agent | 16.9 s, 6 | 15.4 s, 6 | 35 s, 6 |
+
+All 26 jobs of the last round were right. Earlier rounds weren't, and what they ran into was fixed (below); the checks of
+halves, grid and wait now also take a window whose frame fills the place. Whether the screen was locked during the five
+"type" runs isn't known. No equal here: the panel in Lua (warren's own), its layouts.
+
+Every hiccup, the VM's and the installer's:
+
+- =/dev/kvm=: no access; the =setfacl= that =run.sh= advises isn't on Guix. =chown= works until the VM closes (udev
+  then resets it): the =kvm= group in config.scm is the lasting way.
+- The monitor's =screendump= says "no surface" with a GL display: followed the install by the disk's size, typed the passphrase unseen.
+- The install is encrypted: a passphrase at each boot. With the ISO attached, the ISO boots first.
+- No Go in Omarchy; =install.sh= gets one itself.
+
+wmfs, fixed:
+
+- foot: output longer than the scrollback lost its start and gave nothing. Now what is left, and a note.
+- foot: F13 to F15 as our keys reached full-screen programs (a stray P). Now XF86Launch7 to 9.
+- foot 1.28 once says "no output" for the command that fills its window. Checked against the text.
+- fcitx5 sits before the keyboard, and Hyprland doesn't pass a changed keymap on: characters beyond ASCII were lost. A new
+  keyboard per keymap, and typing waits until it is current.
+- Hyprland resizes about the middle and rounds: a pixel off. Done twice.
+- X: the first keys to an X window from a Wayland one were lost. A harmless key first.
+- A locked screen: nothing gets the focus, and once the monitor is off a picture takes 5 s to fail. Agents puzzled over it
+  for 20 to 30 s. Now =host=, the error and =screens= (=on==) say so.
+- Title bars (Omarchy's plugin hyprbars, on floating windows): halves placed at the usable area's top covered the bar, and
+  agents nudged them three times. =frame= in =info=, and =fit=.
+- An agent looked again after =p9msg run= to be sure: 15 s and 7 calls. =README= says at its top now that =run= checks: 6.5 s and 2.
+
+The tests' own:
+
+- =HYPRLAND_INSTANCE_SIGNATURE= and =XDG_CONFIG_HOME= leaked into the container.
+- The headless desktop ended with the ssh that started it (=systemd-run --user= now). =tasks.py= started agents against
+  a desktop that was gone, 5 failures for nothing: it asks first now.
+- It shared the network, so two Xwaylands had display :0 and the screen's X programs opened in the wrong one. A network of its own.
+- =omarchy-launch-terminal= needs the whole session: headless takes =wmfs -term foot=.
+- mpv never showed the vault job's picture on the locked screen; not looked into. It did when unlocked.
