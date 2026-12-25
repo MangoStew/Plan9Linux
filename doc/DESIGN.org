@@ -79,7 +79,7 @@ gui/                  the window system (./install.sh, guix.scm); uses 9p/, neve
   tools/              p9msg p9mcp
   wmsrv/              Go package: p9wm's socket, and services in /wm
   ports/              p9win.c, p9gl.c, mpv, kitty, sdl/
-experiments/          not built or installed: rcpu-any res vnet p9invite dwlfs
+experiments/          not built or installed: rcpu-any res vnet p9invite dwlfs agenttest
 #+end_example
 
 Use our own 9P codec rather than a library: =hugelgupf/p9= is

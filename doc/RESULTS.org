@@ -1541,3 +1541,24 @@ in it (=wmsock.c=, 992 lines, nine small places in =dwl.c=) speaks the core's re
 - wlroots 0.20.2 and scenefx 0.5 build there without root, with meson from its source and samurai; not with DRM (no
   libdisplay-info), so that dwl can't have the real screen. scenefx wants =-D__always_inline=inline= with musl.
 - Not tried: a real screen, dragging with a real mouse, two scales, a kernel mount of =/wm=, =import= by another machine, X programs.
+
+** Which interface serves an AI agent: =experiments/agenttest= (2026-12-25; headless only)
+
+96 fresh =claude -p= sessions (Sonnet 5.6 and Haiku 5.5, 6 tasks, 2 tries each) managed four windows on a headless p9wm, by
+one of four interfaces. Averages of 24 runs each; the time is the median.
+
+| | right | stuck in a read | calls | tokens out | Sonnet / Haiku |
+|---+---+---+---+---+---|
+| =/wm= as it is | 24 | 13 | 4.8 | 1114 | 28 / 132 s |
+| =betterfs= | 24 | 2 | 3.1 | 527 | 7 / 6 s |
+| =p9msg= | 24 | 1 | 4.8 | 984 | 9 / 10 s |
+| =p9mcp= | 24 | 0 | 7.8 | 705 | 9 / 6 s |
+
+- Agents look around by reading every file. A read that waits (=wctl=, =event=, =mouse=, =kbd=) costs them the 2 minutes of
+  their shell's limit. =betterfs= had one too, =next-event= (60 s), and Haiku read it twice: waiting must be asked for.
+- =betterfs= has a README in each directory, fields with names, sizes for corners, all windows in one file, and the last
+  error in full. All were changed at once: which of them helps isn't known.
+- p9mcp has nothing to wait for a window with: 50 s and more, where the others took about 30.
+- One run with =/wm= as it is had the windows right, but no answer within 300 s.
+- To be careful with: the tasks were easy (all were done), and =betterfs= was written by who knew them, while p9msg and
+  p9mcp stayed as they were. Writing a policy or panel in Lua wasn't tested.

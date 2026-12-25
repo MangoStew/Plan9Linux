@@ -10,6 +10,7 @@ promised to stay. The rest of Plan9Linux doesn't need them.
 | =vnet/= | runs any program with its network made by =/net=, which may be another machine's | TCP and names over IPv4 (=test/step36-vnet.sh=) |
 | =p9invite= | makes a Linux user for a guest, whose key opens a =p9desk= and nothing else | in a VM (=test/step34-view.sh guest guestbb=); no real guest yet |
 | =dwlfs/= | p9wm's files for dwl, a Wayland window manager on wlroots: =ctl event outputs snarf win/N/{ctl,label}= | headless, two dwls, here and on the slow machine (=test/step38-dwl.sh=) |
+| =agenttest/= | which interface to p9wm serves an AI agent best: files, better files, p9msg or MCP | 96 sessions, headless (=doc/RESULTS.org=) |
 
 =rcpu-any= and =p9invite= are scripts: run them from here. The others, for example:
 
@@ -80,3 +81,17 @@ p9msg new foot
 - Missing: pictures (=screen=, =window=), keys and mouse, placing a new window, rio's =-dx= forms, tags, a window's view
   (attach by name). A window isn't a set of files a program can live in, as under p9wm: only its frame is.
 - Who can open =/srv/wsys= can run commands as you, as with p9wm.
+
+* agenttest
+
+=run.py= starts fresh =claude -p= sessions, each with a headless p9wm of its own and one way to use it, gives them a task, and
+looks at the windows afterwards. The agents see no home, no real session and no instructions of yours; they do use your
+Claude account. =betterfs= is =/wm= again, changed for them. Needs p9mountd, and =$P9D=, a p9d that it trusts.
+
+#+begin_src sh
+./dev.sh ./build.sh && ./dev.sh go build -o bin/ ./experiments/agenttest/betterfs
+P9D=... AGENT_PROFILE=... MODEL=haiku experiments/agenttest/run.py -all OUT 2 5
+experiments/agenttest/sum.py OUT	# without OUT: the runs of 2026-12-25
+#+end_src
+
+=AGENT_PROFILE= is a Guix profile with bash, coreutils, grep, sed, gawk, findutils and util-linux: all the agents have.
