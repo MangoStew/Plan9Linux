@@ -1592,6 +1592,8 @@ median; all runs were right:
 | a workspace with three terminals, no scripts there | 6 | 13.7 | 1.5 | 1019 |
 | another such workspace, with the last agent's script | 3 | 10.4 | 1.4 | 631 |
 
+- On the slow machine, by ssh and headless: 42 s before (one run), now 20, 21 and 24 s, 3 to 5 of them tools. =p9msg run= is
+  0.55 s there. The agent ran on another machine than the terminal, and spent two or three turns on finding that out.
 - What is left is the model: 8 s in 4 or 5 turns. Before, =screenshot= was broken in this harness, so those agents didn't look.
 - *Scripts for the next agent*: SKILL.md asks for one after a job of several commands. All 6 left a good one, unasked by the
   task, and all 3 that came next found it by =p9msg script= and used it as it was. Little time is won on so small a job;
