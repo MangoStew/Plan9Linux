@@ -239,6 +239,11 @@ X" 2>/dev/null)" = "$(echo "$long" | cksum)" ]
 	check "key: 6000 letters"         text $N 6000
 	check "run: where it was"         [ "$(p9msg run -in $N 'cd /; pwd' 2>/dev/null)" = / ]
 	p9msg run -in $N -t 0.5 'sleep 2; echo end$((40+2))' >/dev/null 2>&1; check "run: too long" [ $? = 124 ]
+	p9msg wait win/$N/text '^end4' >/dev/null
+	a=$(date +%s%N); r=$(p9msg run -b -in $N 'echo up; sleep 3; echo e$((40+3))' 2>/dev/null); b=$(( ($(date +%s%N)-a)/1000000 ))
+	check "run -b: the window, at once"  t "[ '$r' = $N ] && [ $b -lt 2000 ] && p9msg -r win/$N/cmd | grep -q '\"prompt\":false'"
+	p9msg run -b -in $N true >/dev/null 2>&1; check "run -b: after the one before"  [ $? = 0 ]
+	r=$(p9msg run -b -in $N missingcommand 2>/dev/null); check "run -b: it can't start" t "[ $? = 127 ] && echo '$r' | grep -q missingcommand"
 	check "wait: for a line"          [ "$(p9msg wait win/$N/text '^end4')" = end42 ]
 	p9msg wait -t 0.3 win/$N/text nosuch >/dev/null 2>&1; check "wait: in vain" [ $? = 124 ]
 	cat >>$T/init.lua <<-X

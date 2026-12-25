@@ -1619,4 +1619,4 @@ rehearsal headless before it: 15 of 16, the 16th was a fault of the check).
   =p9msg run= typed beyond that was lost. Typing waits for room now, and =run= pastes (=win/N/paste=).
 - =p9msg shot -in N= is one window, whatever covers it; =-r= a part. The code was only to be had so, and one picture was enough.
 - Half of the panel's time was the agent's own tests: 12 s of load, 20 s of measuring.
-- Open: a command that never ends (top, tail -f) wants =p9msg run= not to wait; agents used =-t 3=.
+- For a command that never ends (top, tail -f) agents used =-t 3=; =p9msg run -b= is for that since.

@@ -14,18 +14,21 @@ func topic(args []string) string {
 }
 
 var topics = map[string]string{
-	"runh": `usage: p9msg run [-in N] [-t SECONDS] COMMAND...
+	"runh": `usage: p9msg run [-b] [-in N] [-t SECONDS] COMMAND...
 
 Open a terminal on the screen, put COMMAND and Return into it as from the
 keyboard, where the user sees it, wait until it is done and print its output.
 The keys go to that window whatever has the focus, and are checked to be there.
 The exit status is the command's; the terminal stays open.
+  -b           don't wait, for what goes on as top does: print only the number
+               of its window. If it ends at once, as without -b
   -in N        type into window N, a terminal at its prompt, not a new one
   -t SECONDS   how long to wait, 30 if not given. Then p9msg fails with
                status 124, and the command still runs
 
   p9msg run 'uname -r | tee ~/kernel'
   p9msg run -in 14 make
+  n=$(p9msg run -b 'tail -f log') && p9msg wait win/$n/text ready
 
 COMMAND can be long and have many lines, so this writes a file there:
 
