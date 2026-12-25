@@ -1702,4 +1702,4 @@ The tests' own:
   a desktop that was gone, 5 failures for nothing: it asks first now.
 - It shared the network, so two Xwaylands had display :0 and the screen's X programs opened in the wrong one. A network of its own.
 - =omarchy-launch-terminal= needs the whole session: headless takes =wmfs -term foot=.
-- mpv never showed the vault job's picture on the locked screen; not looked into. It did when unlocked.
+- ImageMagick on Omarchy has no default font: the vault job's picture wasn't made, and mpv opened no window. The font is named now.
