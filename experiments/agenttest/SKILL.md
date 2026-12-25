@@ -24,7 +24,8 @@ One command each; no `sleep`, no polling, few pictures:
 | `p9msg run 'uname -r'` | opens a terminal, types it, waits for the end, prints the output; its exit status too. `-in N`: in window N |
 | `p9msg wait win/N/text 'REGEXP'` | until window N shows that; also `win/N/label`, `status`. `-t SECONDS` |
 | `p9msg -w win/N/type 'TEXT'`, `p9msg -r win/N/text` | type into window N, read it. A line break is Return |
-| `p9msg shot /tmp/a.jpg` | the screen, when the look of it matters |
+| `p9msg shot -in N /tmp/a.jpg` | a picture of window N alone, even if covered. For what isn't text: words are cheaper by `win/N/text` |
+| `p9msg shot -r X0,Y0,X1,Y1 /tmp/a.jpg` | that part of the screen, as a bar or a panel; without `-r` all of it. `p9msg -r win/N/ctl`: where window N is |
 | `p9msg do terminal`, `p9msg do -h` | what warren does; `p9msg -h` has the rest |
 
 ## Leave a script behind

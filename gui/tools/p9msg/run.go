@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"log"
 	"os"
 	"regexp"
@@ -172,22 +175,56 @@ func wait(w *wmsrv.WM, args []string) {
 }
 
 func shot(w *wmsrv.WM, args []string) {
-	if len(args) != 1 {
-		fmt.Fprint(os.Stderr, topics["shoth"])
-		os.Exit(2)
-	}
-	name := "screen.jpg"
+	var id, part string
+	_, args = taskFlags("shot", 0, args, 1, func(fs *flag.FlagSet) {
+		fs.StringVar(&id, "in", "", "")
+		fs.StringVar(&part, "r", "", "")
+	})
+	name, kind := "screen", ".jpg"
 	switch {
+	case len(args) > 1:
+		log.Fatalf("one file, not %q", args)
 	case strings.HasSuffix(args[0], ".png"):
-		name = "screen.png"
+		kind = ".png"
 	case !strings.HasSuffix(args[0], ".jpg") && !strings.HasSuffix(args[0], ".jpeg"):
 		log.Fatalf("%s: neither .jpg nor .png", args[0])
 	}
-	s, err := w.Read(name)
+	if id != "" {
+		name = "win/" + id + "/window"
+	}
+	s, err := w.Read(name + kind)
+	if err == nil && part != "" {
+		s, err = crop(s, part)
+	}
 	if err == nil {
 		err = os.WriteFile(args[0], []byte(s), 0600)
 	}
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+// crop is the part X0,Y0,X1,Y1 of a JPEG or PNG, as the same kind.
+func crop(pic, part string) (string, error) {
+	var r image.Rectangle
+	if n, _ := fmt.Sscanf(part, "%d,%d,%d,%d", &r.Min.X, &r.Min.Y, &r.Max.X, &r.Max.Y); n != 4 {
+		return "", fmt.Errorf("-r %s: not X0,Y0,X1,Y1", part)
+	}
+	im, kind, err := image.Decode(strings.NewReader(pic))
+	if err != nil {
+		return "", err
+	}
+	if r = r.Intersect(im.Bounds()); r.Min.X >= r.Max.X || r.Min.Y >= r.Max.Y {
+		return "", fmt.Errorf("-r %s: outside the picture, which is %v", part, im.Bounds().Max)
+	}
+	im = im.(interface {
+		SubImage(image.Rectangle) image.Image
+	}).SubImage(r)
+	var b strings.Builder
+	if kind == "png" {
+		err = png.Encode(&b, im)
+	} else {
+		err = jpeg.Encode(&b, im, &jpeg.Options{Quality: 90})
+	}
+	return b.String(), err
 }

@@ -238,6 +238,12 @@ kitty|kittygpu)
 	check "run: in a new terminal"    [ "$(p9msg run 'echo n$((40+2))' 2>/dev/null)" = n42 ]
 	p9msg shot $T/s.jpg; p9msg shot $T/s.png
 	check "shot: a JPEG and a PNG"    [ "$(head -c 3 $T/s.jpg | od -An -tx1) $(head -c 4 $T/s.png | od -An -tx1)" = " ff d8 ff  89 50 4e 47" ]
+	# one window's picture: its size, though another covers it; and a part
+	size() { od -An -tu1 -j16 -N8 $1 | awk '{ print $1*16777216+$2*65536+$3*256+$4 "x" $5*16777216+$6*65536+$7*256+$8 }'; }
+	p9msg shot -in $N $T/w.png; p9msg shot -in $N $T/w.jpg; p9msg shot -r 10,20,110,70 $T/r.png; p9msg shot -in $N -r 0,0,50,9999 $T/wr.png
+	check "shot: a window"            [ "$(size $T/w.png) $(head -c 2 $T/w.jpg | od -An -tx1)" = "592x392  ff d8" ]
+	check "shot: a part"              [ "$(size $T/r.png) $(size $T/wr.png)" = "100x50 50x392" ]
+	check "shot: no such part"        t "! p9msg shot -r 9000,0,9001,1 $T/no.png && ! p9msg shot -in 999 $T/no.png && [ ! -e $T/no.png ]"
 	echo delete | $W write win/$($W ls win | sort -n | tail -1)/ctl
 	echo delete | $W write win/$M/ctl; echo delete | $W write win/$N/ctl; gone
 	# kitty reads a few ms of it at a time (patch.sh): no letter or escape sequence may break

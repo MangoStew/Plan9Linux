@@ -47,6 +47,7 @@
 //	win/N/type     write: type into it, whichever window is current
 //	win/N/cmd      its shell's last command, as JSON: prompt (is it done),
 //	               status, cmd, output. A kitty's, as win/N/text: kitty.go
+//	win/N/window.jpg, window.png  what it shows, whatever covers it
 //	win/N/wdir     its directory: as written, else its first program's
 //	wsys/N/        rio's name for that: the files as window N's program has them
 //	panel/         bars, wallpapers, launchers: what isn't a window: panel.go
@@ -427,9 +428,9 @@ func serve(path string) {
 		&srv9p.TextFile{Name: "screen", Perm: 0400,
 			Get: func() (string, error) { return readImage(0) }},
 		&srv9p.TextFile{Name: "screen.jpg", Perm: 0400,
-			Get: func() (string, error) { return picture("jpg") }},
+			Get: func() (string, error) { return picture(0, "jpg") }},
 		&srv9p.TextFile{Name: "screen.png", Perm: 0400,
-			Get: func() (string, error) { return picture("png") }},
+			Get: func() (string, error) { return picture(0, "png") }},
 		&winsDir{path: srv9p.NewPath()},
 		&wsysDir{winsDir{path: srv9p.NewPath()}},
 		newPanelsDir(),
@@ -593,7 +594,9 @@ func winDir(id int) *srv9p.StaticDir {
 		return d
 	}
 	d := srv9p.NewDir(strconv.Itoa(id), 0555, append(winFiles(id, "ctl", wctl(id)), typeFile(id),
-		&srv9p.TextFile{Name: "cmd", Perm: 0400, Get: func() (string, error) { return lastCommand(id) }})...)
+		&srv9p.TextFile{Name: "cmd", Perm: 0400, Get: func() (string, error) { return lastCommand(id) }},
+		&srv9p.TextFile{Name: "window.jpg", Perm: 0400, Get: func() (string, error) { return picture(id, "jpg") }},
+		&srv9p.TextFile{Name: "window.png", Perm: 0400, Get: func() (string, error) { return picture(id, "png") }})...)
 	winDirs[id] = d
 	return d
 }

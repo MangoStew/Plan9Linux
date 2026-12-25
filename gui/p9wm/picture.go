@@ -12,10 +12,11 @@ import (
 	"strings"
 )
 
-// picture is the screen as screen.jpg or screen.png have it. The JPEG is about
-// a twentieth of screen, which matters when p9wm is on another machine.
-func picture(kind string) (string, error) {
-	s, err := readImage(0)
+// picture is what window id shows, whatever covers it, or the screen (0), as
+// window.jpg, screen.png and so on have it. The JPEG of a screen is about a
+// twentieth of the image(6), which matters when p9wm is on another machine.
+func picture(id int, kind string) (string, error) {
+	s, err := readImage(id)
 	if err != nil {
 		return "", err
 	}
@@ -33,7 +34,7 @@ func picture(kind string) (string, error) {
 }
 
 // decodeImage reads the image(6) that readImage gives: x8r8g8b8 or
-// a8r8g8b8, not compressed. The screen has nothing behind it: alpha is dropped.
+// a8r8g8b8, not compressed. What is transparent has black behind it.
 func decodeImage(s string) (*image.RGBA, error) {
 	bad := errors.New("picture: unknown image")
 	if len(s) < 60 {

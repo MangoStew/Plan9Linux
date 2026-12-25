@@ -55,9 +55,17 @@ After SECONDS, 10 if not given, print what the file has, and fail.
   p9msg wait win/14/label vim
   p9msg wait status '"layout":"master"'
 `,
-	"shoth": `usage: p9msg shot FILE.jpg | FILE.png
+	"shoth": `usage: p9msg shot [-in N] [-r X0,Y0,X1,Y1] FILE.jpg | FILE.png
 
-Save a picture of the screen. The JPEG is a tenth of the PNG or less.
+Save a picture of the screen, or of less, which is quicker to send and to read.
+  -in N            only window N, without its border, even if others cover it
+  -r X0,Y0,X1,Y1   only that part of the screen, or of window N
+
+  p9msg shot -in 14 a.jpg
+  p9msg shot -r 0,0,1366,56 bar.png
+
+p9msg -r win/N/ctl says where window N is on the screen: X0 Y0 X1 Y1. The words
+in a terminal are p9msg -r win/N/text. The JPEG is a tenth of the PNG or less.
 `,
 	"-mh": `usage: p9msg MESSAGE...
 
@@ -110,6 +118,7 @@ Print a file of p9wm's tree:
                            a window's place, name, directory and text
   win/N/cmd                its shell's last command: done or not, status, output
   screen.jpg, screen.png   the screen (p9msg shot)
+  win/N/window.jpg, .png   what is in a window
   settings/colors, settings/wallpaper
   notify/log               the last notifications
   session/programs, session/state, session/idle

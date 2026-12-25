@@ -45,7 +45,7 @@ type args struct {
 	Wayland                                          *bool
 	Ns                                               bool
 	X, Y, X2, Y2                                     *int
-	Buttons, Mods, Wait                              int
+	Buttons, Mods, Wait, Window                      int
 	Action                                           string
 }
 
@@ -71,8 +71,9 @@ var tools = []tool{
 	{"attach", "Attach to a p9wm that is already running, such as the user's own session. Input then goes to that screen.", obj{
 		"srv": str("its srv directory (p9wm -srv), default $P9SRV or $XDG_RUNTIME_DIR/p9/srv"),
 	}, nil, attach},
-	{"screenshot", "The screen as an image.", obj{
-		"wait": num("milliseconds to wait first, for programs to draw"),
+	{"screenshot", "The screen as an image, or one window: smaller, and whatever covers it.", obj{
+		"window": num("the window's id (see windows); default all of the screen"),
+		"wait":   num("milliseconds to wait first, for programs to draw"),
 	}, nil, screenshot},
 	{"key", "Press keys, one after another: \"super-return\", \"ctrl-c\", \"super-shift-2 a esc\".", obj{
 		"keys": str("keys separated by spaces; modifiers shift ctrl alt super"),
@@ -366,6 +367,13 @@ func screenshot(a *args) ([]obj, error) {
 		return nil, errNone
 	}
 	time.Sleep(time.Duration(min(a.Wait, 20000)) * time.Millisecond)
+	if a.Window != 0 {
+		s, err := read(fmt.Sprintf("win/%d/window.png", a.Window))
+		if err != nil {
+			return nil, err
+		}
+		return []obj{{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString([]byte(s))}}, nil
+	}
 	p := filepath.Join(dir, "shot.ppm")
 	if err := write("ctl", "dump "+p); err != nil {
 		return nil, err
