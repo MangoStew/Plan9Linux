@@ -36,7 +36,7 @@ fi
 if [ -z "${LIVE:-}" ]; then
 [ -e /dev/dri/card0 ] && { echo "a display in here: not started"; exit 1; }
 export XDG_RUNTIME_DIR=/tmp/r HOME=$T/home P9SRV=/tmp/srv LANG=C.UTF-8 PATH=$T/bin:$PATH SHELL=$(command -v bash)
-unset HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY DISPLAY
+unset HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY DISPLAY XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME
 export HYPRLAND_NO_CRASHREPORTER=1 PS1='$ '
 mkdir -m 700 /tmp/r /tmp/srv
 cat >"$T/hyprland.lua" <<'L'
@@ -95,6 +95,10 @@ check "no such window"               'no r win/9/info && no w win/9/ctl focus'
 # places
 check "place"                        'w win/$A/ctl place 40 50 500 300 && [ "$(geo $A)" = "40 50 500 300" ]'
 check "odd sizes"                    'for p in "0 0 600 695" "5 7 333 201" "0 0 600 696" "11 13 402 303"; do w win/$A/ctl place $p; [ "$(geo $A)" = "$p" ] || { echo "$p: $(geo $A)"; exit 1; }; done; w win/$A/ctl place 40 50 500 300'
+check "fit: with its frame"          'w win/$A/ctl fit 100 90 400 300 && f_=$(f $A frame) && IFS=, read -r a b c d <<X
+$f_
+X
+[ "$(geo $A)" = "$((100 + a)) $((90 + b)) $((400 - a - c)) $((300 - b - d))" ] && [ $b -gt 0 ]; s=$?; w win/$A/ctl place 40 50 500 300; [ $s = 0 ]'
 check "move: same size"              'w win/$A/ctl move 60 70 && [ "$(geo $A)" = "60 70 500 300" ]'
 check "size: same place"             'w win/$A/ctl size 610 310 && [ "$(geo $A)" = "60 70 610 310" ]'
 check "move of a tiled one"          'g=$(f $B w); w win/$B/ctl move 5 6 && [ "$(geo $B)" = "5 6 $g $(f $B h)" ]'

@@ -9,6 +9,7 @@ type Host interface {
 	Windows() ([]Win, error)
 	Screens() ([]Screen, error)
 	Workspaces() ([]Workspace, error)
+	Locked() bool // by a screen lock: it has the keyboard and the mouse
 
 	// Do does verb, one of main.go's verbs, to a window. Its numbers are checked.
 	Do(w Win, verb string, n []int, word string) error
@@ -27,6 +28,7 @@ type Win struct {
 	Key                 string // the host's name for it, never used again
 	Title, App          string
 	X, Y, W, H          int
+	Frame               [4]int // what border and title bar add outside: left, top, right, bottom
 	Workspace           string
 	Focused, Visible    bool
 	Hidden              bool // by our hide
@@ -40,7 +42,7 @@ type Screen struct {
 	UseX, UseY, UseW, UseH int // what bars leave
 	Scale                  float64
 	Workspace              string
-	Focused                bool
+	Focused, Off           bool // Off: to save power
 }
 
 type Workspace struct {

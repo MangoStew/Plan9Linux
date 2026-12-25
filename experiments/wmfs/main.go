@@ -44,7 +44,16 @@ agents and scripts. Start it from hyprland.lua, or in a terminal; then
 For the text of terminals, run setup.sh once. It needs grim for pictures, and wl-copy and wl-paste for the clipboard.
 `
 
-const top = `The desktop, as files. Read with cat, write with echo. No read waits.
+const top = `The desktop, as files. No read of them waits. Where they are mounted, cat and
+echo do; else p9msg -r FILE, p9msg -w FILE TEXT, and for whole jobs:
+
+p9msg run 'uname -r'       opens a terminal, types that where the user sees it,
+                           waits for its end; prints the output, the window's
+                           number and has its exit status. That is checked:
+                           no need to look again. -in N: in window N, -b: for
+                           what doesn't end (top): prints only the number
+p9msg wait win/N/text RE   until a line there matches; also: wait windows RE
+p9msg shot -in N a.jpg     a picture of window N; without -in N the screen
 
 windows          every window, one line each
 win/N/           one window, by its id: see win/README
@@ -60,7 +69,8 @@ keys             the same for keys: super-return ctrl-l esc. The desktop's own
 screen.png, .jpg a picture of all monitors, a pixel for each unit of place
 events           what happened so far, numbered, oldest first
 error            why the last write failed, in full
-host             which desktop this is, and which programs it lacks for the above
+host             which desktop this is, if its screen is locked, and which
+                 programs it lacks for the above
 
 All places are in the units of the desktop; 0 0 is the top left corner.
 To wait for something, look again: until grep -q Report /wm/windows; do sleep 1; done
@@ -68,7 +78,8 @@ To wait for something, look again: until grep -q Report /wm/windows; do sleep 1;
 
 const winText = `One directory per window, named by its id. An id isn't used again.
 
-win/N/info         its title, program, place, size and state
+win/N/info         its title, program, place, size and state. frame=L,T,R,B is
+                   how far border and title bar reach beyond that place
 win/N/type         write text to type it into this window; a line break is Return,
                    and echo adds one. The focus stays where it is
 win/N/keys         write keys to press there: ctrl-l return shift-tab f5 a
@@ -80,7 +91,10 @@ win/N/cmd          the last command in a terminal, as JSON: is the shell at its
 win/N/paste        write text to put it there at once: a shell takes line breaks
                    in it as part of the one command, and doesn't start it
 win/N/ctl          write one of these:
-    place X Y W H     move it and size it
+    fit X Y W H       move and size it so that it fills that with its title bar
+                      and border: for halves, corners, grids, the usable part
+                      of a screen
+    place X Y W H     the same without them: its frame is outside of that
     move X Y          move it, same size
     size W H          size it, same place
     focus             give it the keyboard, on top of the others
@@ -94,7 +108,7 @@ win/N/ctl          write one of these:
     double X Y                       comes to the front and gets the focus,
     scroll X Y N                     and the pointer stays there. N notches
                                      of the wheel, down; -N up
-A tiled window (floating=no) floats once you place, move or size it, and then
+A tiled window (floating=no) floats once you fit, place, move or size it, and then
 the other tiled ones share the room; so they do when one opens, hides or closes.
 Their gaps are the desktop's. hidden=yes: its place is where it will show again.
 text and cmd are for terminals (foot, with bash); others have only pictures.
@@ -104,11 +118,11 @@ If a write fails, /wm/error says why.
 `
 
 // How many numbers each verb takes, and which words after them.
-var verbs = map[string]struct {
+var verbs = map[string]struct { // but fit, which is place for a host
 	n     int
 	words []string // nil: none; "" among them: it may be left out
 }{
-	"place": {n: 4}, "move": {n: 2}, "size": {n: 2}, "focus": {}, "top": {}, "bottom": {}, "hide": {}, "show": {},
+	"fit": {n: 4}, "place": {n: 4}, "move": {n: 2}, "size": {n: 2}, "focus": {}, "top": {}, "bottom": {}, "hide": {}, "show": {},
 	"close": {}, "tile": {}, "float": {}, "fullscreen": {words: []string{"on", "off"}}, "workspace": {words: []string{"*"}},
 	"click": {n: 2, words: []string{"", "left", "right", "middle"}}, "double": {n: 2}, "scroll": {n: 3},
 }
@@ -146,7 +160,7 @@ func parseCtl(m string) (verb string, n []int, word string, err error) {
 		return "", nil, "", fmt.Errorf("%s: which?", verb)
 	case v.words != nil && v.words[0] != "*" && !slices.Contains(v.words, word):
 		return "", nil, "", fmt.Errorf("%s takes one of %s, not %q", verb, strings.TrimSpace(strings.Join(v.words, " ")), word)
-	case verb == "place" && (n[2] < 1 || n[3] < 1) || verb == "size" && (n[0] < 1 || n[1] < 1):
+	case (verb == "place" || verb == "fit") && (n[2] < 1 || n[3] < 1) || verb == "size" && (n[0] < 1 || n[1] < 1):
 		return "", nil, "", errors.New("a size must be more than 0")
 	case verb == "scroll" && (n[2] < -100 || n[2] > 100):
 		return "", nil, "", errors.New("at most 100 notches")
@@ -217,8 +231,8 @@ func yes(b bool) string {
 }
 
 func (d *desk) line(w Win) string {
-	return fmt.Sprintf("id=%d title=%q app=%q x=%d y=%d w=%d h=%d focused=%s visible=%s hidden=%s workspace=%q floating=%s fullscreen=%s pid=%d\n",
-		d.id(w.Key), w.Title, w.App, w.X, w.Y, w.W, w.H, yes(w.Focused), yes(w.Visible), yes(w.Hidden), w.Workspace, yes(w.Floating), yes(w.Full), w.Pid)
+	return fmt.Sprintf("id=%d title=%q app=%q x=%d y=%d w=%d h=%d focused=%s visible=%s hidden=%s workspace=%q floating=%s fullscreen=%s frame=%d,%d,%d,%d pid=%d\n",
+		d.id(w.Key), w.Title, w.App, w.X, w.Y, w.W, w.H, yes(w.Focused), yes(w.Visible), yes(w.Hidden), w.Workspace, yes(w.Floating), yes(w.Full), w.Frame[0], w.Frame[1], w.Frame[2], w.Frame[3], w.Pid)
 }
 
 func (d *desk) windows() (string, error) {
@@ -234,8 +248,8 @@ func (d *desk) screens() (string, error) {
 	l, err := d.host.Screens()
 	s := ""
 	for _, m := range l {
-		s += fmt.Sprintf("name=%s x=%d y=%d w=%d h=%d usable=%d,%d,%d,%d scale=%g workspace=%q focused=%s\n",
-			m.Name, m.X, m.Y, m.W, m.H, m.UseX, m.UseY, m.UseW, m.UseH, m.Scale, m.Workspace, yes(m.Focused))
+		s += fmt.Sprintf("name=%s x=%d y=%d w=%d h=%d usable=%d,%d,%d,%d scale=%g workspace=%q focused=%s on=%s\n",
+			m.Name, m.X, m.Y, m.W, m.H, m.UseX, m.UseY, m.UseW, m.UseH, m.Scale, m.Workspace, yes(m.Focused), yes(!m.Off))
 	}
 	return s, err
 }
@@ -273,8 +287,22 @@ func (d *desk) watch() error {
 	})
 }
 
+var errLocked = errors.New("the screen is locked: no window can have the focus, clicks or keys for the desktop until the user unlocks it. Typing into a window, run, text, place, hide and workspaces still work")
+
+// free is nil unless the screen is locked: what goes to the focus would go to
+// the lock, perhaps as a password.
+func (d *desk) free() error {
+	if d.host.Locked() {
+		return errLocked
+	}
+	return nil
+}
+
 func (d *desk) missing() (string, error) {
 	s := d.host.About() + "\n"
+	if err := d.free(); err != nil {
+		s += err.Error() + "\n"
+	}
 	for prog, what := range map[string]string{"grim": "pictures", "wl-copy": "writing the clipboard", "wl-paste": "reading the clipboard"} {
 		if _, err := exec.LookPath(prog); err != nil {
 			s += "missing: " + what + " (the program " + prog + " isn't there)\n"
@@ -381,6 +409,11 @@ func (d *desk) picture(path, format string, w func() (*Win, error)) srv9p.Node {
 			b, err = d.host.Picture(ctx, win, format)
 		}
 		if err != nil {
+			if l, e := d.host.Screens(); e == nil && slices.ContainsFunc(l, func(s Screen) bool { return s.Off }) {
+				err = errors.New("no picture: the screen is off, to save power, until the user is back. win/N/text and the rest still work")
+			}
+		}
+		if err != nil {
 			return nil, d.did(path, err)
 		}
 		return still{bytes.NewReader(b)}, nil
@@ -447,6 +480,23 @@ func (d *desk) dir(id string) srv9p.Node {
 				}
 				if (verb == "click" || verb == "double" || verb == "scroll") && (n[0] < 0 || n[1] < 0 || n[0] >= w.W || n[1] >= w.H) {
 					return fmt.Errorf("%d %d is outside the window, which is %d by %d", n[0], n[1], w.W, w.H)
+				}
+				if verb == "fit" {
+					if !w.Floating { // it may have another frame then
+						if err := d.host.Do(*w, "float", nil, ""); err != nil {
+							return err
+						}
+						if w, err = win(); err != nil {
+							return err
+						}
+					}
+					f := w.Frame
+					verb, n = "place", []int{n[0] + f[0], n[1] + f[1], max(1, n[2]-f[0]-f[2]), max(1, n[3]-f[1]-f[3])}
+				}
+				if verb == "focus" || verb == "click" || verb == "double" || verb == "scroll" {
+					if err := d.free(); err != nil {
+						return err
+					}
 				}
 				if err := d.host.Do(*w, verb, n, word); err != nil {
 					return err
@@ -570,6 +620,7 @@ func newDesk(h Host) *desk {
 
 func (d *desk) tree() srv9p.Node {
 	none := func() (*Win, error) { return nil, nil }
+	free := func() (*Win, error) { return nil, d.free() }
 	return srv9p.NewDir("/", 0500,
 		fixed("README", top),
 		get("windows", d.windows),
@@ -592,13 +643,15 @@ func (d *desk) tree() srv9p.Node {
 			switch what, rest, _ := strings.Cut(strings.TrimSpace(m), " "); {
 			case what == "do" && rest == "terminal":
 				return d.host.Run(d.open)
+			case what == "do" && strings.HasPrefix(rest, "view "):
+				return d.host.GoTo(strings.TrimSpace(rest[5:]))
 			case what == "new" && rest != "":
 				return d.host.Run(rest)
 			}
-			return errors.New("only: do terminal, new COMMAND. Windows have their own: win/README")
+			return errors.New("only: do terminal, do view WORKSPACE, new COMMAND. Windows have their own: win/README")
 		}),
-		d.typeFile("type", none),
-		d.keysFile("keys", none),
+		d.typeFile("type", free),
+		d.keysFile("keys", free),
 		d.picture("screen.png", "png", none),
 		d.picture("screen.jpg", "jpeg", none),
 		get("events", func() (string, error) { d.mu.Lock(); defer d.mu.Unlock(); return strings.Join(d.events, ""), nil }),

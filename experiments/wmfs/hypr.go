@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ type hypr struct {
 	doing sync.Mutex // one change at a time
 	mu    sync.Mutex
 	addr  map[string]string // a window's address there -> its stableId
+	deco  decoration
 	was   map[string]Win    // stableId -> a window as hide found it: Hyprland moves those at an edge a little
 }
 
@@ -126,8 +128,59 @@ type hyprWin struct {
 	Mapped, Hidden, Floating        bool
 	Xwayland, Pinned                bool
 	At, Size                        [2]int
+	Tags                            []string
 	Workspace                       struct{ Name string }
 	Fullscreen, Pid, FocusHistoryID int
+}
+
+// decoration is what windows have around them by the configuration: a border,
+// and title bars if there is the plugin hyprbars, as in Omarchy.
+type decoration struct {
+	border, bar int
+	tag         string // only floating windows with this have one; "": all
+	at          time.Time
+}
+
+func (h *hypr) decorations() decoration {
+	h.mu.Lock()
+	d := h.deco
+	h.mu.Unlock()
+	if time.Since(d.at) < 5*time.Second {
+		return d
+	}
+	var o struct {
+		Int int
+		Str string
+	}
+	get := func(name string) bool {
+		o.Int, o.Str = 0, ""
+		return h.ask("j/getoption "+name, &o) == nil
+	}
+	d = decoration{at: time.Now()}
+	if get("general:border_size") {
+		d.border = o.Int
+	}
+	if get("plugin:hyprbars:bar_height") && o.Int > 0 {
+		d.bar = o.Int
+		if get("plugin:hyprbars:workspace_tag") {
+			d.tag = o.Str
+		}
+	}
+	h.mu.Lock()
+	h.deco = d
+	h.mu.Unlock()
+	return d
+}
+
+func (d decoration) frame(w hyprWin) [4]int {
+	if w.Fullscreen > 1 {
+		return [4]int{}
+	}
+	top := d.border
+	if d.tag == "" || w.Floating && (slices.Contains(w.Tags, d.tag) || slices.Contains(w.Tags, d.tag+"*")) {
+		top += d.bar
+	}
+	return [4]int{d.border, top, d.border, d.border}
 }
 
 func (h *hypr) Windows() ([]Win, error) {
@@ -143,6 +196,7 @@ func (h *hypr) Windows() ([]Win, error) {
 	if err := h.ask("j/activewindow", &now); err != nil {
 		return nil, err
 	}
+	deco := h.decorations()
 	shown := map[string]bool{}
 	for _, m := range mon {
 		shown[m.ActiveWorkspace.Name] = true
@@ -156,6 +210,7 @@ func (h *hypr) Windows() ([]Win, error) {
 		n := Win{Key: w.StableID, Title: w.Title, App: w.Class, X: w.At[0], Y: w.At[1], W: w.Size[0], H: w.Size[1],
 			Workspace: w.Workspace.Name, Focused: w.Address == now.Address, Visible: (shown[w.Workspace.Name] || w.Pinned) && !w.Hidden,
 			Hidden: w.Workspace.Name == "special:"+hiddenAt, Floating: w.Floating, Full: w.Fullscreen > 1, X11: w.Xwayland, Pid: w.Pid}
+		n.Frame = deco.frame(w)
 		if was, ok := h.was[n.Key]; ok && n.Hidden {
 			n.Workspace = was.Workspace
 			if n.Floating && was.Floating {
@@ -172,7 +227,7 @@ type hyprMon struct {
 	X, Y, Width, Height, Transform    int
 	Scale                             float64
 	Reserved                          [4]int
-	Focused, Disabled                 bool
+	Focused, Disabled, DpmsStatus     bool
 	ActiveWorkspace, SpecialWorkspace struct{ Name string }
 }
 
@@ -202,10 +257,15 @@ func (h *hypr) Screens() ([]Screen, error) {
 			w, t = t, w
 		}
 		r := m.Reserved // left, top, right, bottom
-		l = append(l, Screen{Name: m.Name, X: m.X, Y: m.Y, W: w, H: t, Scale: k, Workspace: m.ActiveWorkspace.Name, Focused: m.Focused,
+		l = append(l, Screen{Name: m.Name, X: m.X, Y: m.Y, W: w, H: t, Scale: k, Workspace: m.ActiveWorkspace.Name, Focused: m.Focused, Off: !m.DpmsStatus,
 			UseX: m.X + r[0], UseY: m.Y + r[1], UseW: w - r[0] - r[2], UseH: t - r[1] - r[3]})
 	}
 	return l, err
+}
+
+func (h *hypr) Locked() bool {
+	var l struct{ Locked bool }
+	return h.ask("j/locked", &l) == nil && l.Locked
 }
 
 func (h *hypr) Workspaces() ([]Workspace, error) {
