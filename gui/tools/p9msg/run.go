@@ -115,6 +115,9 @@ func run(w *wmsrv.WM, args []string) {
 	if err != nil {
 		log.Fatalf("window %s: %v", id, err)
 	}
+	if c.Cut {
+		log.Print("a long output: the terminal has lost its beginning")
+	}
 	fmt.Print(c.Output)
 	if !done {
 		log.Printf("still running after %v; p9msg -r win/%s/cmd", d, id)

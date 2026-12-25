@@ -26,7 +26,8 @@ type inputs struct {
 	err     error
 	ended   chan struct{}
 
-	kbd, ptr uint32
+	seat, kbds uint32 // to make a keyboard
+	kbd, ptr   uint32
 	extra    []rune // in the keymap, beside those of a US keyboard
 }
 
@@ -56,11 +57,10 @@ func dialInputs(display string) (*inputs, error) {
 			return nil, errors.New("the compositor has no " + g)
 		}
 	}
-	seat := w.bind("wl_seat")
-	kbds, ptrs := w.bind("zwp_virtual_keyboard_manager_v1"), w.bind("zwlr_virtual_pointer_manager_v1")
-	w.kbd, w.ptr = w.id(), w.id()
-	w.send(kbds, 0, -1, seat, w.kbd)
-	w.send(ptrs, 0, -1, seat, w.ptr)
+	w.seat, w.kbds = w.bind("wl_seat"), w.bind("zwp_virtual_keyboard_manager_v1")
+	ptrs := w.bind("zwlr_virtual_pointer_manager_v1")
+	w.ptr = w.id()
+	w.send(ptrs, 0, -1, w.seat, w.ptr)
 	if err := w.setKeymap(nil); err != nil {
 		return nil, err
 	}
@@ -181,6 +181,8 @@ func (w *inputs) sync() error {
 
 func (w *inputs) ms() uint32 { return uint32(time.Since(w.start).Milliseconds()) }
 
+// setKeymap has a new keyboard with extra take the place of ours: Hyprland
+// doesn't tell an input method (fcitx) when the keymap of one changes.
 func (w *inputs) setKeymap(extra []rune) error {
 	f, err := os.CreateTemp(os.Getenv("XDG_RUNTIME_DIR"), "wmfs-keymap")
 	if err != nil {
@@ -192,24 +194,34 @@ func (w *inputs) setKeymap(extra []rune) error {
 	if _, err := f.WriteString(s); err != nil {
 		return err
 	}
-	w.extra = extra
-	return w.send(w.kbd, 0, int(f.Fd()), 1, uint32(len(s)))
+	old := w.kbd
+	w.extra, w.kbd = extra, w.id()
+	w.send(w.kbds, 0, -1, w.seat, w.kbd)
+	w.send(w.kbd, 0, int(f.Fd()), 1, uint32(len(s)))
+	err = w.send(w.kbd, 2, -1, 0, 0, 0, 0)
+	if old != 0 { // after, so that programs always see one
+		err = w.send(old, 3, -1)
+	}
+	return err
 }
 
 // ready makes ours the seat's keyboard, until another has a key pressed, with
 // a keymap that has all of keys, which are a part of split's.
 func (w *inputs) ready(keys []Key) error {
 	var need []rune
-	full := false
+	full, fits := false, true // fits: beside those that it has
 	have := w.extra
 	for _, k := range keys {
 		need, _ = more(need, k)
 		h, ok := more(have, k)
 		full = full || !ok || len(h) > len(w.extra)
-		have = h
+		have, fits = h, fits && ok
 	}
 	if full {
-		if err := w.setKeymap(need); err != nil {
+		if len(have) == len(w.extra) || !fits {
+			have = need
+		}
+		if err := w.setKeymap(have); err != nil {
 			return err
 		}
 	}

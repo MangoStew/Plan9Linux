@@ -264,6 +264,9 @@ func (h *hypr) Do(w Win, verb string, n []int, word string) error {
 	const loose = `d(p.window.float{action="on", window=w}) `
 	move := func(x, y int) string { return fmt.Sprintf(`d(p.window.move{x=%d, y=%d, window=w}) `, x, y) }
 	size := func(x, y int) string { return fmt.Sprintf(`d(p.window.resize{x=%d, y=%d, window=w}) `, x, y) }
+	// It resizes about the middle and rounds, so that an odd difference is one
+	// too many; the second time there is none.
+	place := func(x, y, w, h int) string { return strings.Repeat(size(w, h)+move(x, y), 2) }
 	to := func(s string) string {
 		return fmt.Sprintf(`d(p.window.move{workspace=%s, follow=false, window=w}) `, quote(s))
 	}
@@ -285,7 +288,7 @@ func (h *hypr) Do(w Win, verb string, n []int, word string) error {
 			}
 		}
 		if w.Floating && known {
-			return to(space(s)) + size(w.W, w.H) + move(w.X, w.Y), nil
+			return to(space(s)) + place(w.X, w.Y, w.W, w.H), nil
 		}
 		return to(space(s)), nil
 	}
@@ -313,11 +316,11 @@ func (h *hypr) Do(w Win, verb string, n []int, word string) error {
 	}
 	switch verb {
 	case "place":
-		return h.lua(pre + loose + size(n[2], n[3]) + move(n[0], n[1]))
+		return h.lua(pre + loose + place(n[0], n[1], n[2], n[3]))
 	case "move":
-		return h.lua(pre + loose + size(w.W, w.H) + move(n[0], n[1])) // one that was tiled has another size of its own
+		return h.lua(pre + loose + place(n[0], n[1], w.W, w.H)) // one that was tiled has another size of its own
 	case "size":
-		return h.lua(pre + loose + size(n[0], n[1]) + move(w.X, w.Y))
+		return h.lua(pre + loose + place(w.X, w.Y, n[0], n[1]))
 	case "focus":
 		return h.lua(pre + showIt)
 	case "top", "bottom":
@@ -357,6 +360,14 @@ func (h *hypr) Do(w Win, verb string, n []int, word string) error {
 	return errors.New("Hyprland can't " + verb)
 }
 
+// ours is for the beginning of Lua that presses keys: it fails if programs
+// don't have our keymap now. An input method (fcitx) gets it first and passes
+// it on a little later; and the user may press a key any time.
+func ours(extra []rune) string {
+	return `if hl.get_devices then local ok for _, k in ipairs(hl.get_devices()) do ok = ok or k.main and k.active_keymap == "` +
+		keymapName(extra) + `" end if not ok then error("not our keymap") end end `
+}
+
 func (h *hypr) Keys(w *Win, keys []Key) error {
 	h.doing.Lock()
 	defer h.doing.Unlock()
@@ -375,18 +386,28 @@ func (h *hypr) Keys(w *Win, keys []Key) error {
 	if err != nil {
 		return err
 	}
+	woken := false
 	for _, part := range split(keys, 200) {
 		if err := h.in.ready(part); err != nil {
 			return err
 		}
 		var b strings.Builder
-		b.WriteString("local w = " + sel + " ")
+		b.WriteString(ours(h.in.extra) + "local w = " + sel + " ")
 		// Hyprland gives an X window's keys to the current one if that is X's too.
 		back := false
 		if w.X11 {
 			var now hyprWin
 			if err := h.ask("j/activewindow", &now); err != nil {
 				return err
+			}
+			// From a Wayland window it gives the X window X's focus with the
+			// first key, which gets there before that: so one for nobody.
+			if !now.Xwayland && !woken {
+				woken = true
+				if err := h.lua("d(p.send_shortcut{mods=\"\", key=\"code:" + fmt.Sprint(pipeKeys["text"]) + "\", window=" + sel + "})"); err != nil {
+					return err
+				}
+				time.Sleep(80 * time.Millisecond)
 			}
 			if back = now.Xwayland && now.StableID != w.Key; back {
 				b.WriteString("d(p.focus{window=w}) ")
@@ -400,8 +421,23 @@ func (h *hypr) Keys(w *Win, keys []Key) error {
 		}
 		b.WriteString(`]]):gmatch"(%d+):(%d+)" do local m = tonumber(m) d(p.send_shortcut{` +
 			`mods=(m&1>0 and "SHIFT " or "")..(m&4>0 and "CTRL " or "")..(m&8>0 and "ALT " or "")..(m&64>0 and "SUPER" or ""), key="code:"..k, window=w}) end`)
-		if err := h.lua(b.String()); err != nil {
-			return err
+		for try := 1; ; try++ {
+			err := h.lua(b.String())
+			if err == nil {
+				break
+			}
+			if !strings.Contains(err.Error(), "not our keymap") {
+				return err
+			}
+			if try == 200 {
+				return errors.New("another keyboard is in the way: Hyprland doesn't take our keymap")
+			}
+			time.Sleep(2 * time.Millisecond)
+			if try%10 == 0 {
+				if err := h.in.ready(part); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil

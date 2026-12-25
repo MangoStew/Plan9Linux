@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"hash/fnv"
 	"slices"
 	"strings"
 	"unicode"
@@ -169,6 +170,13 @@ func keysym(r rune) uint32 {
 	return 0x01000000 | uint32(r)
 }
 
+// keymapName is what the compositor calls keymap(extra).
+func keymapName(extra []rune) string {
+	h := fnv.New32a()
+	h.Write([]byte(string(extra)))
+	return fmt.Sprintf("wmfs %08x", h.Sum32())
+}
+
 // keymap is a US keyboard with extra characters on keys of their own.
 func keymap(extra []rune) string {
 	syms := map[uint32]string{50: "Shift_L", 37: "Control_L", 64: "Alt_L", 133: "Super_L"}
@@ -180,6 +188,9 @@ func keymap(extra []rune) string {
 		for i := 0; i < len(r); i += 2 {
 			syms[code+uint32(i/2)] = fmt.Sprintf("0x%x, 0x%x", keysym(r[i]), keysym(r[i+1]))
 		}
+	}
+	for i := range uint32(3) { // for terminal.go
+		syms[191+i] = fmt.Sprintf("XF86Launch%d", 7+i)
 	}
 	for i, r := range extra {
 		syms[firstMore+uint32(i)] = fmt.Sprintf("0x%x", keysym(r))
@@ -200,6 +211,7 @@ xkb_keycodes "wmfs" { minimum = 8; maximum = 255;
 xkb_types "wmfs" { include "complete" };
 xkb_compatibility "wmfs" { include "complete" };
 xkb_symbols "wmfs" {
+name[Group1] = "` + keymapName(extra) + `";
 ` + b.String() + `modifier_map Shift { <K50> };
 modifier_map Control { <K37> };
 modifier_map Mod1 { <K64> };

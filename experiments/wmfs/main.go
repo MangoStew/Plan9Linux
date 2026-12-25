@@ -32,7 +32,7 @@ import (
 	"plan9linux/gui/wmsrv"
 )
 
-const help = `usage: wmfs [-srv DIR] [-v]
+const help = `usage: wmfs [-srv DIR] [-term COMMAND] [-v]
 
 Serve the running Hyprland (0.55 or later, configured in Lua) as files, for
 agents and scripts. Start it from hyprland.lua, or in a terminal; then
@@ -41,7 +41,7 @@ agents and scripts. Start it from hyprland.lua, or in a terminal; then
   p9msg -r windows
   p9msg -w win/1/type 'some text'
 
-It needs grim for pictures, and wl-copy and wl-paste for the clipboard.
+For the text of terminals, run setup.sh once. It needs grim for pictures, and wl-copy and wl-paste for the clipboard.
 `
 
 const top = `The desktop, as files. Read with cat, write with echo. No read waits.
@@ -53,6 +53,7 @@ workspaces       the workspaces; write a name to go to one
 clipboard        the clipboard's text; write to replace it, by exactly that
                  (printf: echo adds a line break)
 new              write a command to run it: its window comes a little later
+ctl              write "do terminal" for a new terminal, or "new COMMAND"
 type             write text to type it where the keyboard focus is
 keys             the same for keys: super-return ctrl-l esc. The desktop's own
                  shortcuts work here
@@ -71,8 +72,13 @@ win/N/info         its title, program, place, size and state
 win/N/type         write text to type it into this window; a line break is Return,
                    and echo adds one. The focus stays where it is
 win/N/keys         write keys to press there: ctrl-l return shift-tab f5 a
-win/N/picture.png  a picture of it, covered or not; also picture.jpg.
+win/N/window.png   a picture of it, covered or not; also window.jpg.
                    A pixel there is a unit of place, and of click
+win/N/text         a terminal's text, with what has scrolled away
+win/N/cmd          the last command in a terminal, as JSON: is the shell at its
+                   prompt again, the exit status, the command, its output
+win/N/paste        write text to put it there at once: a shell takes line breaks
+                   in it as part of the one command, and doesn't start it
 win/N/ctl          write one of these:
     place X Y W H     move it and size it
     move X Y          move it, same size
@@ -91,7 +97,9 @@ win/N/ctl          write one of these:
 A tiled window (floating=no) floats once you place, move or size it, and then
 the other tiled ones share the room; so they do when one opens, hides or closes.
 Their gaps are the desktop's. hidden=yes: its place is where it will show again.
-The text in a window is only in its picture: have a command write to a file, too.
+text and cmd are for terminals (foot, with bash); others have only pictures.
+p9msg run 'uname -r' does all of it at once: a new terminal, the command typed,
+its output and status; p9msg run -h.
 If a write fails, /wm/error says why.
 `
 
@@ -150,6 +158,8 @@ const maxEvents = 2000
 
 type desk struct {
 	host Host
+	term terminals
+	open string // the command for a new terminal
 
 	mu     sync.Mutex
 	ids    map[string]int // a window's key -> its id, for good
@@ -446,9 +456,31 @@ func (d *desk) dir(id string) srv9p.Node {
 		}),
 		d.typeFile(at+"type", win),
 		d.keysFile(at+"keys", win),
-		d.picture(at+"picture.png", "png", win),
-		d.picture(at+"picture.jpg", "jpeg", win))
+		d.written(at+"paste", about("write text here\n"), func(m string) error {
+			w, err := win()
+			if err != nil {
+				return err
+			}
+			keys, err := typed(bracketed(*w, m))
+			if err != nil {
+				return err
+			}
+			return d.host.Keys(w, keys)
+		}),
+		get("text", func() (string, error) { return d.ofTerm(at+"text", win, d.term.text) }),
+		get("cmd", func() (string, error) { return d.ofTerm(at+"cmd", win, d.term.command) }),
+		d.picture(at+"window.png", "png", win),
+		d.picture(at+"window.jpg", "jpeg", win))
 	return d.dirs[id]
+}
+
+func (d *desk) ofTerm(path string, win func() (*Win, error), f func(Win) (string, error)) (string, error) {
+	w, err := win()
+	s := ""
+	if err == nil {
+		s, err = f(*w)
+	}
+	return s, d.did(path, err)
 }
 
 // ---- the clipboard ----
@@ -531,7 +563,9 @@ func (h *clip) Close() error {
 }
 
 func newDesk(h Host) *desk {
-	return &desk{host: h, ids: map[string]int{}, last: "no error so far\n", dirs: map[string]srv9p.Node{"README": fixed("README", winText)}, path: srv9p.NewPath()}
+	d := &desk{host: h, open: terminalCommand(), ids: map[string]int{}, last: "no error so far\n", dirs: map[string]srv9p.Node{"README": fixed("README", winText)}, path: srv9p.NewPath()}
+	d.term.press = func(w Win, k []Key) error { return h.Keys(&w, k) }
+	return d
 }
 
 func (d *desk) tree() srv9p.Node {
@@ -554,6 +588,15 @@ func (d *desk) tree() srv9p.Node {
 			}
 			return d.host.Run(m)
 		}),
+		d.written("ctl", about("write \"do terminal\" or \"new COMMAND\" here; for windows: win/N/ctl\n"), func(m string) error {
+			switch what, rest, _ := strings.Cut(strings.TrimSpace(m), " "); {
+			case what == "do" && rest == "terminal":
+				return d.host.Run(d.open)
+			case what == "new" && rest != "":
+				return d.host.Run(rest)
+			}
+			return errors.New("only: do terminal, new COMMAND. Windows have their own: win/README")
+		}),
 		d.typeFile("type", none),
 		d.keysFile("keys", none),
 		d.picture("screen.png", "png", none),
@@ -568,7 +611,15 @@ func main() {
 	log.SetPrefix("wmfs: ")
 	srvDir := flag.String("srv", wmsrv.SrvDir(), "directory to post wsys in")
 	verbose := flag.Bool("v", false, "log every 9P message")
+	term := flag.String("term", "", "the command for a new terminal")
+	piped := flag.String("pipe", "", "")
 	usage.Parse(help)
+	if *piped != "" {
+		if err := pipe(*piped); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if flag.NArg() > 0 {
 		usage.Fail(help)
 	}
@@ -590,6 +641,12 @@ func main() {
 	}
 	os.Chmod(path, 0600)
 	d := newDesk(h)
+	if *term != "" {
+		d.open = *term
+	}
+	if err := d.term.listen(); err != nil {
+		log.Printf("no text of terminals: %v", err)
+	}
 	root := d.tree()
 	s := &srv9p.Server{Attach: func(_, spec string) (srv9p.Node, error) {
 		if spec != "" {

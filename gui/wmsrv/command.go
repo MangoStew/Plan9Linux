@@ -9,6 +9,7 @@ type Command struct {
 	Status int    `json:"status"` // its exit status, once it is done
 	Cmd    string `json:"cmd"`    // "": none yet
 	Output string `json:"output"`
+	Cut    bool   `json:"cut,omitempty"` // it was more than the terminal keeps: the beginning is gone
 }
 
 // LastOutput is what cmd, the last command in a window with this text, wrote.
