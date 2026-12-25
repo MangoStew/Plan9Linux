@@ -35,6 +35,8 @@ it doesn't move.
 - =9p/p9d/ssh.go=: import by ssh (host =ssh!...=); the far end is =9p/p9/exportfs.go=.
 - =9p/srv9p/v9fs.go=: how a read of a stream is ended for the kernel, and why =data= files say they are 1 GB long.
 - =experiments/vnet/=: a program's TCP by =/net=: network namespace, nftables, DNS.
+- =experiments/dwlfs/=: =/wm= for dwl: =dwl/wmsock.c= goes into dwl (=dwl/patch.sh=) and speaks p9wm's core's requests and event
+  lines on a socket; =dwl.go= is its other end, =main.go= the files. It isn't beside =main.go=: with cgo on, Go refuses C files there.
 - =9p/p9d/cpu.go=: what rcpu's and rexport's scripts ask for (=9p/internal/rcscript=
   reads them); =9p/p9/rcpu.go=: the sending side, which serves our tree.
   =9p/dev/remote= =Link=: reconnecting. =9p/dev/{media,proc,sd}=: the devices.

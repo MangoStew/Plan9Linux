@@ -1522,3 +1522,22 @@ Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do w
 - Not done: drag and drop with Wayland programs; tray icons of X's older kind.
 - *Bug mended*: p9session's D-Bus reader panicked if its connection was closed while it read; nothing did that before.
 - =test/step37-desktop.sh=: 93 checks, also with =P9WM_GPU=on=.
+
+** p9wm's files for dwl: =experiments/dwlfs= (2026-12-25; headless only, no real screen yet)
+
+The question: are p9wm's files of use on a compositor that others maintain? dwl on wlroots 0.20 has the screen, a file of ours
+in it (=wmsock.c=, 992 lines, nine small places in =dwl.c=) speaks the core's requests, and dwlfs (506 lines of Go) serves them as =/wm=.
+
+- =test/step38-dwl.sh=, 61 checks, all pass: dwl's own =main= (666a0c4) and gunter's, with some 30 patches and scenefx, drawing by
+  the CPU and by GLES; dwl's own also with the address and undefined behaviour sanitizers. A script for these files
+  (=tile.sh=) does the same with p9wm.
+- On the slow machine (Celeron N4020, eweOS, musl), all built there: 61 of 61 with dwl's own on the CPU and the GPU (Intel UHD 600),
+  and with gunter's on the GPU. Its session on the real screen went on meanwhile.
+- There, one run: a request to dwl takes 0.07 ms (median), a file's open, read and close by 9P 1.0 ms. With one foot, dwl has
+  38 MB (PSS), dwlfs 3.5.
+- As in =core_tell=, dwl says what differs from what it said last, once it is done with what it was doing. So the hooks need only
+  say "something changed", and a slow reader costs nothing.
+- The snarf buffer is the one thing that must wait for a program: dwl goes on meanwhile, and gives up after 2 s.
+- wlroots 0.20.2 and scenefx 0.5 build there without root, with meson from its source and samurai; not with DRM (no
+  libdisplay-info), so that dwl can't have the real screen. scenefx wants =-D__always_inline=inline= with musl.
+- Not tried: a real screen, dragging with a real mouse, two scales, a kernel mount of =/wm=, =import= by another machine, X programs.

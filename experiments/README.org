@@ -9,6 +9,7 @@ promised to stay. The rest of Plan9Linux doesn't need them.
 | =res/= | posts =/srv/res=: cores, load, memory, GPUs, disks, as files | step 26 too |
 | =vnet/= | runs any program with its network made by =/net=, which may be another machine's | TCP and names over IPv4 (=test/step36-vnet.sh=) |
 | =p9invite= | makes a Linux user for a guest, whose key opens a =p9desk= and nothing else | in a VM (=test/step34-view.sh guest guestbb=); no real guest yet |
+| =dwlfs/= | p9wm's files for dwl, a Wayland window manager on wlroots: =ctl event outputs snarf win/N/{ctl,label}= | headless, two dwls, here and on the slow machine (=test/step38-dwl.sh=) |
 
 =rcpu-any= and =p9invite= are scripts: run them from here. The others, for example:
 
@@ -47,3 +48,35 @@ In a namespace of =rfork=, with a =/net= imported or mounted: =vnet curl https:/
 As root, on the machine that has the desktop: =p9invite 'ssh-ed25519 AAAA...'=, with the guest's public key. It says what
 they type. =-l= lists them; =-d p9-NAME= ends their programs and deletes user and files. In the desktop they are an
 ordinary user: they can use the network, and read what every user there may. Not on Guix System, which makes its users itself.
+
+* dwlfs
+
+The files of =/wm= that are about managing windows, without p9wm: dwl has the screen, and its programs are Wayland ones as
+ever. It tries out whether p9wm's files are worth having on somebody else's compositor. =p9msg= and scripts that use only
+these files work with both (=dwlfs/tile.sh=).
+
+In a copy of dwl's source, for wlroots 0.20 (dwl's own, or one with patches):
+
+#+begin_src sh
+cp -r ~/src/dwl ~/src/dwl-files
+experiments/dwlfs/dwl/patch.sh ~/src/dwl-files && make -C ~/src/dwl-files
+go build -o ~/.local/bin/dwlfs ./experiments/dwlfs
+#+end_src
+
+Start that dwl, and in it =dwlfs= (or from its autostart). Then:
+
+#+begin_src sh
+p9msg -f event
+p9msg -l win
+p9msg -w win/3/ctl move 100 50
+p9msg new foot
+#+end_src
+
+- =dwlfs/dwl/wmsock.c= is ours, and MIT. dwl is GPL, so a dwl built with it is too; nothing of dwl's is in this repository.
+- A tiled window that is moved or resized floats from then on, else the layout would take it back.
+- =hide= takes a window off all tags. =hidden= is also one on a tag that doesn't show; =current= and =unhide= show that tag.
+- =label= is the program's title; one that is written there lasts until the program says another, and only dwlfs knows it.
+- Sizes are dwl's logical pixels, not the monitor's.
+- Missing: pictures (=screen=, =window=), keys and mouse, placing a new window, rio's =-dx= forms, tags, a window's view
+  (attach by name). A window isn't a set of files a program can live in, as under p9wm: only its frame is.
+- Who can open =/srv/wsys= can run commands as you, as with p9wm.

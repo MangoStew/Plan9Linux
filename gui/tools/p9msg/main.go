@@ -3,6 +3,7 @@
 //	p9msg MESSAGE...	write to ctl: p9msg do view 3
 //	p9msg -r FILE		print a file of the tree: status, outputs, win/3/label
 //	p9msg -f FILE		the same, as it comes, for ever: event
+//	p9msg -l DIR		list a directory, a name a line: win
 //	p9msg -w FILE TEXT...	write to a file: settings/colors accent=5891d5
 //
 // It uses the full tree, $P9SRV/wsys.
@@ -23,7 +24,7 @@ import (
 )
 
 const help = `usage: p9msg MESSAGE...
-       p9msg -r FILE | -f FILE | -w FILE TEXT...
+       p9msg -r FILE | -f FILE | -l DIR | -w FILE TEXT...
 
 Talk to the running p9wm by its files; without a flag, write MESSAGE to ctl.
 More about each:
@@ -39,6 +40,7 @@ For example:
   p9msg do view 3
   p9msg -r status
   p9msg -f event
+  p9msg -l win
   p9msg -w settings/colors accent=5891d5
 `
 
@@ -47,6 +49,7 @@ func main() {
 	log.SetPrefix("p9msg: ")
 	read := flag.String("r", "", "print this `file`")
 	follow := flag.String("f", "", "print this `file` as it grows")
+	list := flag.String("l", "", "list this `directory`")
 	write := flag.String("w", "ctl", "write to this `file`")
 	if len(os.Args) > 1 {
 		if s := topic(os.Args[1:]); s != "" {
@@ -55,12 +58,22 @@ func main() {
 		}
 	}
 	usage.Parse(help)
-	if (*read == "" && *follow == "") == (flag.NArg() == 0) {
+	if (*read+*follow+*list == "") == (flag.NArg() == 0) {
 		usage.Fail(help)
 	}
 	w, err := wmsrv.Dial(nil)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if *list != "" {
+		names, err := dir(w, *list)
+		if err != nil {
+			log.Fatal(err)
+		}
+		for _, n := range names {
+			fmt.Println(n)
+		}
+		return
 	}
 	if *read == "" && *follow == "" {
 		if err := w.Write(*write, strings.Join(flag.Args(), " ")); err != nil && flag.Arg(0) != "quit" { // it hangs up on us
@@ -88,4 +101,27 @@ func main() {
 			log.Fatal(err)
 		}
 	}
+}
+
+// dir is the names in a directory, in its order: for win, bottom to top.
+func dir(w *wmsrv.WM, name string) ([]string, error) {
+	f, err := w.Open(name, proto.OREAD)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Forget()
+	b, err := f.ReadAll(context.Background())
+	var names []string
+	for err == nil && len(b) > 2 {
+		n := 2 + int(b[0]) + int(b[1])<<8
+		if n > len(b) {
+			return nil, fmt.Errorf("%s: not a directory", name)
+		}
+		var d proto.Dir
+		if d, err = proto.UnmarshalDir(b[:n]); err == nil {
+			names = append(names, d.Name)
+		}
+		b = b[n:]
+	}
+	return names, err
 }

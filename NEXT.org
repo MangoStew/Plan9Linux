@@ -33,6 +33,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 | X programs (=-wl=, through xwayland-satellite, started when first used) | done headless; tty2 untried |
 | =import -ssh= (=p9 exportfs= at the other end) | done on one machine (step 35); to the slow machine =/net=, at 80% of the speed of =ssh -L= (doc/RESULTS.org, step 35); no display involved |
 | =experiments/vnet=: any program by an imported =/net=, without root | prototype: TCP and names over IPv4, tried with curl through the slow machine (doc/RESULTS.org, step 35), and with Brave and IceCat without a window. |
+| =experiments/dwlfs=: p9wm's files for a dwl (wlroots), =ctl event outputs snarf win/N/{ctl,label}= | headless only: dwl's own and gunter's, here and on the slow machine, CPU and GPU (step 38); a real screen, a kernel mount and another machine's =import= untried |
 | =rcpu=, =rexport=, imports that reconnect | done Linux to Linux, between two machines too (step 18); 9front untried |
 | =experiments/rcpu-any=, the least busy of several machines; =experiments/res= (=/srv/res=: cores, load, memory, GPUs, disks) | done on one machine (step 26); between real ones untried; no display involved |
 | =p9desk USER@HOST=: another machine's desktop in a window here, with our sound, by ssh only since 2026-12-25: no keys, exports or =-listen=, and none of our files; =p9wm -b win= | headless only: on one machine (step 30), and between the desktop and glados; tty2 and real sound untried |
@@ -291,6 +292,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step35-ssh.sh= | import -ssh and exportfs by a real sshd here: directories, =/net=, connecting again, refusals, a key for one tree; run as step 9 | 20 |
 | =step37-desktop.sh= | modifiers, hover, clip, bad images, title bars, drag and drop, widgets, the tray; =wm.after=, =dragend=, =enter=, =wm.look=; =P9WM_GPU=on= too | 93 |
 | =step36-vnet.sh= | =experiments/vnet=: bytes both ways, 12 connections, a refusal, names; =/net= without it; run as step 35 | 12 |
+| =step38-dwl.sh= | =experiments/dwlfs=: needs a dwl with wmsock.c in it, see its top | 61 |
 | =step34-view.sh= | p9view in a VM: =/wm= and sudo in a window, mounts shared or not, abuse by hand, doing without; p9greet under the real greetd; p9invite with shadow and with busybox; needs QEMU, no root | 111 |
 
 * tty2 setup
