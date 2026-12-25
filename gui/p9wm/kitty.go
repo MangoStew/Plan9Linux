@@ -42,7 +42,8 @@ func kittyText(id int) (string, error) {
 			for _, t := range o.Tabs {
 				for _, w := range t.Windows {
 					if o.ID == id && t.Active && w.Active {
-						return kittyAsk(sock, "get-text", map[string]any{"match": fmt.Sprintf("id:%d", w.ID), "extent": "all"})
+						s, err := kittyAsk(sock, "get-text", map[string]any{"match": fmt.Sprintf("id:%d", w.ID), "extent": "all"})
+						return strings.TrimRight(s, "\n") + "\n", err // not the empty rows below
 					}
 				}
 			}
