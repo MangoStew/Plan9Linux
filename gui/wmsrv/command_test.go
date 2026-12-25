@@ -19,6 +19,10 @@ func TestLastOutput(t *testing.T) {
 		{"cleared", "x\n$ ", "clear; echo x", "x\n", true, "x\n"},
 		{"several lines typed", "$ for i in 1\n> do echo $i; done\n1\n$ ", "for i in 1\ndo echo $i; done", "1\n", true, "1\n"},
 		{"the output has the command", "$ echo echo x\necho x\n$ ", "echo echo x", "echo x\n", true, "echo x\n"},
+		{"cd, silent", "a$ echo p\np\na$ cd b\nb$ ", "cd b", "p\n", true, ""},
+		{"cleared, silent", "$ ", "rm x; clear", "old\n", true, ""},
+		{"cleared, no line end before", "x\ny\n$ ", "clear; f", "old\n", true, "x\ny\n"},
+		{"longer than the window remembers", "8\n9\n$ ", "seq 9", "8\n9\n", true, "8\n9\n"},
 		{"none yet", "$ ", "", "", true, ""},
 	} {
 		if got := LastOutput(c.text, c.cmd, c.out, c.done); got != c.want {

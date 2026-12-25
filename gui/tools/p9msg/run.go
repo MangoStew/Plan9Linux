@@ -78,7 +78,7 @@ func run(w *wmsrv.WM, args []string) {
 		s, _ := w.Read(file + "text")
 		return strings.HasSuffix(strings.TrimRight(s, " \n"), strings.TrimRight(cmd, " "))
 	}
-	if err := w.Write(file+"type", cmd); err != nil {
+	if err := w.Write(file+"paste", cmd); err != nil {
 		log.Fatal(err)
 	}
 	shown := until(time.Second, ends)

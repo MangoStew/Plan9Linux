@@ -227,6 +227,16 @@ kitty|kittygpu)
 	check "run: without output"       [ -z "$(p9msg run -in $N true 2>/dev/null)" ]
 	check "run: no line end"          [ "$(p9msg run -in $N 'printf nonl' 2>/dev/null)" = nonl ]
 	check "run: many lines"           [ "$(p9msg run -in $N seq 300 2>/dev/null | cksum)" = "$(seq 300 | cksum)" ]
+	long=$(seq 1 400 | sed 's/$/	a tab, "quotes" and $words/')
+	check "run: 400 lines typed"      [ "$(p9msg run -in $N "cat <<'X' | cksum
+$long
+X" 2>/dev/null)" = "$(echo "$long" | cksum)" ]
+	x=$(head -c 3000 /dev/zero | tr '\0' x); p9msg run -in $N clear 2>/dev/null; p9msg -w win/$N/type "printf $x | wc -c
+"
+	check "type: 3000 letters"        text $N 3000
+	p9msg -w win/$N/ctl current; p9msg key "printf $x$x | wc -c
+"
+	check "key: 6000 letters"         text $N 6000
 	check "run: where it was"         [ "$(p9msg run -in $N 'cd /; pwd' 2>/dev/null)" = / ]
 	p9msg run -in $N -t 0.5 'sleep 2; echo end$((40+2))' >/dev/null 2>&1; check "run: too long" [ $? = 124 ]
 	check "wait: for a line"          [ "$(p9msg wait win/$N/text '^end4')" = end42 ]

@@ -16,7 +16,7 @@ func topic(args []string) string {
 var topics = map[string]string{
 	"runh": `usage: p9msg run [-in N] [-t SECONDS] COMMAND...
 
-Open a terminal on the screen, type COMMAND and Return into it as from the
+Open a terminal on the screen, put COMMAND and Return into it as from the
 keyboard, where the user sees it, wait until it is done and print its output.
 The keys go to that window whatever has the focus, and are checked to be there.
 The exit status is the command's; the terminal stays open.
@@ -26,6 +26,12 @@ The exit status is the command's; the terminal stays open.
 
   p9msg run 'uname -r | tee ~/kernel'
   p9msg run -in 14 make
+
+COMMAND can be long and have many lines, so this writes a file there:
+
+  p9msg run "cat >~/bin/a <<'EOF'
+  ...
+  EOF"
 
 It says which window it was: read all of it with p9msg -r win/N/text. It works in
 the kitty that warren starts, with bash, zsh or fish.
@@ -144,6 +150,7 @@ Write to a file of p9wm's tree:
   input "touchpad natural 1"
   win/N/ctl                move X Y; resize MINX MINY MAXX MAXY; top; bottom;
                            current; hide; unhide; delete; keys 1; keys 0
+  win/N/paste              the same at once, as pasted into a terminal
   win/N/label              its name
   win/N/type               type into it, current or not; a line break is Return
   settings/colors          KEY=RRGGBB ...; KEY= or reset for the theme's

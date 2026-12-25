@@ -23,8 +23,15 @@ func LastOutput(text, cmd, out string, done bool) string {
 		return out
 	}
 	i := strings.LastIndex(text+"\n", cmd+"\n")
+	last := text[:strings.LastIndexByte(text, '\n')+1] // without the prompt
 	if i < 0 {
-		return out // cleared, or too long ago
+		switch {
+		case out == "" || strings.HasSuffix(last, "\n"+out):
+			return out // too long ago, but kitty knows
+		case done && strings.Contains(cmd, "clear"):
+			return strings.TrimPrefix(last, "\n")
+		}
+		return ""
 	}
 	if at := strings.LastIndex(text+"\n", "\n"+out); out != "" && at >= i {
 		return out
@@ -32,7 +39,11 @@ func LastOutput(text, cmd, out string, done bool) string {
 	prompt := text[strings.LastIndexByte(text[:i], '\n')+1 : i]
 	rest := strings.TrimPrefix(text[i+len(cmd):], "\n")
 	if done {
-		rest, _ = strings.CutSuffix(strings.TrimRight(rest, " "), strings.TrimRight(prompt, " "))
+		var same bool
+		rest, same = strings.CutSuffix(strings.TrimRight(rest, " "), strings.TrimRight(prompt, " "))
+		if !same { // cd: the last line is a new prompt
+			rest = rest[:strings.LastIndexByte(rest, '\n')+1]
+		}
 	}
 	return rest
 }

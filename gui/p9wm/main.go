@@ -45,6 +45,7 @@
 //	               or rio(4)'s: resize -dx 300, top -id 3, new -cd /tmp cmd, ...
 //	win/N/label    the window's label
 //	win/N/type     write: type into it, whichever window is current
+//	win/N/paste    write: the same at once, as pasted, for terminals
 //	win/N/cmd      its shell's last command, as JSON: prompt (is it done),
 //	               status, cmd, output. A kitty's, as win/N/text: kitty.go
 //	win/N/window.jpg, window.png  what it shows, whatever covers it
@@ -492,6 +493,9 @@ func writeCtl(msg string) error {
 	if msg == "lock" {
 		return lock()
 	}
+	if text, ok := strings.CutPrefix(msg, "key "); ok {
+		return typeText(0, text)
+	}
 	_, err := wm.Request("ctl " + msg)
 	return err
 }
@@ -593,7 +597,7 @@ func winDir(id int) *srv9p.StaticDir {
 	if d := winDirs[id]; d != nil {
 		return d
 	}
-	d := srv9p.NewDir(strconv.Itoa(id), 0555, append(winFiles(id, "ctl", wctl(id)), typeFile(id),
+	d := srv9p.NewDir(strconv.Itoa(id), 0555, append(winFiles(id, "ctl", wctl(id)), typeFile(id), pasteFile(id),
 		&srv9p.TextFile{Name: "cmd", Perm: 0400, Get: func() (string, error) { return lastCommand(id) }},
 		&srv9p.TextFile{Name: "window.jpg", Perm: 0400, Get: func() (string, error) { return picture(id, "jpg") }},
 		&srv9p.TextFile{Name: "window.png", Perm: 0400, Get: func() (string, error) { return picture(id, "png") }})...)

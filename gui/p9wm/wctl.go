@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"plan9linux/9p/proto"
@@ -426,8 +428,7 @@ func setWindowDir(id int, s string) error {
 func kbdinFile() srv9p.Node {
 	return &devFile{name: "kbdin", perm: 0200, path: srv9p.NewPath(), open: func(uint8) (srv9p.Handle, error) {
 		return &devHandle{write: func(p []byte) error {
-			_, err := wm.Request("ctl key " + strings.ReplaceAll(string(p), "\x00", ""))
-			return err
+			return typeText(0, string(p))
 		}}, nil
 	}}
 }
@@ -437,9 +438,80 @@ func kbdinFile() srv9p.Node {
 func typeFile(id int) srv9p.Node {
 	return &devFile{name: "type", perm: 0200, path: srv9p.NewPath(), open: func(uint8) (srv9p.Handle, error) {
 		return &devHandle{write: func(p []byte) error {
-			_, err := wm.Request(fmt.Sprintf("type %d %s", id, strings.ReplaceAll(string(p), "\x00", "")))
-			return err
+			return typeText(id, string(p))
 		}}, nil
+	}}
+}
+
+// typeText types s into window id, or into the current one (0) with p9wm's
+// key bindings. A program has room for some 85 keys that it hasn't read, and
+// more would be lost: so a few at a time.
+func typeText(id int, s string) error {
+	r := []rune(strings.ReplaceAll(s, "\x00", ""))
+	req, slow := "ctl key ", false
+	if id != 0 {
+		req = fmt.Sprintf("type %d ", id)
+	}
+	for len(r) > 0 {
+		n := min(len(r), 25)
+		if _, err := wm.Request(req + string(r[:n])); err != nil {
+			return err
+		}
+		if r = r[n:]; len(r) == 0 || slow {
+			continue
+		}
+		for end := time.Now().Add(3 * time.Second); !keysTaken(id); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				slow = true // it doesn't read keys
+				break
+			}
+		}
+	}
+	return nil
+}
+
+func keysTaken(id int) bool {
+	if id == 0 {
+		s, _ := readCtl() // the screen, and the current window
+		f := strings.Fields(s)
+		if len(f) == 5 {
+			id, _ = strconv.Atoi(f[4])
+		}
+		if id == 0 {
+			return true
+		}
+	}
+	if s, err := wm.Request(fmt.Sprintf("typed %d", id)); err == nil && s == "0" {
+		return false
+	}
+	sessMu.Lock()
+	defer sessMu.Unlock()
+	for _, s := range sessions[id] {
+		s.mu.Lock()
+		n := len(s.kbd)
+		s.mu.Unlock()
+		if n > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// pasteFile puts text into the terminal in window id at once, as pasted: with
+// tabs and many lines a shell then takes it for one command. Without a kitty
+// that listens it is typed.
+func pasteFile(id int) srv9p.Node {
+	return &srv9p.TextFile{Name: "paste", Perm: 0200, Put: func(s string) error {
+		if locked, err := wm.Request("lock"); err != nil || locked != "0" {
+			return errors.New("locked")
+		}
+		sock, w, err := findKitty(id)
+		if err != nil {
+			return typeText(id, s)
+		}
+		_, err = kittyAsk(sock, "send-text", map[string]any{"match": fmt.Sprintf("id:%d", w.ID),
+			"data": "base64:" + base64.StdEncoding.EncodeToString([]byte(s)), "bracketed_paste": "auto"})
+		return err
 	}}
 }
 

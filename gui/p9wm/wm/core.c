@@ -18,6 +18,8 @@
 #include <errno.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/ioctl.h>
+#include <linux/sockios.h>
 #include "p9wm.h"
 #include "core.h"
 #include "policy.h"
@@ -5634,6 +5636,20 @@ injectkey(int r, int mods, int how)
 		keystate(code, 0, -1);
 }
 
+/* Has w's program taken all keys so far? There is room for about 85. */
+static int
+keystaken(Win *w)
+{
+	Conn *c;
+	int n;
+
+	if(w->ext || (c = top(w)) == nil)
+		return 1;
+	if(c->hassock)
+		return !(c->sockfull & 1<<Sevent) && (ioctl(c->sock[Sevent], SIOCOUTQ, &n) < 0 || n == 0);
+	return c->c.kbd.ri == c->c.kbd.wi;
+}
+
 /* Text for w, whether it has the keyboard or not. No bindings. */
 static char*
 typeto(Win *w, char *s)
@@ -6802,7 +6818,9 @@ core_request(const char *req)
 		w->label = strdup(after(req, s, f[1]));
 		labelled(w);
 		out = reply("");
-	}else if(strcmp(f[0], "type") == 0 && nf >= 2)
+	}else if(strcmp(f[0], "typed") == 0 && nf == 2)
+		out = reply("%d", keystaken(w));
+	else if(strcmp(f[0], "type") == 0 && nf >= 2)
 		out = typeto(w, textafter(req, s, f[1]));
 	else if(strcmp(f[0], "exec") == 0 && nf >= 2){
 		/* run a command (default: the terminal) in window N; Go does it */
