@@ -1596,6 +1596,6 @@ median; all runs were right:
 - *Scripts for the next agent*: SKILL.md asks for one after a job of several commands. All 6 left a good one, unasked by the
   task, and all 3 that came next found it by =p9msg script= and used it as it was. Little time is won on so small a job;
   whether a collection stays good as it grows wasn't tried.
-- kitty's shell integration tells the end of a command and its status. Our build leaves it off (no-rc), so warren turns it on
-  for its kitties, without its cursor, title and sudo. Its last output is wrong if a command wrote nothing or no line end:
+- kitty's shell integration tells the end of a command and its status. Our build had it off (no-rc); on, bash lost /etc/bashrc,
+  which kitty doesn't know: patch.sh adds it, and leaves out its cursor, title and sudo. Its last output is wrong if a command wrote nothing or no line end:
   it is then an earlier one's. =wmsrv.LastOutput= mends that.

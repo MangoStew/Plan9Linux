@@ -76,8 +76,7 @@ func kittyText(id int) (string, error) {
 }
 
 // lastCommand is win/N/cmd: the last command of the shell in window id, as
-// kitty's shell integration has it: warren turns that on, for our build of kitty
-// leaves it off (no-rc).
+// kitty's shell integration has it.
 func lastCommand(id int) (string, error) {
 	sock, w, err := findKitty(id)
 	if err != nil {

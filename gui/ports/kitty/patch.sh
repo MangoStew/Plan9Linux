@@ -77,6 +77,13 @@ GFW_EXTERN glfwGetP9Window_func glfwGetP9Window_impl;
 	swap kitty/glfw.c '    if (!glfwGetX11Window) { PyErr_SetString(PyExc_RuntimeError, "Failed to load glfwGetX11Window"); return NULL; }' '    if (glfwGetP9Window) return PyLong_FromUnsignedLong(glfwGetP9Window(w->handle));
     if (!glfwGetX11Window) { PyErr_SetString(PyExc_RuntimeError, "Failed to load glfwGetX11Window"); return NULL; }'
 fi
+# The shell tells when a command is done (/wm/win/N/cmd). For that kitty reads bash's startup files itself, and
+# doesn't know the one of Guix, eweOS and others: aliases and the prompt were lost.
+# Packages leave it off for that; here it is on, without its cursor, title and sudo.
+grep -q '"no-cursor", "no-title"' setup.py ||
+	swap setup.py "        raw = repl('shell_integration', raw, frozenset(Options.shell_integration.split()), frozenset(args.shell_integration.split()))" '        raw = repl('\''shell_integration'\'', raw, frozenset(Options.shell_integration.split()), frozenset({"enabled", "no-cursor", "no-title", "no-sudo"}))'
+grep -q 'ETC_LOCATION/bashrc"' shell-integration/bash/kitty.bash ||
+	swap shell-integration/bash/kitty.bash '                for _ksi_i in "$KITTY_BASH_ETC_LOCATION/bash.bashrc" "$KITTY_BASH_ETC_LOCATION/bash/bashrc" ; do' '                for _ksi_i in "$KITTY_BASH_ETC_LOCATION/bash.bashrc" "$KITTY_BASH_ETC_LOCATION/bash/bashrc" "$KITTY_BASH_ETC_LOCATION/bashrc" ; do'
 # One thread takes keys, reads what programs print, and draws. It read all that a program had printed, up to 1 MB and
 # a second or half of it on a slow machine, before it did the rest. Now a window has a few ms of each turn.
 if ! grep -q PARSE_SLICE kitty/vt-parser.c; then

@@ -200,7 +200,7 @@ kitty|kittygpu)
 		echo delete | $W write win/$N/ctl; gone
 	fi
 	# what is in a window, and typing into one that isn't current: win/N/text and win/N/type
-	run "$K --listen-on unix:$P9SRV/kitty-test -o allow_remote_control=socket-only -o 'shell_integration=enabled no-cursor no-title no-sudo' bash 2>>$T/err"
+	run "$K --listen-on unix:$P9SRV/kitty-test -o allow_remote_control=socket-only bash 2>>$T/err"
 	text() { waitfor "p9msg -r win/$1/text | grep -qx '$2'"; }
 	sleep 1; p9msg -w win/$N/type 'echo one$((40+2))
 '
@@ -232,7 +232,7 @@ kitty|kittygpu)
 	check "wait: for a line"          [ "$(p9msg wait win/$N/text '^end4')" = end42 ]
 	p9msg wait -t 0.3 win/$N/text nosuch >/dev/null 2>&1; check "wait: in vain" [ $? = 124 ]
 	cat >>$T/init.lua <<-X
-		wm.on("do", function() wm.new(100, 100, 700, 500, [[env HOME=$T/home XDG_CONFIG_HOME=$T/home $K --listen-on unix:$P9SRV/kitty-new -o allow_remote_control=socket-only -o 'shell_integration=enabled no-cursor no-title no-sudo' bash]]) end)
+		wm.on("do", function() wm.new(100, 100, 700, 500, [[env HOME=$T/home XDG_CONFIG_HOME=$T/home $K --listen-on unix:$P9SRV/kitty-new -o allow_remote_control=socket-only bash]]) end)
 	X
 	p9msg reload; sleep 0.5
 	check "run: in a new terminal"    [ "$(p9msg run 'echo n$((40+2))' 2>/dev/null)" = n42 ]
