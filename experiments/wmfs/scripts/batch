@@ -13,7 +13,8 @@ type WIN TEXT                   and Return, whatever has the focus
 keys WIN KEY...                 ctrl-c tab f5 a
 restart WIN [COMMAND]           ctrl-c, then the same command again, or COMMAND
 wait [90s] WIN [REGEXP]         until its command ended, or a line since it began matches; without a
-                                time it gives up when nothing new comes for 6 s, or after 8 (REGEXP) to 20 s
+                                time it gives up when nothing new comes for 6 s, or after 8 (REGEXP) to 20 s;
+                                asked for a password it shows the window to the user and waits for them (2 min)
 sh COMMAND                      on the desktop's machine, in a terminal that is closed again
 shot WIN FILE                   a picture of it alone, on your side (.jpg .png)
 close WIN...
@@ -454,7 +455,7 @@ near() { # ID REGEXP: why did it not match?
 }
 waits() { # all lines of $G, at once
 	local g i=0 n rc=0; for g in "${G[@]}"; do i=$((i+1))
-		rest=$g; word; word; lim=; secs; find_ "$w" || return 1; touch_ $id
+		rest=$g; word; word; lim=; secs; find_ "$w" || return 1; touch_ $id; waited[$id]=1
 		# what ends with a status that isn't 0 comes back by a file
 		( warn= why=; wait_ $id "$lim" "$rest"; echo $? >"$t/wr$i"; printf %s "$why" >"$t/ww$i"; printf %s "$warn" >"$t/wn$i"
 			declare -p seen ttl 2>/dev/null | sed 's/^declare -A/declare -gA/' >"$t/wd$i" ) >"$t/wo$i" 2>&1 &
@@ -470,8 +471,15 @@ waitwin() { # ID SECONDS REGEXP: a window that isn't a terminal: till its title 
 	[ -z "$3" ] || until title $1; grep -qP -- "$3" <<<"$v"; do now; [ $((ms-t0)) -lt $m ] || { why="its title is \"$v\" after $((m/1000)) s (only the title can be waited for there; page $1 shows its text)"; return 1; }; sleep 0.1; done
 	settle $1 800 $m
 }
+# what a program asks at the end of its text a: a secret, which only the user can give, or a question
+secret() { local l; l=$(grep '[^[:space:]]' <<<"$a" | tail -1); asked=${l%"${l##*[![:space:]]}"}; [[ ${asked,,} =~ (password|passphrase|passcode|pin|verification\ code)[^:]{0,80}:$ ]]; }
+question() { [[ ${asked,,} =~ (\[y/n\]|\(y/n\)|\[yes/no\]|\(yes/no(/\[fingerprint\])?\)|press\ (any\ key|enter|return)[^.]{0,30})[\ :?.]*$ ]]; }
+shows_() { # ID: before the user's eyes, with the keys
+	local w; get "$(line $1)" workspace; w=$v
+	showing "$w" || W workspaces "$w"; W win/$1/ctl focus
+}
 wait_() { # ID SECONDS(or empty) REGEXP(or empty)
-	local id=$1 re=$3 t0 t1 a b= quiet; now; t0=$ms t1=$ms
+	local id=$1 re=$3 t0 t1 a b= quiet asked told= ta; now; t0=$ms t1=$ms
 	isterm $id || { waitwin "$@"; return; }
 	if [ -n "$re" ]; then
 		grep -qP -- "$re" <<<x 2>"$t/e"; [ $? -lt 2 ] || { why="no REGEXP: $(cat "$t/e")"; return 1; }
@@ -486,6 +494,16 @@ wait_() { # ID SECONDS(or empty) REGEXP(or empty)
 		fi
 		a=$(p9msg -r win/$id/text 2>/dev/null) || { why="window $id is gone"; return 1; }
 		now; [ "$a" = "$b" ] || t1=$ms; b=$a; quiet=$((ms-t1))
+		if secret; then
+			[ $quiet -ge 400 ] || { sleep 0.15; continue; }
+			if [ -z "$told" ]; then told=1 ta=$ms; shows_ $id
+				W new "sh -c 'notify-send -u critical -t 20000 \"Your password, please\" \"The terminal in front asks for it; the rest goes on by itself.\"'"
+				echo "window $id asked for a secret (\"$asked\"): shown to the user, who was told to type it there"; fi
+			[ $((ms-ta)) -lt 120000 ] || { why="it asks \"$asked\", and nobody typed it in 2 minutes. Only the user can: tell them that window $id, on the screen now, waits for it, and end your turn; once they have, wait 570s $id${re:+ $re}"; return 1; }
+			sleep 0.3; continue
+		fi
+		[ -z "$told" ] || { told=; now; t0=$ms t1=$ms quiet=0; }	# typed: its time begins now
+		if [ $quiet -ge 700 ] && question; then why="it asks: \"$asked\". Answer by: type $id y (or what the user would want), then wait again"; return 1; fi
 		if [ -z "$re$2" ] && [ -n "${typedin[$id]:-}" ] && [ $quiet -ge 1500 ]; then
 			echo "window $id: took what was typed; its program goes on running (waits, or never ends); its last line: \"$(grep '[^[:space:]]' <<<"$a" | tail -1)\""; return
 		fi
@@ -526,7 +544,7 @@ clip_() {
 	W clipboard "$1" && [ "$(p9msg -r clipboard; echo .)" = "$1." ] || { why="the clipboard has something else. $why"; return 1; }
 	echo "clipboard: $1"
 }
-first=$(ids); i=0 gi=0 failed= warn= typed= shown= skipped= same= sameti= a_=; declare -a todo=(); declare -A typedin=()
+first=$(ids); i=0 gi=0 failed= warn= typed= shown= skipped= same= sameti= a_=; declare -a todo=(); declare -A typedin=() waited=()
 while [ $i -lt ${#L[@]} ]; do
 	l=${L[i]}; verb=${l%% *} why=
 	if [ -n "$failed" ]; then # after a wait that failed: only what can't depend on it
@@ -557,6 +575,11 @@ rested || failed+="${failed:+; }$why"
 for id in "${!cell[@]}"; do [ -n "${gone[$id]:-}" ] || until_ 2 placed $id || warn+="$why. "; done
 [ -n "$shown" ] && { showing "$shown" || W workspaces "$shown"; until_ 3 showing "$shown" || warn+="workspace $shown doesn't show. "; }
 old=$first; newids 1; for id in $new; do touch_ $id; done	# also what our commands opened
+for id in ${touched[@]+"${touched[@]}"}; do [ -z "${gone[$id]:-}" ] && isterm $id && cmdof $id || continue
+	if [ "$prompt" = true ]; then	# a line that it waited for may tell of a failure
+		[ -z "${waited[$id]:-}" ] || [ "$status" = 0 ] || [[ "$warn$failed" == *"window $id ended"* ]] || warn+="window $id ended with exit status $status. "
+	elif [ -z "$failed" ]; then a=$(p9msg -r win/$id/text 2>/dev/null); ! secret || { shows_ $id; shown=; warn+="window $id asks \"$asked\": only the user can type it. Tell them, and: wait 570s $id. "; }; fi
+done
 s=; for id in ${touched[@]+"${touched[@]}"}; do [ -n "${gone[$id]:-}" ] || s+=" $id"; done
 [ -z "$s" ] || LOOK_CMDS=$t "$here/look" -c 100 -n 7 -w "${s# }" || warn+="look failed: see for yourself. "
 for w in $(printf '%s\n' $shown "${ws[@]}" | sort -u); do layout "$w"; done

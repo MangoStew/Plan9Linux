@@ -63,6 +63,21 @@ WIN is a number, a NAME you gave (also in a batch before), or a whole title.
 CELL: `2x3:4` is the 4th cell, in reading order, of 2 columns and 3 rows that fill what the bar leaves (title bars
 counted in); `X,Y,W,H` in pixels, the same way; `-` a tile.
 
+## Install something; passwords
+
+    p9msg script batch <<'EOF'
+    show .
+    open inst . - omarchy-install-browser brave
+    wait 570s inst
+    EOF
+
+- First tell the user, in the same turn, what you install and that a terminal will ask for their password. `wait` puts that
+  terminal in front of them, notifies them, and goes on once they have typed it. Never type, ask for or look for a password.
+- Give the command's Bash call a timeout of 600000. Wait for the end, without a REGEXP: what fails then says so at once.
+- If it says nobody typed it: end your turn, saying which window waits. Don't start it again, or do the rest meanwhile.
+- Whatever uses sudo goes in `open`, never in `sh`, `clipsh` or `look`: there nobody can answer.
+- On Omarchy: `omarchy-install-browser NAME`, `omarchy-pkg-add NAME`, `omarchy-pkg-aur-add NAME`; they don't ask [Y/n].
+
 ## A browser, other programs
 
     p9msg script batch <<'EOF'
