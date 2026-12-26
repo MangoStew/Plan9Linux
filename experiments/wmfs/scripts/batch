@@ -17,7 +17,7 @@ wait [90s] WIN [REGEXP]         until its command ended, or a line since it bega
                                 asked for a password it shows the window to the user and waits for them (2 min)
 sh COMMAND                      on the desktop's machine, in a terminal that is closed again
 shot WIN FILE                   a picture of it alone, on your side (.jpg .png)
-close WIN...
+close WIN...                    (one whose command, waited for, failed stays open)
 clip TEXT                       the clipboard, exactly
 clipsh COMMAND                  the clipboard: what COMMAND puts out on the desktop's machine
 show WS                         the workspace on the screen
@@ -421,7 +421,11 @@ one() { # the line $l
 			echo "ran again in window $id, ended with status 0: $c"; return 0; fi
 		echo "restarted in window $id, runs: $c";;
 
-	close) c=; while word; do find_ "$w" && W win/$id/ctl close || return 1; c+=" $id"; done
+	close) c=; while word; do find_ "$w" || return 1
+			# what failed there is still to be read
+			if [ -n "${waited[$id]:-}" ] && atprompt $id && [ "$status" != 0 ]; then warn+="window $id ended with exit status $status, so it was left open. "; continue; fi
+			W win/$id/ctl close || return 1; c+=" $id"; done
+		[ -n "$c" ] || return 0
 		for id in $c; do until_ 5 isgone $id || { why="window $id is still there; it may ask something"; return 1; }; gone[$id]=1; done
 		echo "closed$c";;
 	clip) clip_ "$rest";;

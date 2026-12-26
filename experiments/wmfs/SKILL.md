@@ -16,6 +16,9 @@ answer the user: no second look, no picture of the screen, no `p9msg -r clipboar
 - Commands that change or make something, or whose output they asked for: in a terminal that stays (`open`, or `type` into
   one that is there), not by `sh`, which closes its terminal at once. `sh` and `look 'COMMAND'` are for looking things up.
 - Use the program they would: the browser's window, not curl or yt-dlp; the form, not its file.
+- Close every window you opened once it is of no more use: `close NAME` as the last lines of the batch (an install that
+  is done, a look at a file, a second browser window). What stays is the result they asked for, what must go on running,
+  and what failed. Never close a window that you didn't open, unless they ask.
 - Leave the result showing. If something can't be done in view, say so before you do it.
 
 ## 1. See all at once
@@ -35,6 +38,7 @@ so that you needn't ask twice. `-w '12 14'` only these windows, `-n 40` more lin
     wait fix
     restart 14
     wait 14 started, port \d+
+    close fix
     open logs 6 2x2:1 tail -f ~/logs/a.log
     open test 1 - until ~/bin/test; do sleep 1; done
     wait 60s test
@@ -69,6 +73,7 @@ counted in); `X,Y,W,H` in pixels, the same way; `-` a tile.
     show .
     open inst . - omarchy-install-browser brave
     wait 570s inst
+    close inst
     EOF
 
 - First tell the user, in the same turn, what you install and that a terminal will ask for their password. `wait` puts that
