@@ -120,8 +120,10 @@ In your own Hyprland, Omarchy's too: =go build -o ~/.local/bin/ ./experiments/wm
   =shell.bash= says when a command starts and ends. Other terminals: a picture only.
 - =fit= fills a place with title bar and border too, =place= without them. Behind a locked screen what would go to the lock
   (focus, clicks, keys for no window) is refused; the rest works, so whoever has the files can still run commands.
-- =SKILL.md= is the page for agents. =headless.sh= keeps a Hyprland for them without a screen, =tasks.py= gives them
-  =agenttest='s jobs, there or on the real screen.
+- =SKILL.md= is the page for agents, =scripts/= what it is about; agents wrote both (=improve.py=, doc/RESULTS.org).
+  =agent.sh install= puts them where Claude Code finds them; =agent.sh ssh USER@HOST --= runs claude here with the desktop there.
+- =headless.sh= keeps a Hyprland for agents without a screen, =tasks.py= gives them =agenttest='s jobs and =harder.py='s, there or
+  on the real screen.
 - Missing: terminals other than foot, dragging, titles to write, events of windows that move,
   =hyprland.conf= (gone in 0.57).
 - Who can open =/srv/wsys= can run commands as you, as with p9wm.

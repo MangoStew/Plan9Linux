@@ -27,6 +27,8 @@ func LastOutput(text, cmd, out string, done bool) string {
 	last := text[:strings.LastIndexByte(text, '\n')+1] // without the prompt
 	if i < 0 {
 		switch {
+		case out == "" && done && strings.Contains(cmd, "clear"):
+			return strings.TrimPrefix(last, "\n")
 		case out == "" || strings.HasSuffix(last, "\n"+out):
 			return out // too long ago, but kitty knows
 		case done && strings.Contains(cmd, "clear"):

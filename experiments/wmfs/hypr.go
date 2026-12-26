@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -28,6 +29,7 @@ type hypr struct {
 	in      *inputs
 
 	doing sync.Mutex // one change at a time
+	asks  chan struct{}
 	mu    sync.Mutex
 	addr  map[string]string // a window's address there -> its stableId
 	deco  decoration
@@ -54,7 +56,7 @@ func openHypr() (*hypr, error) {
 		}
 		sig = live[0]
 	}
-	h := &hypr{dir: filepath.Join(run, sig), addr: map[string]string{}, was: map[string]Win{}}
+	h := &hypr{asks: make(chan struct{}, 4), dir: filepath.Join(run, sig), addr: map[string]string{}, was: map[string]Win{}}
 	lock, err := os.ReadFile(h.dir + "/hyprland.lock") // its process, its Wayland socket
 	if f := strings.Fields(string(lock)); err == nil && len(f) > 1 {
 		os.Setenv("WAYLAND_DISPLAY", f[1]) // for grim and wl-copy too
@@ -76,7 +78,16 @@ func openHypr() (*hypr, error) {
 func (h *hypr) About() string { return "Hyprland " + h.version }
 
 func (h *hypr) request(r string) (string, error) {
+	h.asks <- struct{}{} // Hyprland answers one at a time, and lets few wait
+	defer func() { <-h.asks }()
 	c, err := net.Dial("unix", h.dir+"/.socket.sock")
+	for i := 0; i < 40 && errors.Is(err, syscall.EAGAIN); i++ { // others ask too
+		time.Sleep(25 * time.Millisecond)
+		c, err = net.Dial("unix", h.dir+"/.socket.sock")
+	}
+	if errors.Is(err, syscall.EAGAIN) {
+		return "", errors.New("Hyprland is too busy to answer")
+	}
 	if err != nil {
 		return "", errors.New("Hyprland is gone")
 	}
@@ -516,6 +527,12 @@ func (h *hypr) Picture(ctx context.Context, w *Win, format string) ([]byte, erro
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	if w != nil && !w.Visible {
+		// The first picture of a window that doesn't show is of how it was when it
+		// last did; it draws itself anew when asked, for the next.
+		exec.CommandContext(ctx, "grim", append(a, "-")...).Run()
+		time.Sleep(150 * time.Millisecond)
+	}
 	c := exec.CommandContext(ctx, "grim", append(a, "-")...)
 	var out, bad bytes.Buffer
 	c.Stdout, c.Stderr = &out, &bad

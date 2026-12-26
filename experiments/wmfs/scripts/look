@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# look ['COMMAND'] [-n LINES] [-w 'N N']: screens, every window, what each terminal ran, its state and text, pictures of the rest; and COMMAND's output
+set -u
+# plain COMMAND -> $p: it in a bash without aliases (ls is eza there), which waits for no keys
+plain() { local q=\'; p="bash -c '${1//$q/$q\\$q$q}' </dev/null"; }
+lines=11 only= cmd= cut=400
+while [ $# -gt 0 ]; do case $1 in
+	-n) lines=${2:-}; [[ $lines =~ ^[1-9][0-9]*$ ]] || { echo "look: -n takes a number of lines" >&2; exit 2; }; shift 2;;
+	-w) only=" ${2:-} "; [[ $only =~ ^[\ 0-9]*[0-9][\ 0-9]*$ ]] || { echo "look: -w takes windows' numbers: -w '12 14'" >&2; exit 2; }; shift 2;;
+	-c) cut=$2; shift 2;;
+	-*) echo "look: no option $1; look ['COMMAND'] [-n LINES] [-w 'N N']" >&2; exit 2;;
+	*) cmd+="${cmd:+ }$1"; shift;;
+esac; done
+t=$(mktemp -d) || exit 1; trap 'rm -rf "$t"' EXIT
+pics=/tmp/look; mkdir -p $pics; rc=0
+rd() { p9msg -r "$1" >"$2" 2>"$2.e"; } # FILE TO
+rd windows "$t/w" || { echo "look: can't read the windows: $(cat "$t/w.e")" >&2; exit 1; }
+# by workspace
+sed -E 's/.* workspace="([^"]*)".*/\1	&/' "$t/w" | sort -sV -t'	' -k1,1 | cut -f2- >"$t/w2" && mv "$t/w2" "$t/w"
+f() { [[ $l =~ (^|\ )$1=(\"(([^\"\\]|\\.)*)\"|[^ ]*) ]]; v=${BASH_REMATCH[2]:-}; v=${v#\"}; v=${v%\"}; v=${v//\\\"/\"}; }
+cutc() { [ ${#c} -le $cut ] && echo "$c" || echo "${c:0:cut}... (cut)"; }
+for id in $only; do grep -q "^id=$id " "$t/w" || { echo "look: no window $id; there are: $(sed -n 's/^id=\([0-9]*\) .*/\1/p' "$t/w" | paste -sd' ')"; rc=1; }; done
+
+while IFS= read -r l; do
+	f id; id=$v; [ -z "$id" ] && continue
+	[[ -n $only && $only != *" $id "* ]] && continue
+	f app; app=$v
+	(
+	c=${LOOK_CMDS:-/nowhere}/$id.cmd # batch knows already what ended
+	if { [ -s "$c" ] && cp "$c" "$t/$id.c"; } || rd win/$id/cmd "$t/$id.c" || { [ "$app" = foot ] && : >"$t/$id.c"; }; then
+		rd win/$id/text "$t/$id.t" || echo "(can't read its text: $(cat "$t/$id.t.e"))" >"$t/$id.t"
+	else
+		rm -f "$pics/$id.jpg"
+		p9msg shot -in $id "$pics/$id.jpg" >"$t/$id.p" 2>&1
+	fi ) &
+done <"$t/w"
+if [ -n "$cmd" ]; then
+	plain "$cmd"; p9msg run "$p" >"$t/out" 2>"$t/err"; r=$?; [ $r = 0 ] || rc=$r
+	n=$(sed -n 's|^\[window \([0-9]*\)\]$|\1|p' "$t/err" | head -1)
+	# a command that did not end may still run there: then it stays
+	if [ $r = 124 ] || [ -z "$n" ]; then left=" (left open${n:+: window $n})"; else left=; p9msg -w win/$n/ctl close 2>/dev/null; fi
+fi
+wait
+
+if [ -z "$only" ]; then
+	rd screens "$t/s" || { echo "can't read the screens: $(cat "$t/s.e")"; rc=1; }
+	while IFS= read -r l; do
+		f name; s=$v; f usable; u=$v; f workspace; w=$v; f focused; echo "screen $s: usable $u (X,Y,W,H), shows workspace $w$([ "$v" = yes ] && echo ', focused')"
+	done <"$t/s"
+fi
+[ -s "$t/w" ] || echo "no windows"
+while IFS= read -r l; do
+	f id; id=$v; [ -z "$id" ] && continue
+	[[ -n $only && $only != *" $id "* ]] && continue
+	f title; title=$v; f app; app=$v; f workspace; h="$id ws$v"; f x; h+=" $v"; f y; h+=",$v"; f w; h+=" $v"; f h; h+="x$v"
+	f floating; [ "$v" = yes ] && h+=" floating" || h+=" tiled"
+	f hidden; [ "$v" = yes ] && h+=" HIDDEN"; f focused; [ "$v" = yes ] && h+=" focused"
+	if [ -e "$t/$id.t" ]; then
+		[[ -z $title || $title == *@*:* ]] || h+=" \"$title\""
+		c=$(cat "$t/$id.c"); st='?' s='?'
+		if [[ $c =~ ^\{\"prompt\":(true|false),\"status\":(-?[0-9]+),\"cmd\":\"(([^\"\\]|\\.)*)\" ]]; then
+			st=${BASH_REMATCH[1]} s=${BASH_REMATCH[2]} c=${BASH_REMATCH[3]}
+			c=${c//\\\\/$'\1'}; c=${c//\\\"/\"}; printf -v c %b "$c"; c=${c//$'\1'/\\}
+		fi
+		case $st in
+			false) h+=" RUNNING: $(cutc)";;
+			true) [ -n "$c" ] && h+=" ENDED status $s: $(cutc)" || h+=" at its prompt, nothing run";;
+			*) h+=" (state unknown)";;
+		esac
+		echo "== $h"
+		grep -v '^[[:space:]]*$' "$t/$id.t" | C=${c%%$'\n'*} awk -v n="$lines" -v id=$id '
+			# from the last command on: not the prompt with the command again, nor the empty prompt after it
+			BEGIN { c=ENVIRON["C"] }
+			c!="" { k=length($0)-length(c); if (k>0 && k<200 && substr($0,k+1)==c) { p=substr($0,1,k); sub(/ +$/,"",p); old=NR-1; m=0; next } }
+			{ a[++m]=$0 } END {
+			if (m && p!="") { q=a[m]; sub(/ +$/,"",q); if (q==p) m-- }
+			if (old) print "   (" old " lines from before: p9msg -r win/" id "/text)"
+			if (m<=n+1) for(i=1;i<=m;i++) print a[i]
+			else { k=n>8?3:1; for(i=1;i<=k;i++) print a[i]; print "   ... " m-n " lines ..."; for(i=m-n+k+1;i<=m;i++) print a[i] } }' | cut -c1-160
+	elif [ -s "$pics/$id.jpg" ]; then
+		echo "== $h $app \"$title\": picture $pics/$id.jpg (Read it)"
+	else
+		echo "== $h $app \"$title\": no picture: $(cat "$t/$id.p" 2>/dev/null)"
+	fi
+done <"$t/w"
+if [ -n "$cmd" ]; then
+	echo "== \$ $cmd"
+	sed '$a\' "$t/out"; grep -v '^\[window [0-9]*\]$' "$t/err"
+	[ $rc = 0 ] || echo "look: that command's exit status: $rc$left"
+fi
+exit $rc

@@ -49,10 +49,9 @@ func pipe(kind string) error {
 
 type terminals struct {
 	press func(w Win, k []Key) error
-	one   sync.Mutex // one question at a time
 	mu    sync.Mutex
-	want  string // the line that the answer begins with
-	came  chan string
+	one   map[int]*sync.Mutex    // one question at a time to a foot, by its pid
+	want  map[string]chan string // by the line that the answer begins with
 }
 
 func (t *terminals) listen() error {
@@ -77,9 +76,9 @@ func (t *terminals) listen() error {
 				who, text, _ := strings.Cut(string(b), "\n")
 				t.mu.Lock()
 				defer t.mu.Unlock()
-				if err == nil && who == t.want {
-					t.want = ""
-					t.came <- text
+				if came := t.want[who]; err == nil && came != nil {
+					delete(t.want, who)
+					came <- text
 				}
 			}()
 		}
@@ -87,26 +86,70 @@ func (t *terminals) listen() error {
 	return nil
 }
 
-func (t *terminals) ask(w Win, kind string, wait time.Duration) (string, error) {
+// ask is the answer to the first of kinds, or to a second if there is none to
+// the first soon after it.
+func (t *terminals) ask(w Win, wait time.Duration, kinds ...string) (string, error) {
 	if b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/comm", w.Pid)); strings.TrimSpace(string(b)) != "foot" {
 		return "", errNoText
 	}
-	t.one.Lock()
-	defer t.one.Unlock()
-	came := make(chan string, 1)
 	t.mu.Lock()
-	t.want, t.came = fmt.Sprintf("%d %s", w.Pid, kind), came
+	if t.one == nil {
+		t.one, t.want = map[int]*sync.Mutex{}, map[string]chan string{}
+	}
+	one := t.one[w.Pid]
+	if one == nil {
+		one = new(sync.Mutex)
+		t.one[w.Pid] = one
+	}
 	t.mu.Unlock()
-	if err := t.press(w, []Key{{Code: pipeKeys[kind]}}); err != nil {
+	one.Lock()
+	defer one.Unlock()
+	came := make([]chan string, len(kinds))
+	var keys []Key
+	t.mu.Lock()
+	for i, k := range kinds {
+		came[i] = make(chan string, 1)
+		t.want[fmt.Sprintf("%d %s", w.Pid, k)] = came[i]
+		keys = append(keys, Key{Code: pipeKeys[k]})
+	}
+	t.mu.Unlock()
+	defer func() {
+		t.mu.Lock()
+		for _, k := range kinds {
+			delete(t.want, fmt.Sprintf("%d %s", w.Pid, k))
+		}
+		t.mu.Unlock()
+	}()
+	if err := t.press(w, keys); err != nil {
 		return "", err
 	}
-	select {
-	case s := <-came:
+	end := func(s string) (string, error) {
 		if s = strings.TrimRight(s, "\n"); s != "" {
 			s += "\n"
 		}
 		return s, nil
-	case <-time.After(wait):
+	}
+	late := time.After(wait)
+	if len(kinds) == 1 {
+		select {
+		case s := <-came[0]:
+			return end(s)
+		case <-late:
+			return "", errSilent
+		}
+	}
+	select {
+	case s := <-came[0]:
+		return end(s)
+	case s := <-came[1]:
+		// each comes by a process of its own, and the long one may be overtaken
+		select {
+		case s := <-came[0]:
+			return end(s)
+		case <-time.After(150 * time.Millisecond):
+			return end(s)
+		}
+	case <-late:
 		return "", errSilent
 	}
 }
@@ -114,11 +157,9 @@ func (t *terminals) ask(w Win, kind string, wait time.Duration) (string, error) 
 // text is all there is, or what shows while a program has the whole window to
 // itself (vim): foot doesn't answer for the rest then.
 func (t *terminals) text(w Win) (string, error) {
-	s, err := t.ask(w, "text", time.Second)
+	s, err := t.ask(w, 3*time.Second, "text", "view")
 	if err == errSilent {
-		if s, err = t.ask(w, "view", 2*time.Second); err == errSilent {
-			err = errNoText
-		}
+		err = errNoText
 	}
 	return s, err
 }
@@ -195,13 +236,16 @@ func (t *terminals) command(w Win) (string, error) {
 			return "", err
 		}
 		c.Output = wmsrv.LastOutput(s, c.Cmd, "", done)
+		if !done && c.Output == "" && !strings.Contains(s, c.Cmd[strings.LastIndexByte(c.Cmd, '\n')+1:]) {
+			c.Output = s // it has cleared the window, or has all of it, as top
+		}
 	default:
 		// The shell was perhaps faster than foot, which takes what is printed
 		// and our key in any order; but by a second key it has it all.
 		if time.Since(at) < 300*time.Millisecond {
-			t.ask(w, "view", time.Second)
+			t.ask(w, time.Second, "view")
 		}
-		if c.Output, err = t.ask(w, "output", time.Second); err == errSilent || err == nil && c.Output == "" {
+		if c.Output, err = t.ask(w, time.Second, "output"); err == errSilent || err == nil && c.Output == "" {
 			// No marks, or nothing between them. foot 1.28 says that also of the
 			// command with which a window is full for the first time.
 			var s string

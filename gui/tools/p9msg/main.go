@@ -68,7 +68,12 @@ func main() {
 		}
 	}
 	usage.Parse(help)
-	if (*read+*follow+*list == "") == (flag.NArg() == 0) {
+	piped := false // the text to write is on standard input
+	flag.Visit(func(f *flag.Flag) { piped = piped || f.Name == "w" })
+	if fi, err := os.Stdin.Stat(); err != nil || fi.Mode()&(os.ModeNamedPipe|os.ModeSocket) == 0 && !fi.Mode().IsRegular() || flag.NArg() > 0 {
+		piped = false
+	}
+	if (*read+*follow+*list == "") == (flag.NArg() == 0) && !piped {
 		usage.Fail(help)
 	}
 	if flag.Arg(0) == "script" && *read+*follow+*list == "" && *write == "ctl" {
@@ -95,6 +100,13 @@ func main() {
 	}
 	if *read == "" && *follow == "" {
 		text := strings.Join(flag.Args(), " ")
+		if piped {
+			b, err := io.ReadAll(os.Stdin)
+			if err != nil {
+				log.Fatal(err)
+			}
+			text = string(b)
+		}
 		if *write == "ctl" && flag.Arg(0) == "key" {
 			text += "\n" // ctl takes one off, as echo's
 		}

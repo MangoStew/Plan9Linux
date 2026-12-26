@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Are the services well, as they run now?"""
+import json, os
+home, bad, run = os.path.expanduser('~/svc'), 0, {}
+for f in sorted(os.listdir(home)):
+    if f.endswith('.conf'):
+        n = f[:-5]
+        try: r = json.load(open(f'{home}/run/{n}')); os.kill(r['pid'], 0); run[n] = r['conf']
+        except (OSError, ValueError): run[n] = None
+for n, c in run.items():
+    ok = c and int(c['pool']) > 0 and all((run.get(k[:-5]) or {}).get('port') == v for k, v in c.items() if k.endswith('_port'))
+    print(f'{n}: {"healthy" if ok else "NOT healthy"}'); bad += not ok
+print('check: all healthy' if not bad else f'check: {bad} not healthy'); raise SystemExit(bool(bad))

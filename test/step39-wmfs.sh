@@ -29,7 +29,7 @@ if [ -z "${INSIDE:-}" ]; then
 		exit
 	fi
 	timeout 120 guix shell -C --expose=/dev/dri/renderD128 --expose=/sys --share="$T" --preserve='^(T|INSIDE)$' \
-		bash coreutils grep sed gawk procps font-dejavu mesa hyprland labwc grim wl-clipboard foot xterm file diffutils -- sh "$T/test.sh"
+		bash coreutils ncurses grep sed gawk procps font-dejavu mesa hyprland labwc grim wl-clipboard foot xterm file diffutils -- sh "$T/test.sh"
 	exit
 fi
 
@@ -210,6 +210,17 @@ check "return on an empty line"      'w win/$C/type "
 "; sleep 0.3; r win/$C/cmd | grep -q "\"prompt\":true,.*begun"'
 check "text while a pager runs"      'w win/$C/type "printf \"\\033[?1049hwhole\"; sleep 2; printf \"\\033[?1049l\"
 "; sleep 0.7; r win/$C/text | grep -qx whole; sleep 2; [ "$(run "echo clean")" = clean ]'
+check "text of a full screen: soon"  'w win/$C/type "printf \"\033[?1049hquick\"; sleep 3; printf \"\033[?1049l\"
+" && until_ "r win/$C/text | grep -q ^quick" && t0=$(date +%s%N) && r win/$C/text >/dev/null && r win/$C/text | grep -q quick && [ $((($(date +%s%N) - t0) / 1000000)) -lt 900 ]; s=$?; until_ "r win/$C/cmd | grep -q prompt.:true"; [ $s = 0 ]'
+check "run: clear, then output"      '[ "$(run "clear; echo anew")" = anew ]'
+check "cmd of what cleared, and runs" 'w win/$C/type "clear; echo going; sleep 2
+" && until_ "r win/$C/cmd | grep -q \"prompt.:false.*going.n\""; s=$?; until_ "r win/$C/cmd | grep -q prompt.:true"; [ $s = 0 ]'
+check "-w from a pipe"               'printf "echo by pipe\n" | p9msg -w win/$C/type && until_ "r win/$C/text | grep -qx \"by pipe\""'
+check "shot -s: waits till it rests" 'w win/$C/type "for i in 1 2 3 4 5 6 7 8; do seq \$RANDOM | tail -n 9; sleep 0.3; done; clear; echo rest
+" && sleep 0.2; t0=$(date +%s%N); p9msg shot -s -in $C s.jpg && [ $((($(date +%s%N) - t0) / 1000000)) -gt 2000 ] && r win/$C/text | grep -qx rest'
+check "shot -s: not for ever"        'w win/$C/type "while :; do seq \$RANDOM | tail -n 30; sleep 0.1; done
+"; p9msg shot -s -t 2 -in $C s.jpg 2>err && grep -q "still changing" err; s=$?; w win/$C/keys ctrl-c; until_ "r win/$C/cmd | grep -q prompt.:true"; [ $s = 0 ]'
+check "many reads at once"           'rm -f many.*; for i in $(seq 30); do { r win/$C/text && r windows && r win/$C/cmd; } >many.$i 2>&1 & k_="${k_-} $!"; done; wait $k_; ! grep -l "gone\|busy\|exist\|p9msg:" many.*'
 check "not current, not disturbed"   'w win/$A/ctl focus; [ "$(p9msg run -in $C "echo there" 2>oerr)" = there ] && [ "$(f $A focused)" = yes ] || { cat oerr; r win/$C/cmd; r win/$C/text | tail -5; false; }'
 head_ "a terminal without setup"     'no r win/$A/text && r error | grep -q "setup.sh"'
 

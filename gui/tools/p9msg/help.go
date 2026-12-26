@@ -64,11 +64,13 @@ After SECONDS, 10 if not given, print what the file has, and fail.
   p9msg wait win/14/label vim
   p9msg wait status '"layout":"master"'
 `,
-	"shoth": `usage: p9msg shot [-in N] [-r X0,Y0,X1,Y1] FILE.jpg | FILE.png
+	"shoth": `usage: p9msg shot [-in N] [-r X0,Y0,X1,Y1] [-s [-t SECONDS]] FILE.jpg | FILE.png
 
 Save a picture of the screen, or of less, which is quicker to send and to read.
   -in N            only window N, without its border, even if others cover it
   -r X0,Y0,X1,Y1   only that part of the screen, or of window N
+  -s               first wait until it no longer changes: a page that loads.
+                   A second at least, and at most 8, or -t SECONDS
 
   p9msg shot -in 14 a.jpg
   p9msg shot -r 0,0,1366,56 bar.png
@@ -145,7 +147,7 @@ settings, notify and session need p9session, which warren starts.
 `,
 	"-wh": `usage: p9msg -w FILE TEXT...
 
-Write to a file of p9wm's tree:
+Write to a file of p9wm's tree; without TEXT, what comes by a pipe:
   ctl                      what p9msg does without -w (p9msg -mh)
   snarf                    the snarf buffer
   kbdin                    type into the current window

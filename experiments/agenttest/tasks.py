@@ -77,19 +77,19 @@ class Desk(run.Desk):
     def text(s): return {i: s.msg('-r', f'win/{i}/text') for i in s.ids()}
 
 
-def agent(d, out, name, task, system):
+def agent(d, out, name, task, system, budget=1):
     t0 = time.time()
     p = subprocess.Popen(['p9', 'rfork', 'sh', '-c', AGENT, 'sh', d.T, run.CLAUDE, '-p', task, '--model', run.MODEL, '--tools', 'Bash,Read,Edit,Write',
                           '--allowedTools', 'Bash', 'Read', 'Edit', 'Write', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence',
-                          '--disable-slash-commands', '--system-prompt', system, '--output-format', 'stream-json', '--verbose', '--max-budget-usd', '1'],
+                          '--disable-slash-commands', '--system-prompt', system, '--output-format', 'stream-json', '--verbose', '--max-budget-usd', str(budget)],
                          env=d.env, stdout=subprocess.PIPE, stderr=d.log, stdin=subprocess.DEVNULL, cwd='/', start_new_session=True)
     late = threading.Timer(run.LIMIT, os.killpg, (p.pid, signal.SIGKILL)); late.start()
     res, calls = {}, 0
     with open(f'{out}/{name}.trace', 'wb') as tr:
         for l in p.stdout:
-            tr.write(l)
             j = json.loads(l) if l.startswith(b'{') else {}
-            c = (j.get('message') or {}).get('content')
+            tr.write(json.dumps(dict(j, t=round(time.time() - t0, 1))).encode() + b'\n' if j else l)
+            c = j['message'].get('content') if isinstance(j.get('message'), dict) else None
             calls += sum(b.get('type') == 'tool_use' for b in c if isinstance(b, dict)) if isinstance(c, list) else 0
             if j.get('type') == 'result':
                 res = j

@@ -1,0 +1,571 @@
+#!/usr/bin/env bash
+# batch <<'EOF': do a list of things, one a line, in order, and check them: terminals, windows, browser pages, clipboard, pictures; batch -h
+set -u; shopt -s extglob
+# plain COMMAND -> $p: it in a bash without aliases (ls is eza there), which waits for no keys
+plain() { local q=\'; p="bash -c '${1//$q/$q\\$q$q}' </dev/null"; }
+usage() { cat <<'U'
+p9msg script batch <<'EOF'      each line is taken as it stands: no quoting; $ and " are safe
+open NAME WS CELL COMMAND       a new terminal; COMMAND typed there (none: only the terminal)
+put WIN WS CELL                 move a window there
+tile WS WIN...                  to workspace WS, as tiles
+columns WS WIN...               the same, side by side in that order, all of one width
+type WIN TEXT                   and Return, whatever has the focus
+keys WIN KEY...                 ctrl-c tab f5 a
+restart WIN [COMMAND]           ctrl-c, then the same command again, or COMMAND
+wait [90s] WIN [REGEXP]         until its command ended, or a line since it began matches; without a
+                                time it gives up when nothing new comes for 6 s, or after 8 (REGEXP) to 20 s
+sh COMMAND                      on the desktop's machine, in a terminal that is closed again
+shot WIN FILE                   a picture of it alone, on your side (.jpg .png)
+close WIN...
+clip TEXT                       the clipboard, exactly
+clipsh COMMAND                  the clipboard: what COMMAND puts out on the desktop's machine
+show WS                         the workspace on the screen
+  windows that aren't terminals; before each next step it waits till the window rests:
+browse NAME WS CELL ADDRESS     a new browser window
+start NAME WS CELL COMMAND      any other program with a window of its own
+go WIN ADDRESS                  in a browser window
+page WIN [REGEXP]               the text of its page, or only the lines like it
+follow WIN TEXT                 the link or button with that text (the first that is one)
+fill WIN LABEL = TEXT           the field after the text LABEL
+find WIN TEXT                   select it; keys WIN tab goes on from there
+text WIN TEXT                   type without Return
+click WIN X Y [right]           also double; X Y as in its picture
+scroll WIN N                    N notches down, -N up
+wait [30s] WIN [REGEXP]         till it rests, and its title is like it
+EOF
+WIN: an id, a NAME opened here, or a whole title. WS: a workspace, or . for where it is / what shows.
+CELL: CxR:N is cell N, in reading order, of a grid of C columns and R rows over the usable
+screen: 2x1:1 the left half, 2x2:4 bottom right; or X,Y,W,H in pixels; or - for a tile.
+A line that begins with a blank goes on with the text of the one before, after a line break;
+sh, clipsh and open take <<'X' and lines up to X.
+It stops at the first line that fails (after a wait: only put tile columns show, and wait shot, go on). All of it is read, and refused if wrong, before any is done.
+U
+}
+[ $# -gt 0 ] && { usage; exit 2; }
+[ -t 0 ] && { usage; exit 2; }
+here=$(cd "$(dirname "$0")" && pwd)
+t=$(mktemp -d) || exit 1; trap 'rm -rf "$t"' EXIT
+declare -a L=() touched=(); declare -A name=() cell=() ws=() gone=()
+nl=$'\n'
+here_=
+while IFS= read -r l || [ -n "$l" ]; do
+	if [ -n "$here_" ]; then L[-1]+=$nl$l; [ "${l##*($'\t')}" != "$here_" ] || here_=; continue; fi
+	# <<'EOF' in a command: all lines up to EOF are its text
+	[[ $l =~ ^(sh|clipsh|open)\ .*[^\<]\<\<-?\ *[\'\"\\]?([A-Za-z_][A-Za-z0-9_]*) ]] && here_=${BASH_REMATCH[2]}
+	if [[ $l =~ ^[[:blank:]] && ${#L[@]} -gt 0 ]]; then L[-1]+=$nl${l:1}
+	elif [ -n "$l" ]; then L+=("$l"); fi
+done
+[ ${#L[@]} -gt 0 ] || { usage; exit 2; }
+[ -z "$here_" ] || { echo "batch: no line \"$here_\" ends the text of <<$here_; nothing was done (give the batch itself another word: <<'BATCH')" >&2; exit 2; }
+
+windows() { # fails, and prints nothing, if they can't be read
+	local o k; for k in 1 2 3; do o=$(p9msg -r windows 2>/dev/null) && { [ -z "$o" ] || printf '%s\n' "$o"; return 0; }; sleep 0.$k; done; return 1
+}
+ids() { windows | sed -n 's/^id=\([0-9]*\) .*/\1/p'; }
+line() { windows | grep "^id=$1 "; }
+get() { [[ $1 =~ (^|\ )$2=(\"(([^\"\\]|\\.)*)\"|[^ ]*) ]]; v=${BASH_REMATCH[2]:-}; v=${v#\"}; v=${v%\"}; v=${v//\\\"/\"}; }
+# NAMEs stay for the next batch: a line "NAME ID PID" each, the last one counts. The pid, as ids begin anew with the desktop.
+names=/tmp/look/names; mkdir -p "${names%/*}"
+keep() { local p; p=$(line "$2" | sed 's/.* pid=//'); [ -z "$p" ] || echo "$1 $2 $p" >>"$names"; }
+find_() { # WIN -> id; a NAME that is opened later in the list is -
+	id=
+	[ -n "${name[$1]:-}" ] && { id=${name[$1]}; return 0; }
+	[[ $1 =~ ^[0-9]+$ ]] && grep -q "^id=$1 " <<<"$W" && { id=$1; return 0; }
+	local m; m=$(grep -F " title=\"$1\" " <<<"$W" | sed 's/^id=\([0-9]*\) .*/\1/')
+	[ -n "$m" ] && [ "$m" = "${m%%$nl*}" ] && { id=$m; return 0; }
+	m=$(awk -v n="$1" '$1==n {x=$2 " " $3} END {print x}' "$names" 2>/dev/null)
+	[ -n "$m" ] && grep -q "^id=${m% *} .* pid=${m#* }\$" <<<"$W" && { id=${m% *}; return 0; }
+	why="no window, or more than one, is \"$1\"" lost=1
+	return 1
+}
+okcell() {
+	[[ $1 = - || $1 =~ ^-?[0-9]+,-?[0-9]+,[1-9][0-9]*,[1-9][0-9]*$ ]] && return 0
+	[[ $1 =~ ^([1-9][0-9]?)x([1-9][0-9]?):([1-9][0-9]*)$ ]] && [ "${BASH_REMATCH[3]}" -le $((BASH_REMATCH[1]*BASH_REMATCH[2])) ] && return 0
+	why="\"$1\" is no CELL: CxR:N (2x2:3), X,Y,W,H or -"; return 1
+}
+rect() { # CELL WS -> r="X Y W H", what it fills with its frame; the cells of a grid are all of one size
+	if [[ $1 =~ ^([0-9]+)x([0-9]+):([0-9]+)$ ]]; then
+		local C=${BASH_REMATCH[1]} R=${BASH_REMATCH[2]} n=$((BASH_REMATCH[3]-1)) X Y A B
+		usable "$2"; IFS=, read -r X Y A B <<<"$v"
+		r="$((X+n%C*(A/C))) $((Y+n/C*(B/R))) $((A/C)) $((B/R))"
+	else r=${1//,/ }; fi
+}
+# split "a b rest" as it stands
+word() { rest=${rest#"${rest%%[! ]*}"}; w=${rest%%[ $nl]*}; rest=${rest#"$w"}; [ "${rest:0:1}" = " " ] && rest=${rest:1}; [ -n "$w" ]; }
+W() { # a write that found no file did nothing: again; other faults are not repeated, it may have been typed
+	local k; [[ $1 != win/*/type && $1 != win/*/keys ]] || { k=${1#win/}; rm -f "$t/${k%/*}.cmd"; }
+	for k in 1 2 3 4; do
+		p9msg -w "$@" 2>"$t/e" >&2 && return; why=$(cat "$t/e")
+		[[ $why == *"does not exist"* ]] || return 1; sleep 0.$k
+	done; return 1
+}
+until_() { # SECONDS COMMAND...
+	local end=$((${EPOCHREALTIME/[.,]/}+$1*1000000)); shift
+	until "$@"; do [ ${EPOCHREALTIME/[.,]/} -lt $end ] || return 1; sleep 0.1; done
+}
+touch_() { local i; for i in ${touched[@]+"${touched[@]}"}; do [ "$i" = "$1" ] && return; done; touched+=("$1"); }
+
+# --- windows that aren't terminals: they take keys only with the focus, and tell what they do only by title and picture
+declare -A pend=() seen=() ttl=()
+declare -A term=()
+isterm() { [ -n "${term[$1]:-}" ] || { get "$(line $1)" app; [ "$v" = foot ] || [ -n "$(raw $1)" ] && term[$1]=yes || term[$1]=no; }; [ ${term[$1]} = yes ]; }
+title() { get "$(line $1)" title; }
+pic() { p=$(p9msg shot -in $1 ${2:+-r $2} "$t/p$1.png" >/dev/null 2>&1 && cksum <"$t/p$1.png"); p=${p%% *}; [ -n "$p" ]; }
+settle() { # ID QUIET MAX (ms): till for QUIET nothing new is seen (a caret may blink), or for longer only the page moves, not the browser's top: a video
+	local t0 tn top a tt n=0 old=" ${seen[$1]:-} " now_=; local -A s=(); get "$(line $1)" app; local br=; [[ $v =~ [Cc]hrom|[Ff]irefox|[Bb]rave|[Ee]dge|zen|[Vv]ivaldi|[Bb]rowser ]] && br=1
+	now; t0=$ms tn=$ms tt=$ms top=
+	while :; do
+		pic $1 || { isgone $1 && { why="window $1 is gone"; return 1; }; }
+		now; [ -n "${s[$p]:-}" ] || { s[$p]=1 tn=$ms n=$((n+1)); }; now_=$p
+		[ $((ms-tn)) -lt $2 ] || break
+		if [ -n "$br" ] && [ $((ms-t0)) -gt 700 ]; then
+			a=$(p9msg shot -in $1 -r 0,0,400,40 "$t/q$1.png" >/dev/null 2>&1; cksum <"$t/q$1.png"); now
+			[ "$a" = "$top" ] || { top=$a tt=$ms; }
+			[ $((ms-tt)) -lt $((900+$2)) ] || { [ $2 -lt 800 ] || echo "window $1: loaded; something in it goes on moving"; break; }
+		fi
+		[ $((ms-t0)) -lt $3 ] || { echo "window $1: STILL CHANGING after $(($3/1000)) s; if it loads: wait 30s $1"; break; }
+		sleep 0.04
+	done
+	# only what was there before: the act did nothing
+	same=; [ $n -gt 2 ] || { same=1; for a in "${!s[@]}"; do [[ $old == *" $a "* ]] || same=; done; }
+	seen[$1]="${!s[*]}"
+	sameti=1; title $1; [ "$v" = "${ttl[$1]:-}" ] || { sameti=; echo "window $1 is now \"$v\""; same=; ttl[$1]=$v; }
+	return 0
+}
+rested() { # [QUIET]: windows that were acted on
+	local id q; for id in "${!pend[@]}"; do [ -z "${gone[$id]:-}" ] || { unset "pend[$id]"; continue; }
+		q=${pend[$id]%% *} a_=${pend[$id]#* }; [ -z "${1:-}" ] || { [[ $1 = 350 && $a_ =~ ^(click|text|keys|fill|find|scroll)\  ]] && q=350 || q=600; }; unset "pend[$id]"
+		settle $id $q 8000 || return 1
+		if [ -n "$same" ]; then echo "NOTHING changed in window $id by: $a_"; elif [[ -n $sameti && $a_ =~ ^(go|follow)\  ]]; then echo "window $id after $a_: the title is the same as before"; fi; done; :
+}
+focus() { # ID, and what it looks like before
+	get "$(line $1)" focused; [ "$v" = yes ] || { W win/$1/ctl focus && until_ 2 focused $1 || { why="window $1 doesn't take the focus. $why"; return 1; }; sleep 0.1; }
+	[ -n "${seen[$1]:-}" ] || { title $1; ttl[$1]=$v; pic $1; seen[$1]=$p; }
+}
+focused() { get "$(line $1)" focused; [ "$v" = yes ]; }
+K() { W win/$id/keys "$@"; }
+copied() { # -> c, what is selected in window $id, or fails; the clipboard's text is put back
+	local was k m="none $$ $RANDOM"; was=$(p9msg -r clipboard 2>/dev/null; echo .); was=${was%.}
+	W clipboard "$m" && K ctrl-c || return 1; c=$m
+	for k in 1 2 3 4 5 6; do sleep 0.04; c=$(p9msg -r clipboard 2>/dev/null); [ "$c" = "$m" ] || break; done
+	W clipboard "$was"; [ "$c" != "$m" ] && [ -n "$c" ]
+}
+low() { c=${1//[$' \t\r\n\u00a0']/}; c=${c,,}; }
+find_text() { # TEXT [again]: by the browser's own search; it is selected then, and a link or button around it has the focus
+	K ctrl-f && sleep 0.1 || return 1
+	if [ -n "${2:-}" ]; then K return; else W win/$id/type "$1" || return 1; fi
+	[ ${#1} -gt 3 ] || { sleep 0.1; K return; } # the browser puts off a search for a few letters
+	sleep 0.25; K escape; sleep 0.05
+	copied || c=; local a b; low "$c"; b=$c; low "$1"; a=$c
+	[ "$b" = "$a" ] || { K ctrl-f && sleep 0.1 && K return && sleep 0.6 && K escape; sleep 0.05; copied || c=; low "$c"; b=$c; } # a big page takes longer
+	[ "$b" = "$a" ] || { why="\"$1\" isn't in the page's text in window $id (the search is for text as it stands there, not in pictures or empty fields): page $id shows it"; return 1; }
+}
+follow() { # TEXT: Return on each place where it is, till one is a link or button
+	local k first= t1 r; get "$(line $id)" w; r=$((v-18)); get "$(line $id)" h; r=0,0,$r,$v # but for the scroll bar, which fades
+	for k in 1 2 3 4 5 6; do
+		find_text "$1" ${first:+again} || return 1
+		p=; for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do a=$p; pic $id $r; [ "$p" != "$a" ] || break; sleep 0.1; done # the search bar is gone
+		[ "$p" != "$first" ] || break; first=${first:-$p}
+		title $id; t1=$v; a=$p; K return
+		for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.04; pic $id $r; title $id; [ "$p$v" = "$a$t1" ] || return 0; done
+	done; why="\"$1\" is in the page, but Return on it does nothing: it is no link or button; look at the picture and click"; return 1
+}
+page() { # [REGEXP]: the page's text
+	local x; K ctrl-a; copied; x=$c
+	# in a field it is only that: out of it, by a search
+	[[ $x == *$nl* ]] && [ -n "$x" ] || { for k in e a; do K ctrl-f; sleep 0.1; W win/$id/type $k; K return; sleep 0.25; K escape; sleep 0.05; done; K ctrl-a; copied && x=$c || x=; }
+	[ -n "$x" ] || { why="no text to be had from window $id: Read its picture"; return 1; }
+	c=$(grep -m1 -oE '[[:alnum:]]{2,}' <<<"$x" | head -1); K ctrl-f; sleep 0.1; W win/$id/type "${c:-e}"; sleep 0.15; K escape # else all stays selected
+	printf '%s\n' "$x" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep . | cut -c1-200 >"$t/pg"
+	title $id; echo "-- text of window $id, \"$v\"${1:+, lines like $1}:"
+	if [ -n "$1" ]; then grep -iP -C1 -- "$1" "$t/pg" >"$t/pg2" || { why="no line like it in the page's $(grep -c '' "$t/pg") lines: page $id shows all"; return 1; }; mv "$t/pg2" "$t/pg"; fi
+	head -c 5000 "$t/pg"; [ $(wc -c <"$t/pg") -le 5000 ] || echo "... $(wc -c <"$t/pg") bytes in all: page $id REGEXP shows only lines like it"
+}
+fill() { # LABEL TEXT: the field after LABEL
+	find_text "$1" && K tab && K ctrl-a && W win/$id/type "$2" || return 1
+	sleep 0.1; K ctrl-a; copied || c=; K end; local a=$c; [ "$a" = "$2" ] && { echo "field \"$1\" has: $2"; return 0; }
+	why="the field after \"$1\" has \"$a\", not \"$2\" (a password can't be read; is it another kind of field? look at the picture)"; return 1
+}
+addr() { u=$1; [[ $u =~ ^([a-z][a-z0-9+.-]*:|[/~]) ]] && ! [[ $u =~ ^(localhost|[^/]*\.[a-z]+):[0-9] ]] || { [[ $u =~ ^(localhost|127\.) ]] && u=http://$u || u=https://$u; }; }
+start() { # NAME WS CELL COMMAND: a program with a window of its own
+	local n=$1 w=$2 c=$3 b; b=$(printf %s "$4" | base64 -w0); old=$(ids)
+	W new "sh -c 'cd; eval \"\$(echo $b | base64 -d)\" >/tmp/start.log 2>&1 || echo \"ended with status \$?\" >>/tmp/start.log'" || return 1
+	until_ 3 newids 1 || for k in 17 0; do # what does it say?
+		plain 'tail -n 5 /tmp/start.log'; b=$(p9msg run "$p" 2>"$t/e"); a=$(sed -n 's|^\[window \([0-9]*\)\]$|\1|p' "$t/e"); [ -z "$a" ] || { W win/$a/ctl close; until_ 5 isgone $a; }
+		[ $k != 0 ] && [[ $b != *"ended with status"* ]] && until_ $k newids 1 && break
+		[[ $k != 0 && $b != *"ended with status"* ]] || { why="no window came. It said: ${b:-nothing}"; return 1; }; done
+	id=${new%%$nl*}; name[$n]=$id; keep "$n" $id; touch_ $id; echo "opened $n: window $id"
+	[ "$w" = . ] && [ "$c" = - ] || place $id "$w" "$c" || return 1
+	pend[$id]="800 start"
+}
+webact() { # what the line $l says, for the verbs of windows that aren't terminals
+	local v1=$verb c1; word; n=$w; c1=${rest%%$nl*}; find_ "$n" || return 1; touch_ $id
+	isterm $id && [[ $v1 != click && $v1 != double && $v1 != scroll && $v1 != text ]] && { why="window $id is a terminal; $v1 is for a browser"; return 1; }
+	focus $id || return 1; pend[$id]="800 $v1 $c1"
+	case $v1 in
+	go) addr "$rest"; if [[ $u == '~/'* ]]; then plain 'echo $HOME'; u=file://$(p9msg run "$p" 2>"$t/e")${u#?}; k=$(sed -n 's|^\[window \([0-9]*\)\]$|\1|p' "$t/e"); W win/$k/ctl close; until_ 5 isgone $k; focus $id || return 1; fi
+		K ctrl-l && W win/$id/type "$u" && K delete && K return;; # delete: what the browser adds by itself
+	find) find_text "$rest" && echo "found in window $id: $rest"; pend[$id]="350 find";;
+	follow) follow "$rest"; k=$?; seen[$id]=; return $k;;
+	fill) fill "${rest%% = *}" "${rest#* = }";;
+	page) unset "pend[$id]"; page "$rest";;
+	text) W win/$id/type "$rest";;
+	type) W win/$id/type "$rest" && K return;;
+	keys) K "$rest";;
+	click|double) W win/$id/ctl "$v1 $rest";;
+	scroll) get "$(line $id)" w; k=$((v/2)); get "$(line $id)" h; W win/$id/ctl "scroll $k $((v/2)) $rest";;
+	esac
+}
+# ---
+
+# all lines, before any is done
+W=$(windows) || { echo "batch: can't read the windows; nothing was done. Is the desktop there? p9msg -r host" >&2; exit 1; }
+bad=0 lost=
+no() { echo "batch: line \"${l%%$nl*}\": $why" >&2; bad=$((bad+1)); }
+secs() { [[ $w =~ ^[1-9][0-9]{0,3}s$ ]] && lim=${w%s} && word; }
+for l in "${L[@]}"; do
+	rest=$l; word; verb=$w why=
+	case $verb in
+	open|start|browse) { word && n=$w && word && word; } && [ $verb = open -o -n "$rest" ] || { why="$verb NAME WS CELL $([ $verb = browse ] && echo ADDRESS || echo COMMAND)"; no; continue; }
+		okcell "$w" || no
+		[[ $n =~ ^[0-9]+$ ]] && { why="a NAME can't be a number"; no; }
+		[ -n "${name[$n]:-}" ] && { why="$n is opened twice"; no; }; name[$n]=-;;
+	put) { word && n=$w && word && word; } || { why="put WIN WS CELL"; no; continue; }
+		okcell "$w" || no; find_ "$n" || no;;
+	tile|columns|close) [ $verb = close ] || { word || { why="$verb WS WIN..."; no; continue; }; }
+		word || { why="which windows?"; no; continue; }
+		while :; do find_ "$w" || no; word || break; done;;
+	type|keys|shot|text|go|find|follow|fill|click|double|scroll) { word && n=$w && [ -n "$rest" ]; } || { why="$verb needs WIN and more; batch -h"; no; continue; }
+		find_ "$n" || no
+		case $verb in
+		fill) [[ $rest == ?*" = "* ]] || { why="fill WIN LABEL = TEXT"; no; };;
+		click|double) [[ $rest =~ ^[0-9]+\ +[0-9]+(\ +(left|right|middle))?$ ]] || { why="$verb WIN X Y [right], pixels of the window's picture; by its text: follow WIN TEXT"; no; };;
+		scroll) [[ $rest =~ ^-?[0-9]+$ ]] || { why="scroll WIN N, notches down, or -N up"; no; };;
+		esac
+		[ $verb = shot ] && [[ ! $rest =~ \.(jpg|png)$ ]] && { why="FILE must end in .jpg or .png"; no; };;
+	restart|wait|page) word && { [ $verb = restart ] || secs || :; } && find_ "$w" || { why=${why:-"$verb which window?"}; no; };;
+	sh|clip|clipsh) [ -n "$rest" ] || { why="$verb what?"; no; };;
+	show) word || { why="show which workspace?"; no; };;
+	*) why="no such thing to do: open put tile columns type keys restart wait sh shot close clip clipsh show; browse start go page find follow fill text click double scroll. (More lines of text for sh: <<'X' ... X, or begin each with a blank)"; no; [ $bad -lt 4 ] || break;;
+	esac
+done
+[ -z "$lost" ] || echo "batch: a WIN is one of: $(sed -n 's/^id=\([0-9]*\) title="\([^"]*\)".*/\1 (\2)/p' <<<"$W" | paste -sd' ')" >&2
+[ $bad = 0 ] || { echo "batch: nothing was done; mend these lines and give all again" >&2; exit 2; }
+name=()
+
+said() { m=$(since $1 | grep -P -m1 -- "$2"); } # ID REGEXP: the first line like it, m, since its command began
+unjson() { u=${1//\\\\/$'\1'}; u=${u//\\\"/\"}; printf -v u %b "$u"; u=${u//$'\1'/\\}; }
+cmdin() { # JSON of win/N/cmd -> prompt (true, false, or empty) status cmd
+	prompt= status= cmd=
+	[[ $1 =~ ^\{\"prompt\":(true|false),\"status\":(-?[0-9]+),\"cmd\":\"(([^\"\\]|\\.)*)\" ]] || return 1
+	prompt=${BASH_REMATCH[1]} status=${BASH_REMATCH[2]}; unjson "${BASH_REMATCH[3]}"; cmd=$u
+}
+# reading cmd takes 1 s once a window at its prompt was resized: what has ended is read once, till something is typed there
+raw() { [ -s "$t/$1.cmd" ] && { cat "$t/$1.cmd"; return; }; local c; c=$(p9msg -r win/$1/cmd 2>/dev/null) || return; [[ $c != '{"prompt":true,'* ]] || { printf '%s\n' "$c" >"$t/$1.cmd$BASHPID" && mv "$t/$1.cmd$BASHPID" "$t/$1.cmd"; }; printf '%s\n' "$c"; }
+cmdof() { cmdin "$(raw $1)"; } # ID
+atprompt() { cmdof $1 && [ "$prompt" = true ]; }
+ready() { atprompt $1 && p9msg -r win/$1/text 2>/dev/null | grep -q '[^[:space:]]'; }
+newids() { new=$(comm -13 <(sort <<<"$old") <(ids | sort) | sort -n); [ "$(grep -c . <<<"$new")" -ge "$1" ]; }
+still() { # until its picture rests, or 3 s
+	local a b= k; for k in 1 2 3 4 5 6 7 8 9 10; do a=$(p9msg shot -in $1 "$t/st$1.png" >/dev/null 2>&1 && cksum <"$t/st$1.png"); [ $k -gt 1 ] && [ "$a" = "$b" ] && return; b=$a; sleep 0.25; done
+}
+showing() { [ -n "$(p9msg -r workspaces | grep "name=\"$1\" .*shown=yes")" ]; }
+isgone() { local o; o=$(windows) && ! grep -q "^id=$1 " <<<"$o"; }
+# place ID WS CELL
+place() {
+	local w=$2
+	if [ "$w" = . ]; then get "$(line $1)" workspace; w=$v; fi
+	get "$(line $1)" workspace; [ "$v" = "$w" ] || W win/$1/ctl "workspace $w" || return 1
+	if [ "$3" = - ]; then
+		get "$(line $1)" floating; [ "$v" = no ] || W win/$1/ctl tile || return 1
+	else rect "$3" "$w"; W win/$1/ctl "fit $r" || return 1; fi
+	ws[$1]=$w cell[$1]=$3; :
+}
+placed() { # ID: is it where it was put?
+	local l x y w h a b c d R fl; l=$(line $1); [ -n "$l" ] || { why="window $1 is gone"; return 1; }
+	get "$l" workspace; [ "$v" = "${ws[$1]}" ] || { why="window $1 is on workspace $v, not ${ws[$1]}"; return 1; }
+	get "$l" floating; fl=$v
+	if [ "${cell[$1]}" = - ]; then [ $fl = no ] || { why="window $1 floats, is no tile"; return 1; }; return 0; fi
+	rect "${cell[$1]}" "${ws[$1]}"; read -r X Y A B <<<"$r"
+	get "$l" x; x=$v; get "$l" y; y=$v; get "$l" w; w=$v; get "$l" h; h=$v; get "$l" frame; IFS=, read -r a b c d <<<"$v"
+	R="$((x-a)) $((y-b)) $((w+a+c)) $((h+b+d))"
+	set -- $1 $R; [ $(($2-X)) = 0 ] && [ $(($3-Y)) = 0 ] && [ $(($4-A)) = 0 ] && [ $(($5-B)) = 0 ] || { why="window $1 fills $R, not $r$([ $4 -le $A ] && [ $5 -le $B ] || echo " (perhaps it can't be so small: give it a larger cell)")"; return 1; }
+}
+
+hypr() { # LUA: a Hyprland dispatch, without a terminal
+	local s=${1//'"'/'\"'}
+	W new "sh -c 'hyprctl dispatch \"$s\"'"
+}
+tiles() { # WS: its tiles, from the left: "x y w h id pid", one a line
+	local l o; o=$(windows) || return 1
+	grep " workspace=\"$1\" .*floating=no" <<<"$o" | grep ' hidden=no ' | while IFS= read -r l; do
+		get "$l" x; o=$v; for k in y w h id pid; do get "$l" $k; o+=" $v"; done; echo "$o"; done | sort -n
+}
+columns() { # WS IDS...: its tiles side by side in that order, of one width
+	local w=$1 k n=$(($#-1)) was a b sum d L R g; shift; local -a I=("$@") X=() Y=() A=() H=()
+	T=$(tiles "$w") || { why="can't read the windows"; return 1; }
+	[ "$(cut -d' ' -f5 <<<"$T" | sort)" = "$(printf '%s\n' "$@" | sort)" ] || { why="workspace $w has other tiles too: $(cut -d' ' -f5 <<<"$T" | paste -sd' '); name all, or put the others elsewhere"; return 1; }
+	was=$(p9msg -r workspaces | grep 'shown=yes' | head -1); get "$was" name; was=$v
+	W workspaces "$w" && until_ 3 showing "$w" || return 1
+	# taken out and put in again, each splits the room of the one before it
+	for a in "$@"; do W win/$a/ctl float || return 1; done
+	b=; for a in "$@"; do
+		[ -z "$b" ] || { W win/$b/ctl focus && sleep 0.15; }; W win/$a/ctl tile || return 1
+		until_ 2 tiled $a; sleep 0.1; b=$a; done
+	geo || return 1
+	L=${X[0]} R=0; for ((k=0; k<n; k++)); do a=$((X[k]+A[k])); [ $a -le $R ] || R=$a; done
+	g=0; [ $n -lt 2 ] || g=$((X[1]-X[0]-A[0])); sum=$((R-L-(n-1)*g))
+	for ((k=0; k<n-1; k++)); do
+		# above one another still, though there is room: split them the other way
+		if [ ${X[k]} = ${X[k+1]} ]; then W win/${I[k]}/ctl focus && sleep 0.15 && hypr 'hl.dsp.layout("togglesplit")' || return 1; until_ 1 geo_ || break; fi
+		for a in 1 2 3; do
+			d=$((sum/n-A[k])); [ ${d#-} -gt 6 ] || break
+			get "$(line ${I[k]})" pid; hypr "hl.dsp.window.resize({x=$d,y=0,relative=true,window=\"pid:$v\"})" || return 1; until_ 1 geo_
+		done
+	done
+	[ "$was" = "$w" ] || W workspaces "$was"
+	for ((k=0; k<n; k++)); do
+		d=$((sum/n-A[k])); [ ${d#-} -le 12 ] && [ "${Y[k]} ${H[k]}" = "${Y[0]} ${H[0]}" ] && { [ $k = 0 ] || [ ${X[k]} -gt ${X[k-1]} ]; } || {
+		why="the desktop didn't make equal columns of them (it stacks tiles where they get narrow): they are tiles there, as below. Equal ones can only float: put WIN $w ${n}x1:1 ..."; return 1; }; done
+	echo "columns on workspace $w, tiles of one width (to a few pixels), from the left: $*"
+}
+tiled() { get "$(line $1)" floating; [ "$v" = no ]; }
+geo() { # the places of the windows I, in X Y A H
+	local o l k; o=$(windows) || return 1
+	for k in ${!I[@]}; do l=$(grep "^id=${I[k]} " <<<"$o") || { why="window ${I[k]} is gone"; return 1; }
+		get "$l" x; X[k]=$v; get "$l" y; Y[k]=$v; get "$l" w; A[k]=$v; get "$l" h; H[k]=$v; done
+}
+geo_() { # changed, and at rest again
+	local o="${X[*]} ${A[*]}" q k; geo && [ "$o" != "${X[*]} ${A[*]}" ] || return 1
+	for k in 1 2 3 4 5 6 7 8; do q="${X[*]} ${A[*]}"; sleep 0.1; geo; [ "$q" = "${X[*]} ${A[*]}" ] && return; done
+}
+opens() { # all lines of $G: their terminals at once
+	local n=${#G[@]} i=0 g id p ok=0; local -a I
+	old=$(ids)
+	for g in "${G[@]}"; do W ctl 'do terminal' || return 1; done
+	until_ 30 newids $n || { why="only $(grep -c . <<<"$new") of $n terminals came in 30 s: $(paste -sd' ' <<<"$new")"; return 1; }
+	I=($new); [ ${#I[@]} = $n ] || { why="${#I[@]} windows came, not $n: $(paste -sd' ' <<<"$new"); which are ours? Nothing typed"; return 1; }
+	for g in "${G[@]}"; do
+		rest=$g; word; word; p=$w; id=${I[i++]}; name[$p]=$id; keep "$p" $id; touch_ $id; word; g=$w; word
+		[ "$g" = . ] && [ "$w" = - ] || place $id "$g" "$w" || return 1
+	done
+	for id in "${I[@]}"; do until_ 30 ready $id || { why="no prompt in window $id after 30 s"; return 1; }; done
+	i=0
+	for g in "${G[@]}"; do
+		rest=$g; word; word; p=$w; word; word; id=${I[i++]}
+		rm -f "$t/$id.cmd"; [ -n "$rest" ] && { p9msg run -b -in $id "$rest" >"$t/o$id" 2>&1; echo $? >"$t/r$id"; } &
+
+	done; wait
+	i=0
+	for g in "${G[@]}"; do
+		rest=$g; word; word; p=$w; word; word; id=${I[i++]}; echo "opened $p: window $id"
+		[ -n "$rest" ] || continue
+		# it must have been typed as given: the shell says what it ran
+		cmdof $id; [ "$cmd" = "$rest" ] || { why="window $id ($p) ran \"$cmd\", not the command given: $(tail -2 "$t/o$id")"; ok=1; }
+		if [ "$prompt" = true ] && [ "$status" != 0 ]; then warn+="$p (window $id) ended with exit status $status. "; fi
+	done
+	return $ok
+}
+shots() {
+	local g f i; local -a I=() F=()
+	for g in "${G[@]}"; do
+		rest=$g; word; word; find_ "$w" || return 1; f=$rest; case $f in '~/'*) f=$HOME/${f#??};; esac
+		mkdir -p "$(dirname "$f")" && rm -f "$f" || { why="can't write $f"; return 1; }; I+=($id) F+=("$f")
+	done
+	for i in "${!I[@]}"; do p9msg shot -in ${I[i]} "${F[i]}" >"$t/s$i" 2>&1 || rm -f "${F[i]}" & done; wait
+	for i in "${!I[@]}"; do
+		[ -s "${F[i]}" ] || { why="no picture of window ${I[i]}: $(cat "$t/s$i")"; return 1; }
+		echo "picture ${F[i]}: window ${I[i]}, $(wc -c <"${F[i]}") bytes"
+	done
+}
+shells() {
+	local n= g rc=0 r; gi=0
+	for g in "${G[@]}"; do
+		rest=$g; word; gi=$((gi+1))
+		echo "\$ ${rest%%$nl*}"
+		plain "$rest"; p9msg run ${n:+-in $n} -t 120 "$p" >"$t/o" 2>"$t/e"; r=$?
+		[ -n "$n" ] || n=$(sed -n 's|^\[window \([0-9]*\)\]$|\1|p' "$t/e" | head -1)
+		sed '$a\' "$t/o"; grep -v '^\[window [0-9]*\]$' "$t/e"
+		[ $r = 124 ] && { why="still running after 120 s, in window $n"; return 1; }
+		[ $r = 0 ] || { why="exit status $r"; rc=1; break; }
+	done
+	[ -z "$n" ] || { W win/$n/ctl close && until_ 5 isgone $n && gone[$n]=1; }; [ $rc = 0 ] || why="exit status $r"
+	return $rc
+}
+one() { # the line $l
+	local n c f lim=
+	rest=$l; word
+	case $w in
+	put) word; n=$w; word; c=$w; word; find_ "$n" || return 1; place $id "$c" "$w";;
+	tile|columns) k=$w; word; c=$w; ids=; while word; do find_ "$w" && place $id "$c" - || return 1; ids+=" $id"; done
+		[ $k = tile ] || { sleep 0.3; columns "$c" $ids; };;
+	type|keys) c=$rest; word; find_ "$w" || return 1; touch_ $id
+		isterm $id || { rest=$c; webact; return; }
+		typed+=" $id" typedin[$id]=1; [ $verb = type ] && W win/$id/type "$rest$nl" || W win/$id/keys "$rest";;
+	go|find|follow|fill|page|text|click|double|scroll) webact;;
+	start|browse) word; n=$w; word; k=$w; word; c=$rest
+		[ $verb = start ] || { addr "$c"; [[ $u != '~'* ]] || u=file://\$HOME${u#?}; u=${u//\"/%22}; u=${u//\`/%60}; [[ $u == *'$HOME'* ]] || u=${u//\$/%24}; c="omarchy-launch-browser --new-window \"$u\""; }
+		start "$n" "$k" "$w" "$c";;
+	restart) word; find_ "$w" || return 1; touch_ $id; typedin[$id]=
+		cmdof $id || { why="window $id has no shell that tells its command"; return 1; }
+		c=${rest:-$cmd}; [ -n "$c" ] || { why="nothing was run in window $id"; return 1; }
+		if [ "$prompt" = false ]; then
+			W win/$id/keys ctrl-c || return 1
+			until_ 6 atprompt $id || { why="ctrl-c didn't end \"$cmd\" in window $id in 6 s"; return 1; }
+		fi
+		rm -f "$t/$id.cmd"; p9msg run -b -in $id "$c" >"$t/o" 2>&1; sleep 0.3; rm -f "$t/$id.cmd"; cmdof $id
+		[ "$cmd" = "$c" ] || { why="window $id ran \"$cmd\", not \"$c\""; return 1; }
+		if [ "$prompt" = true ]; then
+			[ "$status" = 0 ] || { why="\"$c\" in window $id ended at once, status $status"; return 1; }
+			echo "ran again in window $id, ended with status 0: $c"; return 0; fi
+		echo "restarted in window $id, runs: $c";;
+
+	close) c=; while word; do find_ "$w" && W win/$id/ctl close || return 1; c+=" $id"; done
+		for id in $c; do until_ 5 isgone $id || { why="window $id is still there; it may ask something"; return 1; }; gone[$id]=1; done
+		echo "closed$c";;
+	clip) clip_ "$rest";;
+	clipsh) plain "$rest"; p9msg run -t 60 "$p" >"$t/o" 2>"$t/e"; c=$?; n=$(sed -n 's|^\[window \([0-9]*\)\]$|\1|p' "$t/e" | head -1)
+		[ $c = 124 ] && { why="still running after 60 s, in window $n"; return 1; }
+		[ -z "$n" ] || { W win/$n/ctl close && until_ 5 isgone $n && gone[$n]=1; }
+		f=$(cat "$t/o"); [ $c = 0 ] && [ -n "$f" ] || { why="exit status $c, output \"$f\" $(grep -v '^\[window' "$t/e"); the clipboard is as it was"; return 1; }
+		clip_ "$f";;
+	show) word; W workspaces "$w" && until_ 3 showing "$w" || { why="workspace $w doesn't show. $why"; return 1; }; shown=$w;;
+	esac
+}
+
+usable() { # WS -> v="X,Y,W,H" of its screen
+	local s u; s=$(p9msg -r workspaces | grep "name=\"$1\" "); get "$s" screen; s=$v
+	u=$(p9msg -r screens | grep "name=${s:-.*} " | head -1); [ -n "$u" ] || u=$(p9msg -r screens | grep focused=yes)
+	get "$u" usable
+}
+since() { # ID: what its last command has put out, or, without a shell, all its text
+	local c o; c=$(raw $1)
+	cmdin "$c" && [ -n "$cmd" ] || { p9msg -r win/$1/text 2>/dev/null; return; }
+	[[ $c =~ \"output\":\"(([^\"\\]|\\.)+)\" ]] && { unjson "${BASH_REMATCH[1]}"; printf '%s\n' "$u"; }
+	# "output" is empty after clear, and while top and the like run: the text below the command, or all if that is cleared away
+	p9msg -r win/$1/text 2>/dev/null | C=${cmd%%$nl*} awk 'BEGIN { c=ENVIRON["C"]; n=length(c) }
+		{ k=length($0)-n; if (k>0 && k<200 && substr($0,k+1)==c) m=0; else a[++m]=$0 } END { for(i=1;i<=m;i++) print a[i] }'
+}
+now() { ms=$((${EPOCHREALTIME/[.,]/}/1000)); }
+secs() { [[ $w =~ ^[1-9][0-9]{0,3}s$ ]] && lim=${w%s} && word; } # an optional time before WIN
+near() { # ID REGEXP: why did it not match?
+	local l; l=$(since $1 | grep -iP -m1 -- "$2") || l=$(since $1 | grep -iF -m1 -- "$2") || l=$(p9msg -r win/$1/text 2>/dev/null | grep -P -m1 -- "$2" | sed 's/^/before that command: /')
+	[ -z "$l" ] || why+="; nearly: \"$l\""
+}
+waits() { # all lines of $G, at once
+	local g i=0 n rc=0; for g in "${G[@]}"; do i=$((i+1))
+		rest=$g; word; word; lim=; secs; find_ "$w" || return 1; touch_ $id
+		# what ends with a status that isn't 0 comes back by a file
+		( warn= why=; wait_ $id "$lim" "$rest"; echo $? >"$t/wr$i"; printf %s "$why" >"$t/ww$i"; printf %s "$warn" >"$t/wn$i"
+			declare -p seen ttl 2>/dev/null | sed 's/^declare -A/declare -gA/' >"$t/wd$i" ) >"$t/wo$i" 2>&1 &
+		# windows with pictures are waited for by themselves: what is seen there is kept
+		isterm $id || { wait $!; . "$t/wd$i"; unset "pend[$id]"; }
+	done; wait
+	for ((n=1; n<=i; n++)); do cat "$t/wo$n"; a=$(cat "$t/wn$n"); [[ $warn == *"$a"* ]] || warn+=$a
+		[ "$(cat "$t/wr$n")" = 0 ] || { rc=1; failed+="${failed:+; }\"${G[n-1]%%$nl*}\": $(cat "$t/ww$n")"; }; done
+	return $rc
+}
+waitwin() { # ID SECONDS REGEXP: a window that isn't a terminal: till its title is like it, and it rests
+	local m=$(((${2:-10})*1000)) t0; now; t0=$ms
+	[ -z "$3" ] || until title $1; grep -qP -- "$3" <<<"$v"; do now; [ $((ms-t0)) -lt $m ] || { why="its title is \"$v\" after $((m/1000)) s (only the title can be waited for there; page $1 shows its text)"; return 1; }; sleep 0.1; done
+	settle $1 800 $m
+}
+wait_() { # ID SECONDS(or empty) REGEXP(or empty)
+	local id=$1 re=$3 t0 t1 a b= quiet; now; t0=$ms t1=$ms
+	isterm $id || { waitwin "$@"; return; }
+	if [ -n "$re" ]; then
+		grep -qP -- "$re" <<<x 2>"$t/e"; [ $? -lt 2 ] || { why="no REGEXP: $(cat "$t/e")"; return 1; }
+	fi
+	while :; do
+		if [ -n "$re" ]; then
+			said $id "$re" && { echo "window $id says: $m"; return; }
+			cmdof $id
+			[ "$prompt" = true ] && { said $id "$re" && continue; why="no line like it, and nothing runs there any more, status $status: $cmd"; near $id "$re"; return 1; }
+		else
+			atprompt $id && { [ "$status" = 0 ] || [[ $warn == *"window $id"* ]] || warn+="window $id ended with exit status $status. "; echo "window $id: ended, status $status: $(short "$cmd")"; return; }
+		fi
+		a=$(p9msg -r win/$id/text 2>/dev/null) || { why="window $id is gone"; return 1; }
+		now; [ "$a" = "$b" ] || t1=$ms; b=$a; quiet=$((ms-t1))
+		if [ -z "$re$2" ] && [ -n "${typedin[$id]:-}" ] && [ $quiet -ge 1500 ]; then
+			echo "window $id: took what was typed; its program goes on running (waits, or never ends); its last line: \"$(grep '[^[:space:]]' <<<"$a" | tail -1)\""; return
+		fi
+		if [ -n "$2" ]; then [ $((ms-t0)) -lt $(($2*1000)) ] || { why="not in $2 s"; break; }
+		elif [ $quiet -ge 6000 ]; then why="nothing new came in it for 6 s"; break
+		elif [ $((ms-t0)) -ge $([ -n "$re" ] && echo 8000 || echo 20000) ]; then why="not in $(((ms-t0)/1000)) s, though it puts out more and more"; break; fi
+		sleep 0.15
+	done
+	if [ -n "$re" ]; then why="no line like it: $why; still running: $(short "$cmd")"; near $id "$re"
+	else why="hasn't ended: $why; still running: $(short "$cmd")"; fi
+	why+=". If it needs longer: wait 90s $id${re:+ $re}"
+	return 1
+}
+short() { local s=${1%%$nl*}; [ ${#s} -le 90 ] && echo "$s" || echo "${s:0:87}..."; }
+outer() { # LINE of windows -> x y w h, with the frame
+	local a b c d; get "$1" frame; IFS=, read -r a b c d <<<"$v"
+	get "$1" x; x=$((v-a)); get "$1" y; y=$((v-b)); get "$1" w; w=$((v+a+c)); get "$1" h; h=$((v+b+d))
+}
+layout() { # WS: every window there, from the top left, by what it fills; what is left free or covered
+	local l o x y w h X Y A B i j n=0 sum=0 ov= out= fl same; local -a P=() I=(); o=$(windows) || { echo "workspace $1: can't read the windows"; return 1; }
+	usable "$1"; IFS=, read -r X Y A B <<<"$v"
+	while IFS= read -r l; do
+		get "$l" workspace; [ "$v" = "$1" ] || continue; get "$l" hidden; [ "$v" = no ] || continue
+		outer "$l"; get "$l" id; i=$v; get "$l" floating; [ $v = yes ] && fl= || fl=" tile"
+		P+=("$y $x $w $h $i$fl"); done <<<"$o"
+	[ ${#P[@]} -gt 0 ] || { echo "workspace $1: no windows"; return; }
+	mapfile -t P < <(printf '%s\n' "${P[@]}" | sort -n -k1,1 -k2,2)
+	same=1; for i in "${!P[@]}"; do read -r y x w h l <<<"${P[i]}"; out+="  $l: $x,$y ${w}x$h"; sum=$((sum+w*h))
+		[ "$w $h" = "$(cut -d' ' -f3,4 <<<"${P[0]}")" ] || same=
+		{ [ $x -ge $X ] && [ $y -ge $Y ] && [ $((x+w)) -le $((X+A)) ] && [ $((y+h)) -le $((Y+B)) ]; } || ov+=" $l is partly outside;"
+		for ((j=0; j<i; j++)); do set -- "$1" ${P[j]}; [ $x -lt $(($3+$4)) ] && [ $3 -lt $((x+w)) ] && [ $y -lt $(($2+$5)) ] && [ $2 -lt $((y+h)) ] && ov+=" $l and $6 overlap;"; done
+	done
+	echo "workspace $1, window: X,Y WxH with title bar and border:$out"
+	if [ -n "$ov" ]; then echo "  BUT:$ov"; else
+		echo "  none overlaps;${same:+ all of one size;} they fill $((sum*100/(A*B)))% of the usable $X,$Y ${A}x$B$([[ $out == *tile* ]] && echo ' (tiles have gaps)' || { [ $n -gt 0 ] && [ $n -le $((3*(A+B))) ] && echo ', all but a rest under 3 pixels wide, from equal sizes'; })"; fi
+}
+clip_() {
+	W clipboard "$1" && [ "$(p9msg -r clipboard; echo .)" = "$1." ] || { why="the clipboard has something else. $why"; return 1; }
+	echo "clipboard: $1"
+}
+first=$(ids); i=0 gi=0 failed= warn= typed= shown= skipped= same= sameti= a_=; declare -a todo=(); declare -A typedin=()
+while [ $i -lt ${#L[@]} ]; do
+	l=${L[i]}; verb=${l%% *} why=
+	if [ -n "$failed" ]; then # after a wait that failed: only what can't depend on it
+		case $verb in put|tile|columns|show) ;; wait|shot) [ -z "$skipped" ] || { todo+=("$l"); i=$((i+1)); continue; };;
+		*) skipped=1; todo+=("$l"); i=$((i+1)); continue;; esac
+	fi
+	# what was typed has its effect before anything else is done
+	[[ -n $typed && $verb != type && $verb != put && $verb != tile ]] && { for id in $typed; do still $id & done; wait; typed=; }
+	if [ ${#pend[@]} -gt 0 ]; then
+		case $verb in text|type|keys|clip|wait|fill|find|follow|go) rested 350;; page|shot) rested;; *) rested 600;; esac || { failed=$why; break; }
+	fi
+	W=$(windows)
+	if [[ $verb = open || $verb = sh || $verb = shot || $verb = wait ]]; then
+		G=(); while [ $i -lt ${#L[@]} ] && [ "${L[i]%% *}" = $verb ]; do G+=("${L[i]}"); i=$((i+1)); done
+		[ $verb != wait ] || { waits; continue; }
+		case $verb in open) opens;; sh) shells;; *) shots;; esac || {
+			[ -z "$failed" ] || { failed+="; $verb: $why"; todo+=("${G[@]}"); continue; }
+			failed="$verb: $why"; [ $verb = sh ] && i=$((i-${#G[@]}+gi)); break; }
+	else
+		i=$((i+1))
+		one || { failed+="${failed:+; }\"${l%%$nl*}\": $why"; [ ${#todo[@]} = 0 ] || todo+=("$l"); break; }
+	fi
+done
+todo+=("${L[@]:$i}")
+for id in $typed; do still $id & done; wait
+rested || failed+="${failed:+; }$why"
+# the places last: windows can move one another
+for id in "${!cell[@]}"; do [ -n "${gone[$id]:-}" ] || until_ 2 placed $id || warn+="$why. "; done
+[ -n "$shown" ] && { showing "$shown" || W workspaces "$shown"; until_ 3 showing "$shown" || warn+="workspace $shown doesn't show. "; }
+old=$first; newids 1; for id in $new; do touch_ $id; done	# also what our commands opened
+s=; for id in ${touched[@]+"${touched[@]}"}; do [ -n "${gone[$id]:-}" ] || s+=" $id"; done
+[ -z "$s" ] || LOOK_CMDS=$t "$here/look" -c 100 -n 7 -w "${s# }" || warn+="look failed: see for yourself. "
+for w in $(printf '%s\n' $shown "${ws[@]}" | sort -u); do layout "$w"; done
+[ -z "$shown" ] || echo "the screen shows workspace $shown"
+if [ -n "$failed" ]; then
+	echo "batch: FAILED: $failed"
+	[ ${#todo[@]} = 0 ] && echo "All other lines are done${warn:+, BUT: $warn}." || {
+		echo "Done: the lines not named here. NOT done$([ ${#name[@]} = 0 ] || echo " (next time by name or number:$(for k in "${!name[@]}"; do echo -n " $k is ${name[$k]}"; done))"):"; for l in "${todo[@]}"; do [[ $l == *'<<'* ]] || l=${l//$nl/$nl }; printf '%s\n' "$l"; done; [ -z "$warn" ] || echo "Also: $warn"; }
+	exit 1
+fi
+[ -n "$warn" ] && { echo "batch: all lines done, BUT: $warn"; exit 1; }
+echo "batch: all done and checked"

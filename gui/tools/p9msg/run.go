@@ -193,7 +193,9 @@ func wait(w *wmsrv.WM, args []string) {
 
 func shot(w *wmsrv.WM, args []string) {
 	var id, part string
-	_, args = taskFlags("shot", 0, args, 1, func(fs *flag.FlagSet) {
+	still := false
+	limit, args := taskFlags("shot", 8, args, 1, func(fs *flag.FlagSet) {
+		fs.BoolVar(&still, "s", false, "")
 		fs.StringVar(&id, "in", "", "")
 		fs.StringVar(&part, "r", "", "")
 	})
@@ -209,6 +211,9 @@ func shot(w *wmsrv.WM, args []string) {
 	if id != "" {
 		name = "win/" + id + "/window"
 	}
+	if still {
+		settled(limit, func() (string, error) { return w.Read(name + ".jpg") })
+	}
 	s, err := w.Read(name + kind)
 	if err == nil && part != "" {
 		s, err = crop(s, part)
@@ -219,6 +224,55 @@ func shot(w *wmsrv.WM, args []string) {
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+// settled waits until pictures no longer change much: a page has loaded. What
+// was just clicked or typed needs a moment to show at all, so not before 1 s;
+// and a film never settles, so not after limit.
+func settled(limit time.Duration, take func() (string, error)) {
+	const need = 600 * time.Millisecond
+	begun := time.Now()
+	var last image.Image
+	since := begun
+	for time.Since(begun) < limit {
+		s, err := take()
+		if err != nil {
+			return // the picture itself will say why
+		}
+		im, _, err := image.Decode(strings.NewReader(s))
+		if err != nil {
+			return
+		}
+		if last == nil || !alike(last, im) {
+			last, since = im, time.Now()
+		}
+		if time.Since(since) >= need && time.Since(begun) >= time.Second {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	log.Printf("still changing after %v; this is how it is now", limit)
+}
+
+// alike: a cursor or a clock may differ, a thousandth of the picture.
+func alike(a, b image.Image) bool {
+	r := a.Bounds()
+	if r != b.Bounds() {
+		return false
+	}
+	n, bad := 0, 0
+	for y := r.Min.Y; y < r.Max.Y; y += 3 {
+		for x := r.Min.X; x < r.Max.X; x += 3 {
+			r0, g0, b0, _ := a.At(x, y).RGBA()
+			r1, g1, b1, _ := b.At(x, y).RGBA()
+			d := func(p, q uint32) bool { return max(p, q)-min(p, q) > 0x1800 }
+			n++
+			if d(r0, r1) || d(g0, g1) || d(b0, b1) {
+				bad++
+			}
+		}
+	}
+	return bad*1000 <= n
 }
 
 // crop is the part X0,Y0,X1,Y1 of a JPEG or PNG, as the same kind.

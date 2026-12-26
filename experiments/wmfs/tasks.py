@@ -3,15 +3,18 @@
 jobs, one after another, on a machine reached by ssh; they have p9msg and nothing
 else of it. What the windows and files are like afterwards is looked at here.
     tasks.py OUT live|headless JOB...    JOB: type desk windows hard, or type:5
+                    orders incident triage vaults station: harder.py's, orders:101-103 for those seeds
 $VM: a command that runs its arguments there, as ssh -o ... USER@HOST does.
 live is the desktop that shows there: its windows are all closed. For headless
-start headless.sh there first. $P9D and $AGENT_PROFILE as for agenttest/run.py."""
+start headless.sh there first. $P9D and $AGENT_PROFILE as for agenttest/run.py. $KIT: a directory with a
+SKILL.md and scripts/ for the agents, instead of ours (improve.py makes them)."""
 import json, os, random, re, shlex, shutil, struct, subprocess, sys, tempfile, threading, time
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE + '/../agenttest')
 os.environ.setdefault('KITTY', '/none'); os.environ.setdefault('P9D', '/none')
-import run, tasks
+import run, tasks, harder
+KIT = os.environ.get('KIT', HERE)
 VM, OUT, ARM = shlex.split(os.environ['VM']), os.path.abspath(sys.argv[1]), sys.argv[2]
 THERE = {'live': ('/run/user/1000/p9/srv', '/home/omarchy'), 'headless': ('/tmp/hd/srv', '/tmp/hd/home')}[ARM]
 FAR = 'The desktop and its terminals are on another machine, "omarchy-vm", and you reach them only by the command p9msg: run what is to be run there with p9msg run. Your own shell and files are not there. The user sits at that screen and watches. '
@@ -95,7 +98,9 @@ class Desk:
             os.mkdir(f'{s.T}/{d}', 0o700)
         s.log = open(s.T + '/log', 'w')
         s.env = dict(os.environ, P9SRV=s.T + '/real', NAMESPACE=s.T + '/ns', PATH=f'{run.BIN}:{run.PROF}/bin', P9MOUNTD='/run/p9mountd.sock')
-        shutil.copy(run.BIN + '/p9msg', s.T + '/home/.bin'); shutil.copy(HERE + '/SKILL.md', s.T + '/home/doc')
+        shutil.copy(run.BIN + '/p9msg', s.T + '/home/.bin'); shutil.copy(KIT + '/SKILL.md', s.T + '/home/doc')
+        s.there, s.home = there, THERE[1]
+        scripts = scripts or (KIT + '/scripts' if os.path.isdir(KIT + '/scripts') else None)
         if scripts:
             shutil.copytree(scripts, s.T + '/home/.config/p9wm/scripts')
         s.ssh = subprocess.Popen([VM[0], '-N', '-o', 'ControlPath=none', '-o', 'ExitOnForwardFailure=yes', '-L', f'{s.T}/real/wsys:{THERE[0]}/wsys', *VM[1:]], stderr=s.log)
@@ -107,7 +112,7 @@ class Desk:
             s.end(); sys.exit('no wmfs answers there: ' + THERE[0])
         s.clear()
 
-    def msg(s, *a): return subprocess.run([run.BIN + '/p9msg', *a], env=s.env, capture_output=True, text=True, timeout=15).stdout
+    def msg(s, *a): return subprocess.run([run.BIN + '/p9msg', *a], env=s.env, capture_output=True, text=True, timeout=40).stdout
 
     def wins(s):
         l = [dict(x.split('=', 1) for x in shlex.split(l)) for l in s.msg('-r', 'windows').splitlines()]
@@ -176,8 +181,11 @@ def job(name, task, system, before=None, after=None, scripts=None):
     d = Desk(scripts)
     try:
         x = before(d) if before else None
+        if task is None:
+            task, x = x
         r = tasks.agent(d, OUT, name, task, system)
         r['why'] = after(d, r['result'], x) or ''
+        r['task'] = task
         r['ok'] = not r['why']
         s = d.T + '/home/.config/p9wm/scripts'
         r['scripts'] = sorted(os.listdir(s)) if os.path.isdir(s) else []
@@ -187,7 +195,7 @@ def job(name, task, system, before=None, after=None, scripts=None):
     finally:
         d.end()
     r = dict(arm=ARM, **r)
-    json.dump(r, open(f'{OUT}/{name}.json', 'w')); print(json.dumps({k: v for k, v in r.items() if k != 'result'}), flush=True)
+    json.dump(r, open(f'{OUT}/{name}.json', 'w')); print(json.dumps({k: v for k, v in r.items() if k not in ('result', 'task')}), flush=True)
     return r
 
 
@@ -250,6 +258,14 @@ if __name__ == '__main__':
     os.makedirs(OUT, exist_ok=True)
     for a in sys.argv[3:]:
         what, _, n = a.partition(':')
+        if what in harder.JOBS:
+            j = harder.JOBS[what]; lo, _, hi = (n or '1').partition('-')
+            for i in range(int(lo), int(hi or lo) + 1):
+                try:
+                    job(f'{what}-{i}', None, SKILL, before=lambda d: j.make(d, random.Random(f'{what} {i}')), after=lambda d, ans, x: j.right(d, x, ans))
+                except Exception as e:
+                    print('HARNESS', what, i, repr(e)[:600], flush=True)
+            continue
         for i in range(1, int(n or 1) + 1):
             try:
                 if what == 'type':

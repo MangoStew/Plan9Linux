@@ -1,34 +1,83 @@
 ---
 name: wmfs
-description: Drive a Hyprland desktop (Omarchy) by files - run commands in terminals the user sees, type, read windows, take pictures, arrange windows and workspaces; keep what works as scripts.
+description: Drive a Hyprland desktop (Omarchy) by files - run commands in terminals the user sees, use a browser and other programs, type, read windows, take pictures, fill forms, arrange windows and workspaces, all in two or three commands.
 ---
 
 # The desktop, by p9msg
 
-If the desktop is on another machine, its terminals and their files are there too: run commands there with
-`p9msg run`. What p9msg saves (`shot`) and `~/.config/p9wm/scripts` are on your side.
+The desktop is another machine: its terminals and `~` are there. Pictures and these scripts are on your side.
+A job takes two commands: `look`, then one `batch` (or `form`) with all the rest; if there is nothing to find out first
+(new terminals, a browser), only the `batch`. They wait and check, and say what isn't so. After "all done and checked"
+answer the user: no second look, no picture of the screen, no `p9msg -r clipboard`. Never `sleep`.
 
-## One command each; no `sleep`, no polling, few pictures
+## 1. See all at once
+
+    p9msg script look 'cd ~/app; ls -l; head -vc 2500 *; grep -nm3 -iE "error|refused|fail| 50[0-9]" *.log'
+
+Prints the screens, every window (number, workspace, place), what each terminal ran, if it is RUNNING or ENDED and with
+which status, its last lines; of other windows the file of a picture (Read them all in one turn). The command is
+optional and runs on the desktop: put in it all that the job may need (programs, settings, data, first errors of logs),
+so that you needn't ask twice. `-w '12 14'` only these windows, `-n 40` more lines of each.
+
+## 2. Do all at once
+
+    p9msg script batch <<'EOF'
+    sh sed -i 's/^size = 0$/size = 10/' ~/app/a.conf && cat ~/app/a.conf
+    restart 14
+    wait 14 started, port \d+
+    open logs 6 2x2:1 tail -f ~/logs/a.log
+    open test 1 - until ~/bin/test; do sleep 1; done
+    wait 60s test
+    shot logs ~/shots/logs.jpg
+    type 15 yes, "all" of $it
+    put 15 6 2x2:2
+    clipsh grep -m1 -i error ~/logs/a.log | cut -d' ' -f2
+    show 6
+    EOF
+
+One thing a line, in this order; text is taken as it stands, no quoting. A whole file: `sh cat >~/a.py <<'X'`, its lines,
+`X`. It stops at the first that fails, says why and which lines are not done: give only those again.
+WIN is a number, a NAME you gave (also in a batch before), or a whole title.
 
 | | |
 |---|---|
-| `p9msg -r windows` | all windows: id, title, place, size, focus, workspace. Begin here |
-| `p9msg run 'uname -r'` | opens a terminal, types it, waits for the end, prints output and window number; its exit status too. `-in N`: in window N |
-| `p9msg run -b top` | the same for what doesn't end: prints only the window's number and leaves it running |
-| `p9msg -r win/N/text` | what a terminal shows. For all: `for i in 1 2 3; do p9msg -r win/$i/text; done` |
-| `p9msg -w win/N/type 'TEXT'` | type into window N, wherever the focus is; a line break is Return. `win/N/keys 'ctrl-c'` for keys |
-| `p9msg wait windows 'title="Report'`, `p9msg wait win/N/text 'REGEXP'` | until it is there; `-t SECONDS` (10) |
-| `p9msg -w win/N/ctl 'fit X Y W H'` | fills that, its title bar and border too; also `place`, without them; `focus hide show close float tile`, `workspace 4`, `click X Y` (`p9msg -r win/README`) |
-| `p9msg -w workspaces 4` | show workspace 4; new windows open on the one that shows |
-| `p9msg -r screens` | the monitors; `usable` is what the bar leaves |
-| `p9msg shot -in N a.jpg` | a picture of window N alone, even if covered: for what isn't text. Without `-in N` the screen |
-| `p9msg -r clipboard`, `p9msg -w clipboard 'TEXT'` | |
+| `open NAME WS CELL COMMAND` | new terminal on workspace WS, COMMAND typed there; stays open, running or not |
+| `put WIN WS CELL` | move it; WS `.`: where it is |
+| `tile WS WIN...`, `columns WS WIN...` | there as tiles; as tiles side by side, left to right, of one width |
+| `type WIN TEXT`, `keys WIN ctrl-c tab f5` | TEXT and Return; keys. What came of it is shown at the end: no `wait` needed |
+| `restart WIN [COMMAND]` | ctrl-c, then the same command, or COMMAND |
+| `wait [60s] WIN [REGEXP]` | till its command ended, or put out a line like it (grep -P) since it began: that for what never ends (top, servers). Without a time it gives up after 6 to 20 s |
+| `sh COMMAND` | on the desktop, prints the output, leaves no terminal |
+| `clip TEXT`, `clipsh COMMAND` | clipboard: exactly TEXT (more lines: each after one blank); what COMMAND puts out there |
+| `shot WIN FILE.jpg`, `show WS`, `close WIN...` | picture on your side; workspace on the screen |
 
-A window that you place floats; the others share the room anew. If a write fails, the message says why.
-Long programs: `p9msg run "cat >~/bin/x <<'EOF'` ... `EOF"`, in one go.
+CELL: `2x3:4` is the 4th cell, in reading order, of 2 columns and 3 rows that fill what the bar leaves (title bars
+counted in); `X,Y,W,H` in pixels, the same way; `-` a tile.
 
-## Scripts
+## A browser, other programs
 
-`p9msg script` lists what others left; use one that fits. If a job took several commands and may come again, leave one:
-`~/.config/p9wm/scripts/NAME`, `#!/bin/sh`, then `# NAME ARGS: what it does`, `set -e`, the commands; `chmod +x`, and do the
-job with it (`p9msg script NAME ARGS`). Not for one command, secrets, or deleting without asking. Say which you left.
+    p9msg script batch <<'EOF'
+    browse web 1 - example.org/shop
+    fill web Email = a@b.org
+    follow web Sign in
+    page web
+    EOF
+
+Each step waits till the page rests and says its new title; at the end there is a picture: Read it only if the text
+doesn't tell. Where you know the address (a search: `site.org/search?q=two+words`), go straight there.
+`go WIN ADDRESS`; `page WIN [REGEXP]` its text, or the lines like it; `follow WIN TEXT` the link or button with that text;
+`fill WIN LABEL = TEXT` the field after LABEL; `click WIN X Y` as in the picture, then `type WIN TEXT` (`text`: without
+Return); `scroll WIN 5`; `wait 30s WIN TITLE`; `start NAME WS CELL COMMAND` another program with a window.
+
+## A form in a terminal, from a CSV
+
+    p9msg script form 12 '~/shop/new.csv'
+
+Types each row of the desktop's CSV into the form in window 12, turns choices, saves, types the code it asks for, checks
+each row; decimal points, commas and dates it changes as the form asks. Other changes: `-e 'COLUMN=SED'`; after a stop
+`-from ROW`; a field of another name `-as 'COLUMN=Field'`; other keys: `form -h`. 5 s, and half a second a row.
+
+## The rest
+
+`p9msg -r win/N/text` all of a terminal's text; `p9msg -w win/N/ctl 'fullscreen on'`, also `focus hide show float`
+(`p9msg -r win/README`); `p9msg shot a.jpg` the screen; all of batch: `p9msg script batch -h`.

@@ -66,6 +66,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    bar, shift- and ctrl-click rows, drag rows to the other, shift-arrows and ctrl-h in the text field, hover in the
    one that isn't current; =warren.follow = true=; a program with a tray icon (needs a session bus, doc/POLICY.org).
    Headless only, tty2 untried.
+- [ ] 1z. =experiments/wmfs=: measure round 3's kit on =harder.py='s jobs; a page's text as =win/N/text=; =cmd= after a resize takes 1 s.
 - [ ] 1y. =experiments/wmfs/try.sh= on a free tty (needs you): Hyprland there; then =p9msg -r windows=, type into a window that isn't
    current while you type in another, a click, a picture, two monitors, another scale. Tried on a VM's screen (Omarchy) only, real hardware untried. On an Omarchy or other Hyprland of
    yours: =experiments/wmfs/setup.sh=.
@@ -298,7 +299,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step37-desktop.sh= | modifiers, hover, clip, bad images, title bars, drag and drop, widgets, the tray; =wm.after=, =dragend=, =enter=, =wm.look=; =P9WM_GPU=on= too | 93 |
 | =step36-vnet.sh= | =experiments/vnet=: bytes both ways, 12 connections, a refusal, names; =/net= without it; run as step 35 | 12 |
 | =step38-dwl.sh= | =experiments/dwlfs=: needs a dwl with wmsock.c in it, see its top | 61 |
-| =step39-wmfs.sh= | =experiments/wmfs=: a Hyprland in a container of its own, without display or seat; needs a GPU, and Guix or bwrap, labwc and xterm. =LIVE=1=: on the Hyprland that runs (66) | 73 |
+| =step39-wmfs.sh= | =experiments/wmfs=: a Hyprland in a container of its own, without display or seat; needs a GPU, and Guix or bwrap, labwc and xterm. =LIVE=1=: on the Hyprland that runs | 80 |
 | =step34-view.sh= | p9view in a VM: =/wm= and sudo in a window, mounts shared or not, abuse by hand, doing without; p9greet under the real greetd; p9invite with shadow and with busybox; needs QEMU, no root | 111 |
 
 * tty2 setup

@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# form WIN FILE.csv [-e 'COLUMN=SED']... [-from ROW]: fill a terminal program's form with every row of a CSV on the desktop, save each, confirm its code; form -h
+set -u
+usage() { cat <<'U'
+p9msg script form WIN FILE.csv [options]     FILE.csv is on the desktop, its first line names the columns
+Each column goes into the field that the form shows by that name (any case), a line "Name   value";
+"< value >" is a choice, turned until it fits. Before a row is confirmed or counts as saved, the form
+must show each value as given. It stops at the first row that isn't taken, and says from which to go on.
+  -e 'price=s/[.]/,/'   change a column by sed, for how the form wants it (can be repeated)
+  -as 'price=Amount'    the form's name for a column (can be repeated)
+  -from ROW             begin with this row (1 is the first after the names)
+  -next tab -turn right -back left -save ctrl-s -clear esc    the form's keys, if it has others
+  -ok REGEXP            the line that says it is saved, if it doesn't say "saved" or "added" and the first value
+  -n                    print the rows as they would be typed; type nothing
+U
+}
+next=tab turn=right back=left save=ctrl-s clear=esc ok= from=1 dry= win= file=; declare -A sed_=() as=()
+while [ $# -gt 0 ]; do case $1 in
+	-h) usage; exit;; -n) dry=1; shift; continue;;
+	-*) [ $# -ge 2 ] || { echo "form: $1 needs a value" >&2; exit 2; };;&
+	-e) k=${2%%=*}; sed_[${k,,}]="${2#*=}"; shift 2;; -as) k=${2%%=*}; as[${k,,}]="${2#*=}"; shift 2;;
+	-from) from=$2; shift 2;; -next) next=$2; shift 2;; -turn) turn=$2; shift 2;; -back) back=$2; shift 2;; -save) save=$2; shift 2;;
+	-clear) clear=$2; shift 2;; -ok) ok=$2; shift 2;;
+	-*) echo "form: no option $1; form -h" >&2; exit 2;;
+	*) if [ -z "$win" ]; then win=$1; else file=$1; fi; shift;;
+esac; done
+[ -n "$win" ] && [ -n "$file" ] || { usage; exit 2; }
+t=$(mktemp -d) || exit 1; trap 'rm -rf "$t"' EXIT
+row=0 count=0 unclear=
+die() {
+	echo "form: $*" >&2
+	[ -s "$t/s" ] && { echo "The form shows:"; grep '[^[:space:]]' "$t/s"; } >&2
+	[ $row = 0 ] && exit 1
+	if [ -n "$unclear" ]; then echo "form: $count rows saved by this run before it. Is row $row saved? Read the form: if not, mend it and give the same command with -from $row; if it is, with -from $((row+1)) and -ok REGEXP" >&2
+	else echo "form: $count rows saved by this run; row $row NOT. Mend it, then give the same command with -from $row" >&2; fi
+	exit 1
+}
+[[ $from =~ ^[1-9][0-9]*$ ]] || die "-from takes a row's number, not $from"
+p9msg -r win/$win/info >/dev/null 2>&1 || die "no window $win; p9msg script look shows them"
+
+# the CSV, by the desktop's python3: quotes and commas in values are right
+q=${file//\'/\'\\\'\'}; case $file in '~/'*) q="'\"\$HOME\"'/${q#??}";; esac
+p9msg run "python3 -c 'import csv,sys
+for r in csv.reader(open(sys.argv[1],encoding=\"utf-8-sig\",newline=\"\")):
+    if any(x.strip() for x in r): print(\"ROW\",*[x.strip().replace(chr(9247),\" \").replace(chr(10),\" \") for x in r],sep=chr(9247))' '$q'" >"$t/o" 2>"$t/e"; rc=$?
+n=$(sed -n 's|^\[window \([0-9]*\)\]$|\1|p' "$t/e" | head -1); [ -n "$n" ] && p9msg -w win/$n/ctl close
+[ $rc = 0 ] || die "can't read $file on the desktop: $(cat "$t/o" "$t/e" | grep -v "^.window" | tail -1)"
+tr -d '\r' <"$t/o" | sed -n 's/^ROW␟//p' | sed $'s/␟/\x1f/g' >"$t/rows"
+IFS=$'\x1f' read -r -a H <<<"$(head -1 "$t/rows")"; total=$(($(grep -c '' "$t/rows")-1))
+[ $total -ge 1 ] || die "$file has no rows after its first line"
+[ $from -le $total ] || die "nothing typed: -from $from is after the last row, $total"
+for k in "${!sed_[@]}" "${!as[@]}"; do for h in "${H[@]}"; do [ "${h,,}" = "$k" ] && continue 2; done; die "no column $k; there are: ${H[*]}"; done
+mapfile -t ROWS < <(tail -n +2 "$t/rows")
+values() { # ROW -> V, as they are typed
+	local -a RAW; IFS=$'\x1f' read -r -a RAW <<<"${ROWS[$1-1]}"; V=()
+	for i in "${!H[@]}"; do V[i]=${RAW[i]:-}; s=${sed_[${H[i],,}]:-}; [ -z "$s" ] || V[i]=$(sed -E "$s" <<<"${V[i]}") || die "sed doesn't take: $s"; done
+}
+if [ -n "$dry" ]; then for ((r=from; r<=total; r++)); do values $r; (IFS='|'; echo "$r: ${V[*]}"); done; exit; fi
+
+esc() { sed 's/[][\.*^$+?(){}|/]/\\&/g' <<<"$1"; }
+for i in "${!H[@]}"; do LAB[i]=$(esc "${as[${H[i],,}]:-${H[i]}}"); done
+see() { # the form's text to $t/s; F: what each column's field has, C: 1 if it is a choice, AT: its line
+	local l n=0 i x; p9msg -r win/$win/text >"$t/s" 2>"$t/e" || die "can't read window $win: $(cat "$t/e")"
+	F=() C=() AT=(); shopt -s nocasematch
+	while IFS= read -r l; do n=$((n+1)); for i in "${!H[@]}"; do
+		[ -z "${AT[i]:-}" ] && [[ $l =~ ^[^[:alnum:]]*${LAB[i]}(\ *:|\ \ |\ \<|$)(.*)$ ]] || continue
+		x=${BASH_REMATCH[2]}; [ "${BASH_REMATCH[1]}" != ' <' ] || x="<$x"; x=${x#"${x%%[! :]*}"}; x=${x%"${x##*[! ]}"}; AT[i]=$n C[i]=
+		if [[ $x =~ ^\<\ *(.*[^\ ])\ *\>$ ]]; then C[i]=1 x=${BASH_REMATCH[1]}; fi; F[i]=$x; break
+	done; done <"$t/s"; shopt -u nocasematch
+}
+type_() { p9msg -w win/$win/type "$1" 2>"$t/e" || die "$(cat "$t/e")"; }
+keys_() { p9msg -w win/$win/keys "$1" 2>"$t/e" || die "$(cat "$t/e")"; }
+now() { ms=$((${EPOCHREALTIME/[.,]/}/1000)); }
+till() { # MS COMMAND...: see, till it is so
+	local e; now; e=$((ms+$1)); shift; sleep 0.02; while :; do see; "$@" && return; now; [ $ms -lt $e ] || return 1; sleep 0.04; done
+}
+vacant() { local i; for i in "${!H[@]}"; do [ -n "${C[i]-1}" ] || [ -z "${F[i]}" ] || return 1; done; }
+# a program can wait 1 s after esc for what follows: a letter shows that it was taken, and that the first field has the cursor
+probed() { local i n=0; for i in "${!H[@]}"; do [ -n "${C[i]-1}" ] || [ -z "${F[i]}" ] || { [ "${F[i]}" = x ] && n=$((n+1)) || return 1; }; done; [ $n = 1 ]; }
+empty() { keys_ "$clear"; sleep 0.03; type_ x; if till 700 probed; then keys_ backspace; else keys_ "$clear"; sleep 1.1; fi
+	till 1500 vacant || die "the key $clear doesn't empty the form; -clear KEY"; }
+empty
+for i in "${!H[@]}"; do [ -n "${AT[i]:-}" ] || die "no field \"${as[${H[i],,}]:-${H[i]}}\" for the column ${H[i]}; name it by -as '${H[i]}=...'"; done
+ORDER=$(for i in "${!H[@]}"; do echo "${AT[i]} $i"; done | sort -n | cut -d' ' -f2)
+
+# what each choice offers, by turning it once around, or to its end and back
+declare -A IDX=() N=() ENDS=() ; tabs=0 turned=
+forward() { local k; for ((k=0; k<$1; k++)); do if [ "$next" = tab ]; then type_ $'\t'; else keys_ "$next"; fi; done; }
+turns() { local k ks=; for ((k=0; k<$2; k++)); do ks+=" $1"; done; [ -z "$ks" ] || keys_ "${ks# }"; }
+other() { [ "${F[c]:-}" != "$was" ]; }
+for c in $ORDER; do
+	if [ -n "${C[c]}" ]; then
+		forward $tabs; tabs=0 turned=1; first=${F[c]} L=("${F[c]}")
+		while :; do was=${F[c]}; keys_ "$turn"; till 600 other || { ENDS[$c]=1; break; }
+			[ "${F[c]}" != "$first" ] || break; L+=("${F[c]}"); [ ${#L[@]} -lt 200 ] || die "over 200 choices for ${H[c]}"; done
+		if [ -n "${ENDS[$c]:-}" ]; then # not around: those before the first too
+			turns "$back" $((${#L[@]}-1)); at_first() { [ "${F[c]}" = "$first" ]; }; till 1500 at_first || die "the key $back doesn't turn \"${H[c]}\" back; -back KEY"
+			while :; do was=${F[c]}; keys_ "$back"; till 600 other || break; L=("${F[c]}" "${L[@]}"); done; fi
+		[ ${#L[@]} -gt 1 ] || die "the key $turn doesn't turn the choice \"${H[c]}\"; -turn KEY"
+		N[$c]=${#L[@]}; for k in "${!L[@]}"; do IDX[$c.${L[k]}]=$k; done
+		for ((r=from; r<=total; r++)); do values $r; [ -n "${IDX[$c.${V[c]}]:-}" ] || die "nothing typed: row $r wants ${H[c]} \"${V[c]}\", and the form's choices are: $(IFS=,; echo "${L[*]}")"; done
+	fi; tabs=$((tabs+1))
+done
+[ -z "$turned" ] || empty
+row=0
+wrong() { # w: what the form shows otherwise than given, or nothing
+	local i; w=; for i in $ORDER; do [ "${F[i]:-}" = "${V[i]}" ] || { w="${H[i]} is \"${F[i]:-}\", not \"${V[i]}\""; return; }; done
+}
+right() { wrong; [ -z "$w" ]; }
+code() { c=$(sed -nE 's/.*[Tt]ype:? +"?([[:alnum:]-]*[0-9][[:alnum:]-]*)"? .*([Cc]onfirm|[Rr]eturn|[Ee]nter).*/\1/p' "$t/s" | head -1); [ -n "$c" ]; }
+said_() { # said: a line that is new since $t/before, and says that it is saved
+	local m; if [ -n "$ok" ]; then said=$(grep -vxFf "$t/before" "$t/s" | grep -E -- "$ok")
+	else said=$(grep -vxFf "$t/before" "$t/s" | grep -iE '\b(saved|added|stored|entered|recorded)\b' | grep -viE '\bnot\b|wrong|error|missing' | grep -E -- "[0-9]|$(esc "$key")"); fi
+	[ -n "$said" ] || return; m=$(grep -F -- "${key:-$row}" <<<"$said") && said=$m; said=$(sed 's/^ *//; s/ *$//;q' <<<"$said")
+}
+news() { # words: what is new in the form, but its fields
+	words=$(grep -vxFf "$t/before" "$t/s" | grep '[^[:space:]]' | while IFS= read -r x; do for i in "${!H[@]}"; do grep -qiE "^[^[:alnum:]]*${LAB[i]}( *:)? +.*$(esc "${V[i]}")" <<<"$x" && continue 2; done; echo "$x"; done); [ -n "$words" ]
+}
+adapt() { # the form's words tell how it wants a value: a sed for that column, if that is plain
+	local i s n=0 at= any= fix=; news || return; for i in "${!H[@]}"; do grep -qiE "\b${LAB[i]}\b" <<<"$words" && any=1; done
+	for i in "${!H[@]}"; do
+		[ -z "${sed_[${H[i],,}]:-}" ] || continue; [ -z "$any" ] || grep -qiE "\b${LAB[i]}\b" <<<"$words" || continue; s=
+		if [[ ${V[i]} =~ ^-?[0-9]+\.[0-9]+$ ]] && grep -qiE 'comma|[0-9],[0-9]' <<<"$words"; then s='s/[.]/,/'
+		elif [[ ${V[i]} =~ ^-?[0-9]+,[0-9]+$ ]] && grep -qiE 'point|\bdot\b|[0-9]\.[0-9]' <<<"$words"; then s='s/,/./'
+		elif [[ ${V[i]} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [[ ${words^^} =~ (DD|TT|1[3-9]|2[0-9]|3[01])([./-])(MM|[01][0-9])[./-](YYYY|JJJJ|[12][0-9]{3}) ]]; then s="s/^(....)-(..)-(..)\$/\\3${BASH_REMATCH[2]/\//\\/}\\2${BASH_REMATCH[2]/\//\\/}\\1/"
+		fi
+		[ -z "$s" ] || { n=$((n+1)); at=$i fix=$s; }
+	done
+	[ $n = 1 ] || return; sed_[${H[at],,}]=$fix
+	echo "row $row: the form refused ${H[at]} \"${V[at]}\" ($(grep -iE "\b${LAB[at]}\b.*[[:alpha:]]" <<<"$words" | tail -1 | sed 's/^ *//')): from here on ${H[at]} is typed changed by $fix"
+}
+fill() { # all of the row, from the empty form as last seen
+	local buf= i k first=1
+	for i in $ORDER; do
+		[ -n "$first" ] || if [ "$next" = tab ]; then buf+=$'\t'; else [ -z "$buf" ] || type_ "$buf"; buf=; keys_ "$next"; fi
+		first=
+		if [ -z "${C[i]}" ]; then buf+=${V[i]}; continue; fi
+		[ -z "$buf" ] || type_ "$buf"; buf=; [ -n "${IDX[$i.${F[i]}]:-}" ] || die "a choice for ${H[i]} not seen before: \"${F[i]}\""
+		k=$((IDX[$i.${V[i]}]-IDX[$i.${F[i]}]))
+		if [ -n "${ENDS[$i]:-}" ]; then [ $k -ge 0 ] && turns "$turn" $k || turns "$back" $((-k)); else turns "$turn" $(((k+N[$i])%N[$i])); fi
+	done
+	[ -z "$buf" ] || type_ "$buf"
+}
+answered() { code || said_ || { [ "$confirms" != 1 ] && fixed= && adapt && fixed=1; }; }
+confirms= # it asks for a code: then the values are looked at with it, else before it is saved
+for ((r=from; r<=total; r++)); do
+	row=$r
+	while :; do
+		values $r; key=; for i in $ORDER; do [ -n "${C[i]}" ] || { key=${V[i]}; break; }; done
+		cp "$t/s" "$t/before"; fill
+		[ "$confirms" = 1 ] || { till 2000 right || die "row $row, not saved: $w"; cp "$t/s" "$t/before"; }
+		keys_ "$save"; c= said= fixed=
+		if ! till 3000 answered; then
+			wrong; [ -z "$w" ] || die "row $row, not saved: $w"
+			adapt && { empty; continue; }
+			news && die "row $row is refused, its values still stand in the form, which says: $(sed 's/^ *//' <<<"$words" | paste -sd'|'). If it wants them written otherwise: -e 'COLUMN=SED', as -e 'price=s/[.]/,/'"
+			unclear=1; die "row $row: the form doesn't say that it is saved"
+		fi
+		[ -z "$fixed" ] || { empty; continue; }
+		if [ -n "$c" ]; then
+			confirms=1; till 1000 right || die "row $row, not confirmed: $w"
+			cp "$t/s" "$t/before"; type_ "$c"$'\n'
+			till 4000 said_ || { unclear=1; die "row $row: the form doesn't say that it is saved"; }
+		else confirms=0; fi
+		break
+	done
+	count=$((count+1)); echo "row $row: $said"
+	vacant || till 300 vacant || [ $r = $total ] || empty
+done
+echo "form: rows $from to $total (of $total in the file) saved, each checked: $count. It shows now:"; grep '[^[:space:]]' "$t/s"
+[ $count = $((total-from+1)) ]

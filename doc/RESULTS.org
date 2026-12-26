@@ -1703,3 +1703,54 @@ The tests' own:
 - It shared the network, so two Xwaylands had display :0 and the screen's X programs opened in the wrong one. A network of its own.
 - =omarchy-launch-terminal= needs the whole session: headless takes =wmfs -term foot=.
 - ImageMagick on Omarchy has no default font: the vault job's picture wasn't made, and mpv opened no window. The font is named now.
+
+** Do agents get better by bettering their own tools? (2026-12-26, the same Omarchy)
+
+The claim to test: some 10x. =experiments/wmfs/harder.py= has five longer jobs, each with names, numbers, faults and places
+from a seed: six orders into a full-screen form that asks for a new code each time (orders); which of six services is at
+fault, mend and restart it (incident); sort nine terminals by how their command ended (triage); codes from pictures, and six
+windows in rows (vaults); two workspaces from nothing, with pictures (station). With nothing done, every one fails its check.
+
+=improve.py= gives an agent (Opus 5.6) the records of others' runs, their page (SKILL.md) and scripts, and a desktop to try
+things on; it writes a better page and scripts. Fresh agents then do jobs with new seeds. Three rounds, 14 to 19 minutes and
+about $3 to $4.50 each. What came of it: =look= (all of the desktop at once), =batch= (a list of steps, done, waited for and checked),
+=form= (a CSV into a form), and since round 3 a browser.
+
+Medians of 15 runs (5 jobs, 3 seeds, which no improver had seen), with KVM:
+
+| | right | seconds | calls | tokens written | $ a job (mean) |
+|---+---+---+---+---+---|
+| Sonnet 5.6, the page before | 15/15 | 31.1 | 9 | 2451 | 0.065 |
+| Sonnet 5.6, after round 2 | 15/15 | 13.5 | 3 | 747 | 0.024 |
+| Haiku 5.5, the page before | 10/15 | 23.1 | 10 | 3746 | 0.006 |
+| Haiku 5.5, after round 2 | 15/15 | 16.5 | 6 | 2248 | 0.004 |
+
+- *Not 10x in time: 2.3x.* Three calls of the model are some 6 s, and the page has to be read. In cost: 2.7x with the same model;
+  and as the small model now gets all of them right, *16x* against Sonnet with the old page.
+- Yesterday's jobs (desk, hard), which no improver knew: 13.7 to 12.3 s, 4.5 to 2 calls, all 28 right. The gain is mostly for the
+  kinds of work that the kit was made from.
+- Round 1 alone halved calls and tokens, and made three of five jobs /slower/: its page's own example waited 30 s for a line that never
+  matched, and 60 s for the end of a server. Measure each round, on seeds that it hasn't seen.
+- "Open a browser, type youtube.com, search ThePrimeTime, and open the most recent video", one run each: Sonnet 90 s and 17 calls with
+  round 2's kit, which knew no browser; 34 s and 8 with round 3's; Haiku 39 s, 10 calls and $0.004. The right video by yt-dlp too.
+- Round 3's kit isn't measured on the harder jobs yet.
+
+What the improvers asked of our side (WISHES), done since:
+
+- =win/N/text= of a full-screen program took 1.1 s, now 0.16: both of foot's answers are asked for at once. That alone took orders
+  from 77 to 37 s with the /old/ page.
+- Reads failed when ten came at once: Hyprland's socket lets few wait. Queued.
+- A hidden window's first picture was an old one. Taken twice.
+- =cmd= had no output after =clear=, or while top runs.
+- =p9msg shot -s= waits until a page rests; =p9msg -w FILE= takes a pipe.
+
+Not done: a page's text as =win/N/text= (scripts use ctrl-a ctrl-c), keys to a browser without the focus are lost without an
+error, =cmd= takes 1 s after a resize, =new= doesn't say which window came.
+
+Hiccups:
+
+- =/dev/kvm= went back to root when the VM closed. The first round ran in emulation (4 s for a terminal instead of 0.2).
+- The first improver was lost after 12 minutes: =agent()= didn't expect a refused command in the stream. Its scripts were replayed from its record.
+- A check of ours was wrong: station failed an agent that had cleared the terminal before =tail -f=. It is in no table here.
+- =ls= is eza in Omarchy: =tail $(ls -p ...)= got no names and waited 30 s for keys. =look= and =sh= run in a plain bash now.
+- step39's container had no =clear=: its test of that had tested nothing.
