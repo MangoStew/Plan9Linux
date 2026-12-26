@@ -70,7 +70,6 @@ counted in); `X,Y,W,H` in pixels, the same way; `-` a tile.
 ## Install something; passwords
 
     p9msg script batch <<'EOF'
-    show .
     open inst . - omarchy-install-browser brave
     wait 570s inst
     close inst

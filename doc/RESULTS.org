@@ -1769,4 +1769,7 @@ Hiccups:
 - The user's own first job (install Brave, by Haiku) hung 5 minutes: =sudo= asked for the password on workspace 2 while 1 showed, nobody knew, and
   =batch= then said "all done and checked", as "error" was among what it waited for. Now =wait= shows a window that asks for a password, notifies the user and
   goes on once it is typed (gives up after 2 minutes); a =[Y/n]= stops it at once, with the question; a status that isn't 0 is always told.
-  Tried headless in Omarchy with imitated prompts (5 cases); not yet with a real =sudo= or by an agent.
+  Tried headless in Omarchy with imitated prompts (5 cases). Then the user's second try, by Haiku, with the real =sudo=: Brave, SponsorBlock and
+  the podcast in 1 min 40 s, all in view.
+- But then Brave "disappeared": the page's own example said =show .=, which made a workspace named "." that no number key reaches. =.= is now the
+  workspace that shows, for =show=, =tile= and =columns= too. The page's examples have to be run before they are given out.

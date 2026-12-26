@@ -270,6 +270,11 @@ newids() { new=$(comm -13 <(sort <<<"$old") <(ids | sort) | sort -n); [ "$(grep 
 still() { # until its picture rests, or 3 s
 	local a b= k; for k in 1 2 3 4 5 6 7 8 9 10; do a=$(p9msg shot -in $1 "$t/st$1.png" >/dev/null 2>&1 && cksum <"$t/st$1.png"); [ $k -gt 1 ] && [ "$a" = "$b" ] && return; b=$a; sleep 0.25; done
 }
+here_() { # w: . is the workspace that shows, on the screen with the focus; never one of that name
+	[ "$w" = . ] || return 0
+	local s; get "$(p9msg -r screens | grep focused=yes)" name; s=$v
+	get "$(p9msg -r workspaces | grep "screen=$s .*shown=yes" | head -1)" name; w=${v:-1}
+}
 showing() { [ -n "$(p9msg -r workspaces | grep "name=\"$1\" .*shown=yes")" ]; }
 isgone() { local o; o=$(windows) && ! grep -q "^id=$1 " <<<"$o"; }
 # place ID WS CELL
@@ -398,7 +403,7 @@ one() { # the line $l
 	rest=$l; word
 	case $w in
 	put) word; n=$w; word; c=$w; word; find_ "$n" || return 1; place $id "$c" "$w";;
-	tile|columns) k=$w; word; c=$w; ids=; while word; do find_ "$w" && place $id "$c" - || return 1; ids+=" $id"; done
+	tile|columns) k=$w; word; here_; c=$w; ids=; while word; do find_ "$w" && place $id "$c" - || return 1; ids+=" $id"; done
 		[ $k = tile ] || { sleep 0.3; columns "$c" $ids; };;
 	type|keys) c=$rest; word; find_ "$w" || return 1; touch_ $id
 		isterm $id || { rest=$c; webact; return; }
@@ -434,7 +439,7 @@ one() { # the line $l
 		[ -z "$n" ] || { W win/$n/ctl close && until_ 5 isgone $n && gone[$n]=1; }
 		f=$(cat "$t/o"); [ $c = 0 ] && [ -n "$f" ] || { why="exit status $c, output \"$f\" $(grep -v '^\[window' "$t/e"); the clipboard is as it was"; return 1; }
 		clip_ "$f";;
-	show) word; W workspaces "$w" && until_ 3 showing "$w" || { why="workspace $w doesn't show. $why"; return 1; }; shown=$w;;
+	show) word; here_; W workspaces "$w" && until_ 3 showing "$w" || { why="workspace $w doesn't show. $why"; return 1; }; shown=$w;;
 	esac
 }
 
