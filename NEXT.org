@@ -66,7 +66,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    bar, shift- and ctrl-click rows, drag rows to the other, shift-arrows and ctrl-h in the text field, hover in the
    one that isn't current; =warren.follow = true=; a program with a tray icon (needs a session bus, doc/POLICY.org).
    Headless only, tty2 untried.
-- [ ] 1z. =experiments/wmfs=: measure round 3's kit on =harder.py='s jobs; a page's text as =win/N/text=; =cmd= after a resize takes 1 s.
+- [ ] 1z. =experiments/wmfs=: measure what working in view of the user costs (SKILL.md, untested by agents); a page's text as =win/N/text=; =cmd= after a resize takes 1 s.
 - [ ] 1y. =experiments/wmfs/try.sh= on a free tty (needs you): Hyprland there; then =p9msg -r windows=, type into a window that isn't
    current while you type in another, a click, a picture, two monitors, another scale. Tried on a VM's screen (Omarchy) only, real hardware untried. On an Omarchy or other Hyprland of
    yours: =experiments/wmfs/setup.sh=.

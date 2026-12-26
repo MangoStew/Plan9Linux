@@ -1722,18 +1722,28 @@ Medians of 15 runs (5 jobs, 3 seeds, which no improver had seen), with KVM:
 |---+---+---+---+---+---|
 | Sonnet 5.6, the page before | 15/15 | 31.1 | 9 | 2451 | 0.065 |
 | Sonnet 5.6, after round 2 | 15/15 | 13.5 | 3 | 747 | 0.024 |
-| Haiku 5.5, the page before | 10/15 | 23.1 | 10 | 3746 | 0.006 |
-| Haiku 5.5, after round 2 | 15/15 | 16.5 | 6 | 2248 | 0.004 |
+| Sonnet 5.6, after round 3 | 15/15 | 11.5 | 3 | 828 | 0.031 |
 
-- *Not 10x in time: 2.3x.* Three calls of the model are some 6 s, and the page has to be read. In cost: 2.7x with the same model;
-  and as the small model now gets all of them right, *16x* against Sonnet with the old page.
+Haiku 5.5, apart, as it ran emulated and headless (its seconds compare only with each other), 15 jobs with new seeds:
+
+| | right | seconds | calls | tokens written | $ a job (mean) |
+|---+---+---+---+---+---|
+| the page before | 13/15 | 31.4 | 8 | 3105 | 0.005 |
+| after round 3 | 15/15 | 21.4 | 5 | 1999 | 0.003 |
+
+An earlier comparison of Haiku (10/15 to 15/15) is void: two runs of the old page never found the page, and two of the new kit's had
+read the shell's history, with others' answers. Round 3's kit had 12/15 before that was mended: twice the page was looked for on the
+wrong machine, once a code in a picture was misread. Sonnet's runs with the new kits have neither fault.
+
+- *Not 10x in time: 2.3x after round 2, 2.7x after round 3.* Three calls of the model are some 6 s, and the page has to be read. In cost, with
+  the same model: 2 to 2.7x. A small model with good tools costs some 20x less than Sonnet with the old page, and was right in 27 of
+  30 jobs over both runs: near Sonnet, not its equal.
 - Yesterday's jobs (desk, hard), which no improver knew: 13.7 to 12.3 s, 4.5 to 2 calls, all 28 right. The gain is mostly for the
   kinds of work that the kit was made from.
 - Round 1 alone halved calls and tokens, and made three of five jobs /slower/: its page's own example waited 30 s for a line that never
   matched, and 60 s for the end of a server. Measure each round, on seeds that it hasn't seen.
 - "Open a browser, type youtube.com, search ThePrimeTime, and open the most recent video", one run each: Sonnet 90 s and 17 calls with
   round 2's kit, which knew no browser; 34 s and 8 with round 3's; Haiku 39 s, 10 calls and $0.004. The right video by yt-dlp too.
-- Round 3's kit isn't measured on the harder jobs yet.
 
 What the improvers asked of our side (WISHES), done since:
 
@@ -1754,3 +1764,5 @@ Hiccups:
 - A check of ours was wrong: station failed an agent that had cleared the terminal before =tail -f=. It is in no table here.
 - =ls= is eza in Omarchy: =tail $(ls -p ...)= got no names and waited 30 s for keys. =look= and =sh= run in a plain bash now.
 - step39's container had no =clear=: its test of that had tested nothing.
+- Our own login was in the VM during one run of 30 (none of the records has it). =headless.sh= hides the home now.
+- The check of incident looked up process numbers from outside of the container: always "not healthy" headless. Asked inside now.
