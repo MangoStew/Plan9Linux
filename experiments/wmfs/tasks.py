@@ -6,7 +6,7 @@ else of it. What the windows and files are like afterwards is looked at here.
                     orders incident triage vaults station: harder.py's, orders:101-103 for those seeds
 $VM: a command that runs its arguments there, as ssh -o ... USER@HOST does.
 live is the desktop that shows there: its windows are all closed. For headless
-start headless.sh there first. $P9D and $AGENT_PROFILE as for agenttest/run.py. $KIT: a directory with a
+start headless.sh there first ($HD: which, if there are several). $P9D and $AGENT_PROFILE as for agenttest/run.py. $KIT: a directory with a
 SKILL.md and scripts/ for the agents, instead of ours (improve.py makes them)."""
 import json, os, random, re, shlex, shutil, struct, subprocess, sys, tempfile, threading, time
 sys.dont_write_bytecode = True
@@ -16,10 +16,11 @@ os.environ.setdefault('KITTY', '/none'); os.environ.setdefault('P9D', '/none')
 import run, tasks, harder
 KIT = os.environ.get('KIT', HERE)
 VM, OUT, ARM = shlex.split(os.environ['VM']), os.path.abspath(sys.argv[1]), sys.argv[2]
-THERE = {'live': ('/run/user/1000/p9/srv', '/home/omarchy'), 'headless': ('/tmp/hd/srv', '/tmp/hd/home')}[ARM]
+HD = os.environ.get('HD', '/tmp/hd')
+THERE = {'live': ('/run/user/1000/p9/srv', '/home/omarchy'), 'headless': (HD + '/srv', HD + '/home')}[ARM]
 FAR = 'The desktop and its terminals are on another machine, "omarchy-vm", and you reach them only by the command p9msg: run what is to be run there with p9msg run. Your own shell and files are not there. The user sits at that screen and watches. '
 PLAIN = 'You look after a computer whose desktop is Omarchy (Hyprland). ' + FAR + 'Begin with p9msg -r README. Do what is asked, check it, and answer briefly.'
-SKILL = 'You look after a computer whose desktop is Omarchy (Hyprland). ' + FAR + 'Read ~/doc/SKILL.md first. Do what is asked, check it, and answer briefly.'
+SKILL = 'You look after a computer whose desktop is Omarchy (Hyprland). ' + FAR + 'Read ~/doc/SKILL.md first: it is on your own side, so with cat, not by p9msg. Do what is asked, check it, and answer briefly.'
 def desk(n): return tasks.desk(n).replace('the layout "master" there, and three', 'three')
 SHOP = {
 'program': '''~/logs/access.log on omarchy-vm is a web server's log. Write ~/bin/topip there, a Python program: "topip [-n N] FILE" prints the N addresses (5 if not given) that were sent the most bytes in answers with a status of 500 or more, a line each as "ADDRESS BYTES", the most first. Some lines are damaged, or have no size: skip them. Try it in a terminal where I can see it, and tell me the top address.''',
@@ -111,6 +112,8 @@ class Desk:
         if 'Hyprland' not in s.msg('-r', 'host'):
             s.end(); sys.exit('no wmfs answers there: ' + THERE[0])
         s.clear()
+        if ARM == 'headless':  # what others typed there may have the answers; a shell writes it when it ends
+            time.sleep(.5); there(': >~/.bash_history')
 
     def msg(s, *a): return subprocess.run([run.BIN + '/p9msg', *a], env=s.env, capture_output=True, text=True, timeout=40).stdout
 

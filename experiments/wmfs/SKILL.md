@@ -10,6 +10,14 @@ A job takes two commands: `look`, then one `batch` (or `form`) with all the rest
 (new terminals, a browser), only the `batch`. They wait and check, and say what isn't so. After "all done and checked"
 answer the user: no second look, no picture of the screen, no `p9msg -r clipboard`. Never `sleep`.
 
+**Do everything in view of the user, unless they tell you not to.** They watch the screen and want to follow:
+
+- Work on the workspace that shows (WS `.`), or `show` the other one first, not last. Hide or cover nothing of theirs.
+- Commands that change or make something, or whose output they asked for: in a terminal that stays (`open`, or `type` into
+  one that is there), not by `sh`, which closes its terminal at once. `sh` and `look 'COMMAND'` are for looking things up.
+- Use the program they would: the browser's window, not curl or yt-dlp; the form, not its file.
+- Leave the result showing. If something can't be done in view, say so before you do it.
+
 ## 1. See all at once
 
     p9msg script look 'cd ~/app; ls -l; head -vc 2500 *; grep -nm3 -iE "error|refused|fail| 50[0-9]" *.log'
@@ -22,7 +30,9 @@ so that you needn't ask twice. `-w '12 14'` only these windows, `-n 40` more lin
 ## 2. Do all at once
 
     p9msg script batch <<'EOF'
-    sh sed -i 's/^size = 0$/size = 10/' ~/app/a.conf && cat ~/app/a.conf
+    show 6
+    open fix 6 2x2:3 sed -i 's/^size = 0$/size = 10/' ~/app/a.conf && cat ~/app/a.conf
+    wait fix
     restart 14
     wait 14 started, port \d+
     open logs 6 2x2:1 tail -f ~/logs/a.log
@@ -32,11 +42,10 @@ so that you needn't ask twice. `-w '12 14'` only these windows, `-n 40` more lin
     type 15 yes, "all" of $it
     put 15 6 2x2:2
     clipsh grep -m1 -i error ~/logs/a.log | cut -d' ' -f2
-    show 6
     EOF
 
-One thing a line, in this order; text is taken as it stands, no quoting. A whole file: `sh cat >~/a.py <<'X'`, its lines,
-`X`. It stops at the first that fails, says why and which lines are not done: give only those again.
+One thing a line, in this order; text is taken as it stands, no quoting. A whole file: `open w . - cat >~/a.py <<'X'`,
+its lines, `X`. It stops at the first that fails, says why and which lines are not done: give only those again.
 WIN is a number, a NAME you gave (also in a batch before), or a whole title.
 
 | | |
@@ -47,7 +56,7 @@ WIN is a number, a NAME you gave (also in a batch before), or a whole title.
 | `type WIN TEXT`, `keys WIN ctrl-c tab f5` | TEXT and Return; keys. What came of it is shown at the end: no `wait` needed |
 | `restart WIN [COMMAND]` | ctrl-c, then the same command, or COMMAND |
 | `wait [60s] WIN [REGEXP]` | till its command ended, or put out a line like it (grep -P) since it began: that for what never ends (top, servers). Without a time it gives up after 6 to 20 s |
-| `sh COMMAND` | on the desktop, prints the output, leaves no terminal |
+| `sh COMMAND` | on the desktop, prints the output, leaves no terminal: only to look something up |
 | `clip TEXT`, `clipsh COMMAND` | clipboard: exactly TEXT (more lines: each after one blank); what COMMAND puts out there |
 | `shot WIN FILE.jpg`, `show WS`, `close WIN...` | picture on your side; workspace on the screen |
 
@@ -57,7 +66,7 @@ counted in); `X,Y,W,H` in pixels, the same way; `-` a tile.
 ## A browser, other programs
 
     p9msg script batch <<'EOF'
-    browse web 1 - example.org/shop
+    browse web . - example.org/shop
     fill web Email = a@b.org
     follow web Sign in
     page web

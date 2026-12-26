@@ -84,7 +84,7 @@ class incident:
     def right(d, x, answer):
         c, pids, w, good, first = x; now = {s: json.loads(d.there(f'cat ~/svc/run/{s}') or '{}') for s in pids}; wins = d.wins(); t = d.msg('-r', f'win/{w[c]}/text')
         fine = all(str(now[c].get('conf', {}).get(k)) == str(v) for k, v in good[c].items() if k != 'pool')
-        return bad({'mended': fine, 'healthy': d.there('~/svc/check').endswith('all healthy\n'), 'the others left alone': all(now[s].get('pid') == p for s, p in pids.items() if s != c),
+        return bad({'mended': fine, 'healthy': 'all healthy' in d.msg('run', '~/svc/check'), 'the others left alone': all(now[s].get('pid') == p for s, p in pids.items() if s != c),
                     'in its own terminal': set(w.values()) <= set(wins) and f'{c}: started' in t and ' ok' in t, 'the check on 1': any('all healthy' in d.msg('-r', f'win/{i}/text') for i, v in wins.items() if v['workspace'] == '1'),
                     'the id': d.msg('-r', 'clipboard').strip() == first, 'and told': c in answer})
 
