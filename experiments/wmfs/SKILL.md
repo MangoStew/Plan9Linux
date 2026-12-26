@@ -1,6 +1,6 @@
 ---
 name: wmfs
-description: Drive a Hyprland desktop (Omarchy) by files - run commands in terminals the user sees, use a browser and other programs, type, read windows, take pictures, fill forms, arrange windows and workspaces, all in two or three commands.
+description: Drive a Hyprland desktop (Omarchy) by files - run commands in terminals the user sees, use a browser, search the web in it, use other programs, type, read windows, take pictures, fill forms, arrange windows and workspaces, all in two or three commands.
 ---
 
 # The desktop, by p9msg
@@ -16,6 +16,8 @@ answer the user: no second look, no picture of the screen, no `p9msg -r clipboar
 - Commands that change or make something, or whose output they asked for: in a terminal that stays (`open`, or `type` into
   one that is there), not by `sh`, which closes its terminal at once. `sh` and `look 'COMMAND'` are for looking things up.
 - Use the program they would: the browser's window, not curl or yt-dlp; the form, not its file.
+- **Search in the browser, always**: whatever you have to look up on the web, also only for yourself (the newest video, an
+  address, a version, how to do something). Not by the WebSearch or WebFetch tools, curl or yt-dlp, unless they ask for that.
 - Close every window you opened once it is of no more use: `close NAME` as the last lines of the batch (an install that
   is done, a look at a file, a tab). What stays is the result they asked for, what must go on running,
   and what failed. Never close a window that you didn't open, unless they ask.
@@ -95,6 +97,11 @@ counted in); `X,Y,W,H` in pixels, the same way; `-` a tile.
 there is none; `tab WIN ADDRESS` in that window, where several are open or they named one. Don't `start` a browser that
 runs, and don't `go` in a tab that is theirs: that loses their page. `close web` closes only your tab. For two pages side
 by side: `window NAME WS CELL ADDRESS`. A browser they named that isn't open: `start web . - brave example.org`.
+
+To search: `browse web . - google.com/search?q=two+words`, on a site that has its own search there
+(`youtube.com/results?search_query=two+words`); then `page web REGEXP` for the results as text, and `follow web TITLE` to open one.
+Search again in the same tab: `go web ADDRESS`. If the page asks to accept cookies or to prove you are human, leave that
+to the user and say so, or use another search site.
 
 Each step waits till the page rests and says its new title; at the end there is a picture: Read it only if the text
 doesn't tell. Where you know the address (a search: `site.org/search?q=two+words`), go straight there.
