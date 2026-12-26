@@ -17,12 +17,16 @@ wait [90s] WIN [REGEXP]         until its command ended, or a line since it bega
                                 asked for a password it shows the window to the user and waits for them (2 min)
 sh COMMAND                      on the desktop's machine, in a terminal that is closed again
 shot WIN FILE                   a picture of it alone, on your side (.jpg .png)
-close WIN...                    (one whose command, waited for, failed stays open)
+close WIN...                    of a browser that was open before only the tab that we opened; a terminal
+                                whose command, waited for, failed stays open
 clip TEXT                       the clipboard, exactly
 clipsh COMMAND                  the clipboard: what COMMAND puts out on the desktop's machine
 show WS                         the workspace on the screen
   windows that aren't terminals; before each next step it waits till the window rests:
-browse NAME WS CELL ADDRESS     a new browser window
+browse NAME WS CELL ADDRESS     a new tab in the browser that is open (the one in view first; . - leaves it where it
+                                is); only if there is none, a browser is started. NAME is its window
+tab WIN ADDRESS                 a new tab in that browser window
+window NAME WS CELL ADDRESS     a second window of the browser that is open, for two pages side by side
 start NAME WS CELL COMMAND      any other program with a window of its own
 go WIN ADDRESS                  in a browser window
 page WIN [REGEXP]               the text of its page, or only the lines like it
@@ -199,13 +203,49 @@ start() { # NAME WS CELL COMMAND: a program with a window of its own
 	[ "$w" = . ] && [ "$c" = - ] || place $id "$w" "$c" || return 1
 	pend[$id]="800 start"
 }
+isbrowser='^(brave-(browser|origin)[a-z-]*|google-chrome[a-z-]*|chromium(-browser)?|firefox[a-z-]*|librewolf|zen(-browser|-bin)?|microsoft-edge[a-z-]*|vivaldi[a-z-]*|ladybird|helium)$'
+tabs=/tmp/look/tabs # "ID PID TITLE": our tab in a window that isn't ours, by its last title
+browser() { # [LIKE] -> id of the browser window to use: in focus, else in view, else the newest; no private one
+	local l o best= a; id=; o=$(windows) || return 1
+	while IFS= read -r l; do
+		get "$l" app; [[ ${v,,} =~ $isbrowser ]] && [[ ${v,,} == *"${1:-}"* ]] || continue
+		get "$l" title; [[ $v =~ (Incognito|InPrivate|Private\ Browsing|Private\ Window|\(Private\)) ]] && continue
+		a=0; get "$l" visible; [ "$v" != yes ] || a=1; get "$l" focused; [ "$v" != yes ] || a=2
+		[ -z "$best" ] || [ $a -ge $best ] || continue
+		get "$l" id; id=$v best=$a; done <<<"$o"
+	[ -n "$id" ]
+}
+strip() { get "$(line $1)" w; p=$(p9msg shot -in $1 -r 0,0,$v,40 "$t/sp$1.png" >/dev/null 2>&1 && cksum <"$t/sp$1.png"); }
+bare() { local s=$1; [[ $s =~ ^\([0-9]+\)\ (.*) ]] && s=${BASH_REMATCH[1]}; printf %s "$s"; }
+tab_() { # ID ADDRESS: in a new tab; nothing is typed unless it came
+	local a b; id=$1; shows_ $id; focus $id || return 1
+	title $id; a=$v; strip $id; b=$p; K ctrl-t || return 1
+	until_ 4 newtab "$a" "$b" || { why="no new tab came in window $id; nothing was typed"; return 1; }
+	sleep 0.2; get "$(line $id)" pid; echo "$id $v " >>"$tabs"
+	goto_ "$2" && pend[$id]="800 go $2"
+}
+newtab() { title $id; [ "$v" != "$1" ] || { strip $id; [ -n "$p" ] && [ "$p" != "$2" ]; }; }
+ourtab() { get "$(line $1)" pid; [ -s "$tabs" ] && b=$(grep "^$1 $v " "$tabs" | tail -1) && [ -n "$b" ]; } # -> b
+closetab() { # ID: 0 closed our tab, 1 it failed
+	local a; focus $1 || return 1; title $1; a=$v; b=${b#* }; b=${b#* }
+	[[ " ${touched[*]-} " != *" $1 "* && -n $b ]] || b=${ttl[$1]:-$b}	# in this batch it was seen last
+	[ "$(bare "$a")" = "$(bare "$b")" ] || { why="the tab in front of window $1 is \"$a\", not ours (\"$b\"): it may be the user's, nothing was closed"; return 1; }
+	id=$1; K ctrl-w; until_ 4 closedtab $1 "$a" || { why="the tab \"$a\" is still there; the page may ask something"; return 1; }
+	awk -v i=$1 '{ l[NR]=$0; if ($1==i) k=NR } END { for (n=1;n<=NR;n++) if (n!=k) print l[n] }' "$tabs" >"$t/tabs" && cat "$t/tabs" >"$tabs"
+	unset "pend[$1]"; echo "closed our tab in window $1; the window stays"
+}
+closedtab() { isgone $1 || { title $1; [ "$v" != "$2" ]; }; }
+goto_() { # ADDRESS, in window $id
+	addr "$1"; if [[ $u == '~/'* ]]; then plain 'echo $HOME'; u=file://$(p9msg run "$p" 2>"$t/e")${u#?}; k=$(sed -n 's|^\[window \([0-9]*\)\]$|\1|p' "$t/e"); W win/$k/ctl close; until_ 5 isgone $k; focus $id || return 1; fi
+	K ctrl-l && W win/$id/type "$u" && K delete && K return # delete: what the browser adds by itself
+}
 webact() { # what the line $l says, for the verbs of windows that aren't terminals
 	local v1=$verb c1; word; n=$w; c1=${rest%%$nl*}; find_ "$n" || return 1; touch_ $id
 	isterm $id && [[ $v1 != click && $v1 != double && $v1 != scroll && $v1 != text ]] && { why="window $id is a terminal; $v1 is for a browser"; return 1; }
 	focus $id || return 1; pend[$id]="800 $v1 $c1"
 	case $v1 in
-	go) addr "$rest"; if [[ $u == '~/'* ]]; then plain 'echo $HOME'; u=file://$(p9msg run "$p" 2>"$t/e")${u#?}; k=$(sed -n 's|^\[window \([0-9]*\)\]$|\1|p' "$t/e"); W win/$k/ctl close; until_ 5 isgone $k; focus $id || return 1; fi
-		K ctrl-l && W win/$id/type "$u" && K delete && K return;; # delete: what the browser adds by itself
+	go) goto_ "$rest";;
+	tab) unset "pend[$id]"; tab_ $id "$rest";;
 	find) find_text "$rest" && echo "found in window $id: $rest"; pend[$id]="350 find";;
 	follow) follow "$rest"; k=$?; seen[$id]=; return $k;;
 	fill) fill "${rest%% = *}" "${rest#* = }";;
@@ -227,7 +267,7 @@ secs() { [[ $w =~ ^[1-9][0-9]{0,3}s$ ]] && lim=${w%s} && word; }
 for l in "${L[@]}"; do
 	rest=$l; word; verb=$w why=
 	case $verb in
-	open|start|browse) { word && n=$w && word && word; } && [ $verb = open -o -n "$rest" ] || { why="$verb NAME WS CELL $([ $verb = browse ] && echo ADDRESS || echo COMMAND)"; no; continue; }
+	open|start|browse|window) { word && n=$w && word && word; } && [ $verb = open -o -n "$rest" ] || { why="$verb NAME WS CELL $([ $verb = browse -o $verb = window ] && echo ADDRESS || echo COMMAND)"; no; continue; }
 		okcell "$w" || no
 		[[ $n =~ ^[0-9]+$ ]] && { why="a NAME can't be a number"; no; }
 		[ -n "${name[$n]:-}" ] && { why="$n is opened twice"; no; }; name[$n]=-;;
@@ -236,7 +276,7 @@ for l in "${L[@]}"; do
 	tile|columns|close) [ $verb = close ] || { word || { why="$verb WS WIN..."; no; continue; }; }
 		word || { why="which windows?"; no; continue; }
 		while :; do find_ "$w" || no; word || break; done;;
-	type|keys|shot|text|go|find|follow|fill|click|double|scroll) { word && n=$w && [ -n "$rest" ]; } || { why="$verb needs WIN and more; batch -h"; no; continue; }
+	type|keys|shot|text|go|tab|find|follow|fill|click|double|scroll) { word && n=$w && [ -n "$rest" ]; } || { why="$verb needs WIN and more; batch -h"; no; continue; }
 		find_ "$n" || no
 		case $verb in
 		fill) [[ $rest == ?*" = "* ]] || { why="fill WIN LABEL = TEXT"; no; };;
@@ -247,7 +287,7 @@ for l in "${L[@]}"; do
 	restart|wait|page) word && { [ $verb = restart ] || secs || :; } && find_ "$w" || { why=${why:-"$verb which window?"}; no; };;
 	sh|clip|clipsh) [ -n "$rest" ] || { why="$verb what?"; no; };;
 	show) word || { why="show which workspace?"; no; };;
-	*) why="no such thing to do: open put tile columns type keys restart wait sh shot close clip clipsh show; browse start go page find follow fill text click double scroll. (More lines of text for sh: <<'X' ... X, or begin each with a blank)"; no; [ $bad -lt 4 ] || break;;
+	*) why="no such thing to do: open put tile columns type keys restart wait sh shot close clip clipsh show; browse tab window start go page find follow fill text click double scroll. (More lines of text for sh: <<'X' ... X, or begin each with a blank)"; no; [ $bad -lt 4 ] || break;;
 	esac
 done
 [ -z "$lost" ] || echo "batch: a WIN is one of: $(sed -n 's/^id=\([0-9]*\) title="\([^"]*\)".*/\1 (\2)/p' <<<"$W" | paste -sd' ')" >&2
@@ -408,8 +448,19 @@ one() { # the line $l
 	type|keys) c=$rest; word; find_ "$w" || return 1; touch_ $id
 		isterm $id || { rest=$c; webact; return; }
 		typed+=" $id" typedin[$id]=1; [ $verb = type ] && W win/$id/type "$rest$nl" || W win/$id/keys "$rest";;
-	go|find|follow|fill|page|text|click|double|scroll) webact;;
-	start|browse) word; n=$w; word; k=$w; word; c=$rest
+	go|tab|find|follow|fill|page|text|click|double|scroll) webact;;
+	start|browse|window) word; n=$w; word; k=$w; word; c=$rest
+		if [ $verb = start ]; then
+			[[ $c =~ ^(brave|google-chrome|chromium|firefox|zen|librewolf|microsoft-edge|vivaldi) ]] && browser "${BASH_REMATCH[1]}" && {
+				why="that browser is open already, window $id: tab $id ADDRESS, or for two pages side by side: window NAME WS CELL ADDRESS"; return 1; }
+		elif browser; then
+			if [ $verb = window ]; then
+				focus $id || return 1; old=$(ids); K ctrl-n && until_ 6 newids 1 || { why="no new window came from window $id"; return 1; }
+				id=${new%%$nl*}; name[$n]=$id; keep "$n" $id; touch_ $id; echo "opened $n: window $id, of the browser that was open"; sleep 0.3
+				focus $id && goto_ "$c" || return 1; pend[$id]="800 go $c"
+			else touch_ $id; tab_ $id "$c" || return 1; name[$n]=$id; keep "$n" $id; echo "opened $n: a new tab in the browser that was open, window $id"; fi
+			[ "$k" = . ] && [ "$w" = - ] || place $id "$k" "$w"; return
+		fi
 		[ $verb = start ] || { addr "$c"; [[ $u != '~'* ]] || u=file://\$HOME${u#?}; u=${u//\"/%22}; u=${u//\`/%60}; [[ $u == *'$HOME'* ]] || u=${u//\$/%24}; c="omarchy-launch-browser --new-window \"$u\""; }
 		start "$n" "$k" "$w" "$c";;
 	restart) word; find_ "$w" || return 1; touch_ $id; typedin[$id]=
@@ -429,6 +480,7 @@ one() { # the line $l
 	close) c=; while word; do find_ "$w" || return 1
 			# what failed there is still to be read
 			if [ -n "${waited[$id]:-}" ] && atprompt $id && [ "$status" != 0 ]; then warn+="window $id ended with exit status $status, so it was left open. "; continue; fi
+			if ourtab $id; then closetab $id || return 1; continue; fi
 			W win/$id/ctl close || return 1; c+=" $id"; done
 		[ -n "$c" ] || return 0
 		for id in $c; do until_ 5 isgone $id || { why="window $id is still there; it may ask something"; return 1; }; gone[$id]=1; done
@@ -580,6 +632,11 @@ done
 todo+=("${L[@]:$i}")
 for id in $typed; do still $id & done; wait
 rested || failed+="${failed:+; }$why"
+# our tabs are known again by their titles
+if [ -s "$tabs" ]; then
+	while read -r id a b; do get "$(line $id)" pid; [ "$v" = "$a" ] || continue
+		[[ " ${touched[*]-} " != *" $id "* ]] || { title $id; b=$v; }; echo "$id $a $b"; done <"$tabs" >"$t/tabs"; cat "$t/tabs" >"$tabs"
+fi
 # the places last: windows can move one another
 for id in "${!cell[@]}"; do [ -n "${gone[$id]:-}" ] || until_ 2 placed $id || warn+="$why. "; done
 [ -n "$shown" ] && { showing "$shown" || W workspaces "$shown"; until_ 3 showing "$shown" || warn+="workspace $shown doesn't show. "; }

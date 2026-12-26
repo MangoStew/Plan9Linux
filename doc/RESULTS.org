@@ -1773,3 +1773,5 @@ Hiccups:
   the podcast in 1 min 40 s, all in view.
 - But then Brave "disappeared": the page's own example said =show .=, which made a workspace named "." that no number key reaches. =.= is now the
   workspace that shows, for =show=, =tile= and =columns= too. The page's examples have to be run before they are given out.
+- =browse= opens a tab in the browser that is open, and starts one only if there is none; =close= then closes that tab, and only if it is the one in front
+  (known by its title: a page that changes its title by itself, as YouTube going on to the next video, is left open). Tried headless with Brave, not by an agent.

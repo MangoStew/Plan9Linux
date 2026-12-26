@@ -17,7 +17,7 @@ answer the user: no second look, no picture of the screen, no `p9msg -r clipboar
   one that is there), not by `sh`, which closes its terminal at once. `sh` and `look 'COMMAND'` are for looking things up.
 - Use the program they would: the browser's window, not curl or yt-dlp; the form, not its file.
 - Close every window you opened once it is of no more use: `close NAME` as the last lines of the batch (an install that
-  is done, a look at a file, a second browser window). What stays is the result they asked for, what must go on running,
+  is done, a look at a file, a tab). What stays is the result they asked for, what must go on running,
   and what failed. Never close a window that you didn't open, unless they ask.
 - Leave the result showing. If something can't be done in view, say so before you do it.
 
@@ -90,6 +90,11 @@ counted in); `X,Y,W,H` in pixels, the same way; `-` a tile.
     follow web Sign in
     page web
     EOF
+
+**Use the browser that is open.** `browse` opens a new tab in it (`. -` leaves it where it is, in view), and starts one only if
+there is none; `tab WIN ADDRESS` in that window, where several are open or they named one. Don't `start` a browser that
+runs, and don't `go` in a tab that is theirs: that loses their page. `close web` closes only your tab. For two pages side
+by side: `window NAME WS CELL ADDRESS`. A browser they named that isn't open: `start web . - brave example.org`.
 
 Each step waits till the page rests and says its new title; at the end there is a picture: Read it only if the text
 doesn't tell. Where you know the address (a search: `site.org/search?q=two+words`), go straight there.
