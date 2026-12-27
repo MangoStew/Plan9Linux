@@ -114,7 +114,7 @@ echo 'require("nosuch").keys()' >"$T/cfg/p9wm/init.lua"
 start
 check "a broken init.lua: warren"     t "grep -q 'using the built-in warren' $T/log"
 c new
-check "and it works"                 waitfor "rect 1 | grep -qx '14 [0-9]* 786 586'"	# with a bar or not
+check "and it works"                 waitfor "rect 1 | grep -qx '7 [0-9]* 793 593'"	# with a bar or not
 stop
 
 # ---- a user config: a module beside it, hooks, bindings, reload ----

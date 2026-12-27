@@ -21,6 +21,8 @@ import "C"
 import (
 	_ "embed"
 	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"unsafe"
@@ -82,6 +84,45 @@ var prelude string
 // (the default). A file of the same name in ~/.config/p9wm wins.
 var modules = map[string]string{"prelude": prelude, "warren": lua.Warren}
 
+// WriteInit makes ~/.config/p9wm/init.lua, with all of warren's keys and
+// settings in it, for someone who has none. $P9WM_MOD, if set, is its modifier.
+func WriteInit() (string, error) {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" {
+		home := os.Getenv("HOME")
+		if home == "" {
+			return "", nil
+		}
+		dir = filepath.Join(home, ".config")
+	}
+	name := filepath.Join(dir, "p9wm", "init.lua")
+	if _, err := os.Lstat(name); err == nil {
+		return "", nil // theirs, or a link of theirs that leads nowhere now
+	}
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		return "", err
+	}
+	src := lua.Init
+	if mod := os.Getenv("P9WM_MOD"); mod == "alt" || mod == "ctl" {
+		src = strings.Replace(src, `local mod = "super"`, `local mod = "`+mod+`"`, 1)
+	}
+	// whole or not at all: a half would be taken for theirs the next time
+	f, err := os.CreateTemp(filepath.Dir(name), ".init.lua.*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.WriteString(src)
+	err = errors.Join(err, f.Chmod(0o644), f.Close())
+	if err == nil {
+		err = os.Link(f.Name(), name) // unlike a rename, never over another
+	}
+	if err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
 func addModules() {
 	for name, src := range modules {
 		cn, cs := C.CString(name), C.CString(src)
@@ -93,6 +134,9 @@ func addModules() {
 
 // Module returns a built-in policy module's source (for p9wm -module).
 func Module(name string) (string, error) {
+	if name == "init" {
+		return lua.Init, nil
+	}
 	src, ok := modules[name]
 	if !ok {
 		return "", errors.New("no module " + name + " built in")

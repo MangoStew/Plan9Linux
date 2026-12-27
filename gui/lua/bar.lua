@@ -23,7 +23,8 @@
 --
 -- With -do, clicks go to the window manager, as p9msg do TEXT does. With -tell
 -- NAME the lines come from there: its events "tell NAME LINE" (wm.tell in
--- Lua). Then "do NAME" asks for the first, and the line "quit" ends it.
+-- Lua). Then "do NAME" asks for the first, and the line "quit" ends it;
+-- "margin 7,7,0,7" moves it.
 --
 -- With -tray, the icons that other programs want there (/wm/tray, by p9session)
 -- are at the right, before that text. A click opens the program, button 3 its menu.
@@ -444,6 +445,12 @@ wm.on(function(l)
 	if opt.tell ~= "" and l:sub(1, #opt.tell + 6) == "tell " .. opt.tell .. " " then
 		l = l:sub(#opt.tell + 7)
 		if l == "quit" then quit() end
+		local m = l:match("^margin ([%d,-]+)$")
+		if m then
+			margin = numbers(m, 4)
+			for _, p in pairs(bars) do p:set{ margin = margin } end
+			return
+		end
 		show(l)
 	end
 end)

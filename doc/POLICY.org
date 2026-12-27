@@ -11,6 +11,10 @@ menu holds, where windows go. Lua 5.4 runs inside p9wm, on the core thread.
 2. =~/.config/p9wm/init.lua= (=$XDG_CONFIG_HOME= is respected)
 3. the built-in =warren= with its keys
 
+Under =p9run=, someone without an =init.lua= gets one on the first start: =gui/lua/init.lua=, with the modifier, all of
+warren's settings and keys, and an autostart list to fill in. p9wm doesn't touch it again, so keys of later versions
+aren't in it. To start over: =p9wm -module init >~/.config/p9wm/init.lua=.
+
 =require= looks in =~/.config/p9wm/= first, then the built-in modules:
 =warren=, =prelude=. =p9wm -module warren= prints one, to copy and edit.
 
@@ -32,14 +36,16 @@ wm.bind("super-a", function() wm.new(0, 0, 900, 700, "acme") end)
 #+begin_src lua
 -- warren, the default: workspaces, dwindle/master/monocle/float, a scratchpad
 local warren = require "warren"
-warren.gap = 12                   -- 0, with warren.edge = 0: no gaps
+warren.gap = 12                   -- between windows; half of it at the edges, round the bar too; 0: none
+warren.radius = 9                 -- corners, of windows and the bar
+warren.autostart = { "firefox", function() wm.new(0, 0, 900, 700, "acme") end }   -- once, not in a reload
 warren.layout = "master"          -- one large, the rest stacked, as in dwm
 warren.keys()                     -- see warren.lua
 warren.start()                    -- after the settings
 #+end_src
 
-Its keys: "warren's keys", below. Another modifier than super, without an =init.lua=:
-=P9WM_MOD=alt p9run= (or =ctl=).
+Its keys: "warren's keys", below. Another modifier than super: =warren.mod=, or before there is
+an =init.lua=: =P9WM_MOD=alt p9run= (or =ctl=).
 
 * The look
 

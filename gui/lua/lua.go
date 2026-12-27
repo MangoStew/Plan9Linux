@@ -12,6 +12,11 @@ import "embed"
 //go:embed warren.lua
 var Warren string
 
+// Init is the init.lua that p9wm makes for someone who has none.
+//
+//go:embed init.lua
+var Init string
+
 //go:embed greet.lua
 var Greet []byte
 

@@ -1530,3 +1530,11 @@ Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do w
 - They are looked at every 5 or 10 seconds, not told of changes; the volume and brightness also right after =level=.
 - =bluetoothctl= without its daemon waits for one, so it is asked only if =bluetoothd= runs.
 - A network not used before is grey in the menu: its password has to be given in a terminal.
+
+** warren's first init.lua, edges and corners (2026-12-27; headless only, tty2 untried)
+
+- p9wm makes =init.lua= only as p9run's own (=P9WM_SESSION=), so tests and nested ones leave a home alone. =test/initlua.lua=
+  runs it and =warren.keys()= with all of warren's functions replaced, and compares what each key does, and the settings it names.
+- Edges are 7 (were 14), as over and under the bar; the bar follows =setgap= by =tell bar margin=. Corners 9 (were 12; the bar 16).
+- p9wm drops the events of the time in which it reads a policy, so a window made then isn't tiled: =warren.autostart= runs
+  after it, by a timer.

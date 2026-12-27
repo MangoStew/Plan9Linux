@@ -146,7 +146,7 @@ func main() {
 	probe := flag.Bool("probe", false, "kms: list the outputs, try the GPU, and exit, showing nothing")
 	timeout := flag.Duration("timeout", 0, "quit after this long (a safety net when trying -b kms)")
 	init := flag.String("init", "", "policy file instead of ~/.config/p9wm/init.lua (none: no policy)")
-	module := flag.String("module", "", "print a built-in policy module (prelude, warren) and exit")
+	module := flag.String("module", "", "print a built-in policy module (prelude, warren), or init: the init.lua made for who has none; and exit")
 	usage.Parse(help)
 
 	if *module != "" {
@@ -159,6 +159,14 @@ func main() {
 	}
 	if *init != "" {
 		os.Setenv("P9WM_INIT", *init)
+	}
+	// p9run's own p9wm, not one for a test or inside it
+	if srv := os.Getenv("P9SRV"); os.Getenv("P9WM_INIT") == "" && srv != "" && os.Getenv("P9WM_SESSION") == srv {
+		if name, err := wm.WriteInit(); err != nil {
+			log.Printf("no init.lua made: %v", err)
+		} else if name != "" {
+			log.Printf("made %s", name)
+		}
 	}
 	if *backend == "win" {
 		*ns = true // else programs here find the other p9wm's window on /wm, and take it

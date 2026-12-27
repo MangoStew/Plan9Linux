@@ -21,7 +21,7 @@
 --	mod-shift-l	lock	mod-shift-r	reload	mod-shift-q	quit
 -- mod-button1 moves, mod-button3 resizes (they float it), mod-button2 tiles.
 --
--- In ~/.config/p9wm/init.lua:
+-- In ~/.config/p9wm/init.lua (p9run makes one with all of it: gui/lua/init.lua):
 --	local warren = require "warren"
 --	warren.gap = 12		-- and so on, then
 --	warren.keys()
@@ -37,7 +37,8 @@ end
 local warren = {
 	mod = mod,
 	gap = 14,		-- between windows, and half of that...
-	edge = 7,		-- ...plus this at the monitor's edges
+	edge = 0,		-- ...plus this at the monitor's edges, round the bar too
+	radius = 9,		-- of the windows' corners and the bar's
 	split = 0.5,		-- the first window's share
 	layout = "dwindle",
 	slide = 0.12,		-- how far workspaces slide, of the monitor's width
@@ -52,6 +53,7 @@ local warren = {
 	-- in the bar, in this order, those that the machine has: gui/lua/modules.lua; or false
 	modules = { "cpu", "mem", "temp", "wired", "wifi", "bt", "light", "vol", "mic", "bat" },
 	tray = true,		-- icons of programs in the bar (/wm/tray, by p9session)
+	autostart = {},		-- commands or functions, run once: not again in a reload
 	follow = false,		-- true: the window the pointer goes into is the current one
 	session = true,		-- under p9run: p9session is also /wm/session (idle and sleep lock, your programs) and /wm/settings
 	-- A burrow under the pines. The blue only says "you are here". The
@@ -278,12 +280,17 @@ local function startwall()
 	haswall = warren.wallpaper and true or false
 	if haswall then wm.spawn("p9ui :wall -tell wallpaper " .. quoted(warren.wallpaper)) end
 end
+-- The bar is as far from the edges as windows are, and they from it.
+local function barmargin()
+	local out = math.max(0, math.floor(warren.edge + warren.gap / 2))
+	return string.format("%d,%d,0,%d", out, out, out)
+end
 local theme
 local function startbar()
 	wm.tell("bar quit")
 	if warren.bar then
 		local more = type(warren.bar) == "string" and warren.bar
-			or "-size 0x32 -margin 10,14,0,14 -radius 16 -pad 8 -bg " .. warren.colors.bg:gsub("^#", ""):sub(1, 6) .. "d0"
+			or string.format("-size 0x32 -margin %s -radius %d -pad 8 -bg ", barmargin(), math.floor(tonumber(wm.styled("radius")) or warren.radius)) .. warren.colors.bg:gsub("^#", ""):sub(1, 6) .. "d0"
 		wm.spawn(string.format("p9ui :bar -tell bar -do %s -font %s -fg %s -bg %s %s %s", warren.tray and "-tray" or "",
 			quoted(warren.font), warren.colors.fg, warren.colors.bg, more, theme()))
 	end
@@ -378,6 +385,7 @@ function warren.view(n)
 end
 
 function warren.viewlast() warren.view(mon(selmon).last) end
+function warren.viewby(d) warren.view(mon(selmon).ws + d) end	-- as if they lay side by side; none before the first
 function warren.cycle(d) warren.view((mon(selmon).ws - 1 + d) % 9 + 1) end
 
 function warren.send(n)
@@ -455,6 +463,7 @@ end
 
 function warren.setgap(d)
 	warren.gap = math.min(80, math.max(0, warren.gap + d))
+	if warren.bar == true then wm.tell("bar margin " .. barmargin()) end
 	warren.arrange()
 end
 
@@ -480,7 +489,7 @@ end
 
 function warren.togglefloating(id)
 	id = id or sel
-	if id then warren.setfloating(id, not win[id].float) end
+	if win[id] then warren.setfloating(id, not win[id].float) end
 end
 
 function warren.full() if sel then wm.full(sel) end end
@@ -756,6 +765,7 @@ wm.onbutton(function(b)
 	return false
 end)
 
+-- The same as in init.lua beside this file; step 15 compares them.
 function warren.keys()
 	local function bind(k, fn) wm.bind(warren.mod .. "-" .. k, fn) end
 	bind("return", warren.terminal)
@@ -795,15 +805,14 @@ function warren.keys()
 	bind("shift-,", function() warren.sendmon(-1) end)
 	bind("shift-.", function() warren.sendmon(1) end)
 	bind("button1", function(b) warren.drag(b, wm.move) end)
-	bind("button2", function(b) if win[b.id] then warren.togglefloating(b.id) end end)
+	bind("button2", function(b) warren.togglefloating(b.id) end)
 	bind("button3", function(b) warren.drag(b, wm.edge) end)
 	for key, l in pairs{ volumeup = { "volume", "up" }, volumedown = { "volume", "down" }, mute = { "volume", "mute" },
 		micmute = { "mic", "mute" }, brightnessup = { "brightness", "up" }, brightnessdown = { "brightness", "down" } } do
 		wm.bind(key, function() warren.level(l[1], l[2]) end)
 	end
-	-- as if the workspaces lay side by side; none before the first
-	wm.bind("swipe3-left", function() warren.view(mon(selmon).ws + 1) end)
-	wm.bind("swipe3-right", function() warren.view(mon(selmon).ws - 1) end)
+	wm.bind("swipe3-left", function() warren.viewby(1) end)
+	wm.bind("swipe3-right", function() warren.viewby(-1) end)
 	bind("shift-r", wm.reload)
 	bind("shift-l", wm.lock)
 	bind("shift-q", wm.quit)
@@ -811,7 +820,7 @@ end
 
 local function look()
 	local c = warren.colors
-	wm.defaultstyle{ border = 2, radius = 12, anim = 120, alpha = true, blur = 2,
+	wm.defaultstyle{ border = 2, radius = warren.radius, anim = 120, alpha = true, blur = 2,
 		shadow = { 26, "00000090", 0, 8 }, opacity = { 1, 0.95 }, active = c.accent, inactive = c.border,
 		background = c.bg, menu = { c.raised, c.accent, c.border, c.fg } }
 end
@@ -923,6 +932,12 @@ function warren.start()
 	end
 	warren.arrange()
 	warren.warmterminal()
+	if old == "" then	-- nobody was here before: not a reload
+		for _, x in ipairs(warren.autostart or {}) do
+			-- once init.lua is read: of windows made before that nobody hears
+			wm.after(1, type(x) == "function" and x or function() wm.spawn(x) end)
+		end
+	end
 end
 
 return warren

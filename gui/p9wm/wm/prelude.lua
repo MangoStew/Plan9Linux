@@ -158,16 +158,19 @@ function wm.lock() return wm.ctl("lock") end	-- only a password unlocks
 
 -- The look: wm.style{ border = 2, active = {"ffcb00", "ff7a00"}, radius = 10,
 -- blur = 3, ... }; see doc/POLICY.org. What isn't named stays as it is.
-local styled = {}
+local styled, now = {}, {}
 function wm.style(t)
 	for k, v in pairs(t) do
 		styled[k] = true
 		if type(v) == "table" then v = table.concat(v, " ") end
 		if type(v) == "boolean" then v = v and 1 or 0 end
 		local ok, err = wm.req("style " .. k .. " " .. v)
-		if not ok then wm.log("style " .. k .. ": " .. tostring(err)) end
+		if ok then now[k] = v else wm.log("style " .. k .. ": " .. tostring(err)) end
 	end
 end
+
+-- What it was last told of k, as text or a number; nil: nothing.
+function wm.styled(k) return now[k] end
 
 -- A window manager's own look: only what wm.style hasn't been told.
 function wm.defaultstyle(t)

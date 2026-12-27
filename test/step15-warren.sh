@@ -114,27 +114,71 @@ mkdir -p "$T/home/.config/theme"; cp "$T/red.png" "$T/home/.config/theme/wallpap
 (export HOME=$T/home P9WM_SESSION=$T/off/srv; unset XDG_CONFIG_HOME; start off "$T/w.lua"; echo $P >"$T/pid"; wait $P) &
 export NAMESPACE=$T/off/ns P9SRV=$T/off/srv
 check "the theme's wallpaper"    waitfor '[ "$(px 3 300)" = ff0000 ]'
-check "its bar"                  waitfor '[ "$(px 25 20)" = 336b78 ]'
+check "its bar"                  waitfor '[ "$(px 18 20)" = 336b78 ]'
 check "its services"             waitfor 'p9msg -r session/state && p9msg -r settings/colors && p9msg -r notify/log'
 p9msg -w settings/wallpaper "$T/blue wall.png"; p9msg -w settings/colors accent=00cc00
 check "another wallpaper"        waitfor '[ "$(px 3 300)" = 0000ff ]'
-check "another colour"           waitfor '[ "$(px 25 20)" = 00cc00 ]'
+check "another colour"           waitfor '[ "$(px 18 20)" = 00cc00 ]'
 p9msg do reload; sleep 0.6
-check "both kept in a reload"    waitfor '[ "$(px 3 300)" = 0000ff ] && [ "$(px 25 20)" = 00cc00 ]'
+check "both kept in a reload"    waitfor '[ "$(px 3 300)" = 0000ff ] && [ "$(px 18 20)" = 00cc00 ]'
 check "the services: still one"  t '[ $(sessions) = 1 ]'
 p9msg do terminal
-check "the border too"           waitfor '[ "$(px 15 300)" = 00cc00 ]'
+check "the border too"           waitfor '[ "$(px 8 300)" = 00cc00 ]'
 p9msg -w settings/colors reset
-check "reset: warren's again"    waitfor '[ "$(px 25 20)" = 336b78 ] && [ "$(px 15 300)" = 336b78 ]'
+check "reset: warren's again"    waitfor '[ "$(px 18 20)" = 336b78 ] && [ "$(px 8 300)" = 336b78 ]'
 check "no lua errors in it"      t '! grep -i "lua:" $T/off/log'
 p9msg quit; wait
 mkdir "$T/home2"
 (export HOME=$T/home2; unset XDG_CONFIG_HOME; start off "$T/w.lua"; echo $P >"$T/pid"; wait $P) &
 sleep 0.5
-check "with no theme: warren's"  waitfor '[ "$(px 25 20)" = 336b78 ]'
+check "with no theme: warren's"  waitfor '[ "$(px 18 20)" = 336b78 ]'
 check "no session but p9run's, notifications" t '[ $(sessions) = 0 ] && waitfor "p9msg -r notify/log" && ! p9msg -r session/state'
 check "and its pines"            waitfor 'c=$(px 3 300) && [ -n "$c" ] && [ $c != 1b1916 ] && [ $c != 000000 ]'
 p9msg quit; wait
+
+# the init.lua made for who has none: under p9run only, once, with the modifier
+# they had; and warren's room round windows and the bar
+check "init.lua has warren's keys and settings" t 'o=$(lua test/initlua.lua 2>&1); echo "$o"; [ -z "$o" ]'
+n=0
+bare() {	# bare HOME SESSION [MOD]: p9wm without -init; a log each, as the last one's bar may still be ending
+	n=$((n+1)) log=$T/off/log$n
+	(export HOME=$1 P9WM_SESSION=$2 P9WM_MOD=$3; unset XDG_CONFIG_HOME
+	exec p9wm -b headless -gpu off -size 800x600 -term "sleep 600" 2>"$log") & P=$!
+	waitfor 'p9msg -r status | grep -q monitor'
+}
+current() { waitfor "[ \"\$(p9msg -r win/\$(p9msg -r status | grep -o '\"window\":[0-9]*' | tr -dc 0-9)/ctl | awk '{print \$1, \$2, \$3, \$4}')\" = '$1' ]"; }
+I=$T/home3/.config/p9wm/init.lua
+mkdir "$T/home3"
+bare "$T/home3" ""; p9msg do terminal
+check "not for a test's p9wm"    t '[ ! -e "$I" ]'
+check "the room round a window"  current '7 46 793 593'
+stop
+bare "$T/home3" "$P9SRV" alt
+check "made under p9run"         t 'grep -q "^local mod = \"alt\"" "$I" && grep -q "policy $I" $log && [ "$(ls -A "${I%/*}" | grep -c init)" = 1 ]'
+p9msg do terminal
+check "it is the policy"         current '7 46 793 593'
+check "the bar as far from the edges" waitfor '[ "$(px 400 5)" != "$(px 400 9)" ] && [ "$(px 4 23)" != "$(px 9 23)" ]'
+check "and no lua errors"        t '! grep -i "lua:" $log'
+stop
+cat >"$I" <<X
+warren = require "warren"
+warren.wallpaper, warren.lock, warren.osd = false, false, false
+warren.colors.bg = "ffffff" wm.style{ background = "000000", border = 0, shadow = 0, radius = 0, blur = 0 }
+warren.autostart = { "sh -c 'echo ran >>$T/ran'", function() wm.new() end }
+warren.keys() warren.start()
+X
+cp "$I" "$T/theirs"
+bare "$T/home3" "$P9SRV"
+check "theirs is left alone"     cmp "$I" "$T/theirs"
+check "autostart"                t "waitfor '[ -s $T/ran ]' && current '7 46 793 593'"
+row() { for y in $(seq $1 $2); do [ "$(px 60 $y)" = 000000 ] && printf . || printf X; done; }
+check "bar: 7 above, 32 high, 7 below" waitfor '[ "$(row 0 47)" = .......XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.......XX ]'
+check "square, as the windows"   t '[ "$(px 7 7)" != 000000 ] && [ "$(px 792 7)" != 000000 ] && [ "$(px 6 7)" = 000000 ]'
+p9msg do gap 24
+check "another gap: the bar too" t "current '12 56 788 588' && waitfor '[ \"\$(row 9 14)\" = ...XXX ]'"
+p9msg reload; sleep 0.5
+check "no autostart in a reload" t "[ \$(wc -l <$T/ran) = 1 ] && status '\"windows\":[1,'"
+stop
 
 sed -i '/nonsense/d' "$T/plain.lua"
 start on "$T/fx.lua"
