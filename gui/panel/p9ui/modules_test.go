@@ -125,10 +125,16 @@ func TestBarModules(t *testing.T) {
 	p.draw(c)
 	got = table.concat(x, " ")
 	p.press("1", 0, 0, 1) p.wheel("1", "up") p.press("2", 0, 0, 1) p.enter("2") event("tell level brightness up")
+	-- a long title makes way for the middle, which stays there; a short one has all it needs
+	cut = ""
+	function c:text(at, _, s, o) cut = cut .. at .. " " .. s:sub(1, 3) .. " " .. o.width .. "|" end
+	say("ab%{E}" .. ("t"):rep(100) .. "%{c}MID%{r}R") p.draw(c)
+	say("ab%{E}t%{r}R") p.draw(c)
 	`); err != nil {
 		t.Fatal(err)
 	}
 	for k, want := range map[string]string{
+		"cut": "10 ab 359|30 ttt 339|385 MID 379|780 R 10|10 ab 754|30 t 734|780 R 10|",
 		"got": "38 5% [10 55 1] [65 30 2] 95 x", "did": "do volume mute|do volume up|", "menus": "2", "tip": "none", "looked": "lightlight",
 	} {
 		if got := L.GetGlobal(k).String(); got != want {

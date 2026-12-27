@@ -36,8 +36,8 @@ end
 
 local warren = {
 	mod = mod,
-	gap = 14,		-- between windows, and half of that...
-	edge = 0,		-- ...plus this at the monitor's edges, round the bar too
+	gap = 7,		-- between windows, at the monitor's edges, and round the bar
+	edge = nil,		-- another room at the edges and round the bar: this, and half of gap
 	radius = 9,		-- of the windows' corners and the bar's
 	split = 0.5,		-- the first window's share
 	layout = "dwindle",
@@ -52,6 +52,7 @@ local warren = {
 	notify = true,		-- /wm/notify, by p9session, if nobody has it
 	-- in the bar, in this order, those that the machine has: gui/lua/modules.lua; or false
 	modules = { "cpu", "mem", "temp", "wired", "wifi", "bt", "light", "vol", "mic", "bat" },
+	clock = "%d %b  %H:%M  %A",	-- in the middle of the bar, as strftime has it; or false
 	tray = true,		-- icons of programs in the bar (/wm/tray, by p9session)
 	autostart = {},		-- commands or functions, run once: not again in a reload
 	follow = false,		-- true: the window the pointer goes into is the current one
@@ -256,8 +257,8 @@ function warren.bartext(name)
 	end
 	local w = sel and name == selmon and wm.window(sel)
 	return table.concat(t)
-		.. "%{c}" .. plaintext(w and w.label or "")
-		.. string.format("%%{r}%%{A:on %s layout}%%{F%s}%s%%{F-}%%{A}  %s %%{D:%%a %%d %%b  %%H:%%M}", name, c.dim, layoutof(name), moduletext())
+		.. string.format("  %%{A:on %s layout}%%{F%s}%s%%{F-}%%{A}%%{E}  %s", name, c.dim, layoutof(name), plaintext(w and w.label or ""))
+		.. "%{c}" .. (warren.clock and "%{D:" .. warren.clock .. "}" or "") .. "%{r}" .. moduletext()
 end
 
 local lastbar
@@ -281,8 +282,9 @@ local function startwall()
 	if haswall then wm.spawn("p9ui :wall -tell wallpaper " .. quoted(warren.wallpaper)) end
 end
 -- The bar is as far from the edges as windows are, and they from it.
+local function edge() return warren.edge or warren.gap / 2 end
 local function barmargin()
-	local out = math.max(0, math.floor(warren.edge + warren.gap / 2))
+	local out = math.max(0, math.floor(edge() + warren.gap / 2))
 	return string.format("%d,%d,0,%d", out, out, out)
 end
 local theme
@@ -347,7 +349,7 @@ function warren.arrange()
 		end
 	end
 	for _, o in ipairs(outs) do
-		local e = warren.edge
+		local e = edge()
 		arrangers[layoutof(o.name)](tiled(o.name),
 			{ o.use.x0 + e, o.use.y0 + e, o.use.x1 - e, o.use.y1 - e })
 	end

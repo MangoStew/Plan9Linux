@@ -175,9 +175,11 @@ row() { for y in $(seq $1 $2); do [ "$(px 60 $y)" = 000000 ] && printf . || prin
 check "bar: 7 above, 32 high, 7 below" waitfor '[ "$(row 0 47)" = .......XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.......XX ]'
 check "square, as the windows"   t '[ "$(px 7 7)" != 000000 ] && [ "$(px 792 7)" != 000000 ] && [ "$(px 6 7)" = 000000 ]'
 p9msg do gap 24
-check "another gap: the bar too" t "current '12 56 788 588' && waitfor '[ \"\$(row 9 14)\" = ...XXX ]'"
+check "another gap: the bar too" t "current '24 80 776 576' && waitfor '[ \"\$(row 21 26)\" = ...XXX ]'"
 p9msg reload; sleep 0.5
-check "no autostart in a reload" t "[ \$(wc -l <$T/ran) = 1 ] && status '\"windows\":[1,'"
+p9msg do gap 7; p9msg do terminal
+check "as much between windows"  t "current '403 46 793 593' && p9msg do view 2 && p9msg do view 1 && p9msg rune 0xF011 8 && current '7 46 396 593'"
+check "no autostart in a reload" t "[ \$(wc -l <$T/ran) = 1 ] && status '\"windows\":[2,'"
 stop
 
 sed -i '/nonsense/d' "$T/plain.lua"

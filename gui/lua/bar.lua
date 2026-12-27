@@ -6,6 +6,8 @@
 -- Each line of standard input replaces the last. In it,
 --
 --	%{l} %{c} %{r}        what follows is at the left, in the middle, at the right
+--	%{E}                  what follows, at the left, is cut short where the middle
+--	                      needs the room; without it the middle makes way
 --	%{F#RRGGBB} %{B#RRGGBB}   its colour and what is behind it, with AA perhaps; %{F-} %{B-}: as before
 --	%{P#RRGGBB}           a round label of that colour behind it, no narrower than high; %{P-}
 --	%{G:dot} %{G:ring} %{G:line}   a small shape in the text's colour; a line
@@ -156,10 +158,10 @@ local function parse(l, out)
 	local ps, ticks = {}, nil
 	local at, ink, back, pill, mine = "l", fg, nil, false, true
 	local clicks = {}	-- never changed, only replaced: pieces share it
-	local text = ""
+	local text, cut = "", false
 	local function add(shape, mod)
 		if mine and (shape or mod or text ~= "") then
-			ps[#ps + 1] = { at = at, text = text, shape = shape, mod = mod, fg = ink, bg = back, pill = pill, clicks = clicks }
+			ps[#ps + 1] = { at = at, text = text, shape = shape, mod = mod, cut = cut, fg = ink, bg = back, pill = pill, clicks = clicks }
 		end
 		if not shape then text = "" end
 	end
@@ -180,7 +182,9 @@ local function parse(l, out)
 			local k, v = tag:sub(1, 1), tag:sub(2)
 			if k ~= "D" then add() end
 			if k == "l" or k == "c" or k == "r" then
-				at = k
+				at, cut = k, false
+			elseif k == "E" then
+				cut = true
 			elseif k == "F" then
 				ink = color(v) or fg
 			elseif k == "B" or k == "P" then
@@ -283,7 +287,10 @@ local function newbar(name)
 	function p.draw(c)
 		local ps, ticks = parse(line, name)
 		local h, sum = p.h, { l = 0, c = 0, r = 0 }
-		for _, q in ipairs(ps) do sum[q.at] = sum[q.at] + width(q, h) end
+		for _, q in ipairs(ps) do
+			local w = width(q, h)
+			if not (q.cut and q.at == "l") then sum[q.at] = sum[q.at] + w end
+		end
 		c:rect(0, 0, p.w, h, { radius = radius, color = bg })
 		areas = {}
 		-- the ends have what they need, and the middle what is left
@@ -309,6 +316,9 @@ local function newbar(name)
 		end
 		local x = { l = pad, r = right, c = math.min(math.max((p.w - sum.c) / 2, lo), math.max(hi - sum.c, lo)) }
 		local most = { l = p.w - pad, r = p.w - pad, c = hi }
+		for _, q in ipairs(ps) do
+			if q.cut and q.at == "l" then most.l = sum.c > 0 and x.c - 16 or hi end
+		end
 		for _, q in ipairs(ps) do
 			local at, room = x[q.at], most[q.at] - x[q.at]
 			local w = width(q, h)

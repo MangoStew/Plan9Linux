@@ -36,7 +36,7 @@ wm.bind("super-a", function() wm.new(0, 0, 900, 700, "acme") end)
 #+begin_src lua
 -- warren, the default: workspaces, dwindle/master/monocle/float, a scratchpad
 local warren = require "warren"
-warren.gap = 12                   -- between windows; half of it at the edges, round the bar too; 0: none
+warren.gap = 12                   -- between windows, at the edges and round the bar; 0: none
 warren.radius = 9                 -- corners, of windows and the bar
 warren.autostart = { "firefox", function() wm.new(0, 0, 900, 700, "acme") end }   -- once, not in a reload
 warren.layout = "master"          -- one large, the rest stacked, as in dwm
@@ -114,6 +114,7 @@ warren.bar = false                -- or p9ui :bar's arguments: "-size 0x32 -marg
 warren.wallpaper = "/home/me/wall.jpg"   -- p9msg do wallpaper FILE: another; false: none
 warren.colors.accent = "5891d5"  -- after warren.start(): then warren.restyle()
 warren.modules = { "wifi", "vol", "bat" }   -- these, in this order; false: none
+warren.clock = "%H:%M"            -- in the middle; "%d %b  %H:%M  %A" without it
 warren.bartext = function(monitor) return "..." end   -- to say something else
 #+end_src
 
@@ -384,4 +385,5 @@ events from then on; reads block.
 | three fingers left, right (a touchpad) | next, previous workspace |
 | shift-r, shift-q | reload, quit |
 
-In the bar: click a workspace to go there, the layout's name for the next layout.
+The bar has the workspaces, the layout and the current window's title at the left, the time in the middle, the modules at
+the right. In it: click a workspace to go there, the layout's name for the next layout.

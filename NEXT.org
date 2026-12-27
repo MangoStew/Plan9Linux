@@ -113,9 +113,9 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    and the power menu's words when it can't lock (headless only).
 - [ ] 1y. The bar's modules (=gui/lua/modules.lua=), on tty2 (needs you): the wheel and a click on the volume, the wheel on the
    brightness, a click on Wi-Fi and Bluetooth and on something in their menus, the charger in and out. Headless only, tty2 untried.
-- [ ] 1z. warren's first =init.lua= (made under p9run if there is none; =gui/lua/init.lua=), =warren.autostart=, smaller edges
-   (7, as over and under the bar), rounder by less (9, the bar too), on tty2 (needs you): move =~/.config/p9wm/init.lua= away,
-   log in, look at the new one, put a program in autostart, super-minus and super-=. Headless only, tty2 untried.
+- [ ] 1z. warren's first =init.lua= (made under p9run if there is none; =gui/lua/init.lua=), =warren.autostart=, smaller gaps
+   (7, everywhere), rounder by less (9, the bar too), on tty2 (needs you): move =~/.config/p9wm/init.lua= away,
+   log in, look at the new one, put a program in autostart, see the bar (layout and title left, the time in the middle), super-minus and super-=. Headless only, tty2 untried.
 - [ ] 1a. Missing, for package =panel= or p9ui: D-Bus's notifications (mako shows
    them), calendar, icons in the launcher.
    To try on tty2 (needs you): warren's bar and its map, on by default.
@@ -276,7 +276,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step12-kms.sh= | kms.c with a faked seat and commits | 85 |
 | =step13-ports.sh= | emacs by p9wl, mpv, kitty by window files, on the GPU too; p9win's sockets and a rude program (=sock=); run as step 5 | 111 |
 | =step14-views.sh= | wsyswin: a program sees only its own windows; run as step 5 |  |
-| =step15-warren.sh= | warren, its first =init.lua=, and the effects; needs a GPU or llvmpipe | 74 |
+| =step15-warren.sh= | warren, its first =init.lua=, and the effects; needs a GPU or llvmpipe | 75 |
 | =step16-remote.sh= | rcpu, rexport, reconnecting, devices, =/env=; run as step 9 | 38 |
 | =step17-x.sh= | X programs, a window's text; see its top | 19 |
 | =step18-two.sh= | step 9 and 16's main parts between two machines, by ssh to =FAR=user@host=; see its top | 30, without p9mountd there |

@@ -16,8 +16,8 @@ warren.mod = mod
 -- SETTINGS. What is said here is what they are anyway; to change one, take
 -- away the "-- " before it.
 
--- warren.gap = 14		-- between windows; half of it is at the screen's edges and under the bar
--- warren.edge = 0		-- more of that at the edges and under the bar
+-- warren.gap = 7		-- between windows, at the screen's edges, and round the bar
+-- warren.edge = nil		-- another room at the edges and round the bar: this, and half of gap
 -- warren.radius = 9		-- how round the corners of the windows and the bar are; 0: square
 -- warren.layout = "dwindle"	-- or "master", "monocle", "float"
 -- warren.split = 0.5		-- the first window's share
@@ -25,6 +25,7 @@ warren.mod = mod
 -- warren.font = "sans"		-- the bar's and the launcher's
 -- warren.wallpaper = ":pines"	-- or a file: "/home/me/wall.jpg"; false: none
 -- warren.bar = true		-- false: none
+-- warren.clock = "%d %b  %H:%M  %A"	-- 27 Dec  20:47  Sunday, in the middle of the bar; false: none
 -- warren.tray = true		-- programs' icons in the bar
 -- warren.modules = { "cpu", "mem", "temp", "wired", "wifi", "bt", "light", "vol", "mic", "bat" }
 -- warren.term = nil		-- another terminal than kitty: "foot"
