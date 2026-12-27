@@ -12,6 +12,11 @@
 --	                      touches what is beside it, so they make a map
 --	%{A:TEXT}...%{A}      a click on this prints TEXT; %{A3:TEXT} with button 3,
 --	                      4 and 5 the wheel; they may be in one another
+--	%{M:bat}              a module: a small picture and its number, kept right. They
+--	                      are bat wifi wired bt light vol mic cpu mem temp: see
+--	                      modules.lua. What the machine hasn't got takes no room.
+--	                      The pointer on it says more, and a click on wifi or bt
+--	                      has a menu, unless it is in an %{A:}
 --	%{D:%a %d %b %H:%M}   the date, as strftime has it, kept right
 --	%{S:NAME}             what follows is for monitor NAME alone; %{S}: for all
 --	%%                    a %
@@ -79,7 +84,13 @@ local font = { size = points, font = opt.font }
 -- ---- the tray ----
 
 local tray = {}	-- its items, in the order they came
-local ui	-- what its menus are made with
+local ui	-- what its menus are made with; from widgets()
+local function widgets()
+	if not ui then
+		ui = require "widgets"
+		theme.size, theme.font = points, opt.font
+	end
+end
 
 local function trayitem(id)
 	for i, it in ipairs(tray) do if it.id == id then return it, i end end
@@ -136,16 +147,18 @@ local function date(f)
 	return s, f:find("%%[ST]") and 1 or 60
 end
 
--- parse gives the pieces for a monitor, each { at, text or shape, fg, bg, pill,
+local modules, redraw
+
+-- parse gives the pieces for a monitor, each { at, text, shape or mod, fg, bg, pill,
 -- clicks }, and how often the date in it changes, in seconds, if there is one.
 local function parse(l, out)
 	local ps, ticks = {}, nil
 	local at, ink, back, pill, mine = "l", fg, nil, false, true
 	local clicks = {}	-- never changed, only replaced: pieces share it
 	local text = ""
-	local function add(shape)
-		if mine and (shape or text ~= "") then
-			ps[#ps + 1] = { at = at, text = text, shape = shape, fg = ink, bg = back, pill = pill, clicks = clicks }
+	local function add(shape, mod)
+		if mine and (shape or mod or text ~= "") then
+			ps[#ps + 1] = { at = at, text = text, shape = shape, mod = mod, fg = ink, bg = back, pill = pill, clicks = clicks }
 		end
 		if not shape then text = "" end
 	end
@@ -174,6 +187,15 @@ local function parse(l, out)
 			elseif k == "G" then
 				v = v:gsub("^:", "")
 				if v == "dot" or v == "ring" or v == "line" then add(v) end
+			elseif k == "M" then
+				v = v:gsub("^:", "")
+				if mine then
+					if not modules then
+						widgets()
+						modules = require "modules"
+					end
+					if modules.use(v, function() redraw() end) then add(nil, v) end
+				end
 			elseif k == "S" then
 				v = v:gsub("^:", "")
 				mine = v == "" or v == out
@@ -212,6 +234,13 @@ local function round(x) return math.floor(x + 0.5) end
 local function width(p, h)
 	if p.shape == "line" then return round(h * 0.4) end
 	if p.shape then return 2 * round(h / 6) end
+	if p.mod then	-- 7 at both sides, so that one that isn't there leaves no hole
+		local s = modules.state[p.mod]
+		if not s then return 0 end
+		local w = points + 2 + 14
+		if s.text then w = w + 5 + math.max(textwidth(s.text, font), s.room and textwidth(s.room, font) or 0) end
+		return math.ceil(w)
+	end
 	local w = p.w or textwidth(p.text, font)
 	p.w = w
 	if p.pill then
@@ -229,6 +258,13 @@ local function drawpiece(c, p, x, w, h, room)
 		return
 	end
 	if p.bg then c:rect(math.floor(x), 0, round(x + w) - math.floor(x), h, { color = p.bg }) end
+	if p.mod then
+		local s, size = modules.state[p.mod], points + 2
+		local ink = s.urgent and theme.urgent or p.fg
+		modules.icon(c, s.icon, round(x) + 7, round((h - size) / 2), size, ink, theme.dim .. "80")
+		if s.text then c:text(round(x) + 7 + size + 5, h / 2, s.text, { size = points, font = opt.font, color = s.off and theme.dim or ink }) end
+		return
+	end
 	x = p.shape and math.floor(x) or x
 	if p.shape == "line" then
 		c:rect(x, h / 2 - 1, w, 2, { color = p.fg })
@@ -275,11 +311,13 @@ local function newbar(name)
 		for _, q in ipairs(ps) do
 			local at, room = x[q.at], most[q.at] - x[q.at]
 			local w = width(q, h)
-			if not q.pill and not q.shape then w = math.min(w, room) end
-			if room > 0 and w <= room + 1 then
+			if not q.pill and not q.shape and not q.mod then w = math.min(w, room) end
+			if q.mod and w == 0 then
+				-- the machine has none
+			elseif room > 0 and w <= room + 1 then
 				drawpiece(c, q, at, w, h, room)
-				if #q.clicks > 0 then
-					areas[#areas + 1] = q.clicks
+				if #q.clicks > 0 or q.mod then
+					areas[#areas + 1] = { clicks = q.clicks, mod = q.mod, x = at }
 					c:click(at, 0, w, h, #areas)
 				end
 				x[q.at] = at + w
@@ -289,8 +327,12 @@ local function newbar(name)
 		end
 		if ticks then tick(ticks) end
 	end
+	local function under(name) return areas and areas[tonumber(name)] end
+	local function state(a) return a and a.mod and modules.state[a.mod] end
+	local bottom = opt.anchor:find("bottom") and not opt.anchor:find("top")
 	local function act(name, button)
-		local clicks = areas and areas[tonumber(name)]
+		local a = under(name)
+		local clicks, s = a and a.clicks, state(a)
 		for i = clicks and #clicks or 0, 1, -1 do	-- the innermost first
 			if clicks[i].button == button then
 				if opt.act then
@@ -300,6 +342,9 @@ local function newbar(name)
 				end
 				return
 			end
+		end
+		if s and s.menu and button <= 3 then
+			ui.menu{ p = p, x = a.x, y = bottom and -4 or p.h + 4, up = bottom and true or nil, items = s.menu() }
 		end
 	end
 	local function intray(name) return tonumber((name:match("^tray(%d+)$") or "")) end
@@ -314,6 +359,8 @@ local function newbar(name)
 		end
 	end
 	function p.enter(name)
+		local s = state(under(name))
+		if s then return ui.tip(p, under(name).x, bottom and -36 or p.h + 6, s.tip) end
 		local it = trayitem(intray(name))
 		if not it then return end
 		p:redraw()
@@ -321,13 +368,18 @@ local function newbar(name)
 		ui.tip(p, p.w, bottom and -36 or p.h + 6, it.tip ~= "" and it.tip:match("[^\n]*") or it.title)
 	end
 	function p.leave(name)
-		if intray(name) then ui.tip() p:redraw() end
+		if intray(name) then
+			ui.tip()
+			p:redraw()
+		elseif state(under(name)) then
+			ui.tip()
+		end
 	end
 	function p.closed() if bars[name] == p then bars[name] = nil end end
 	return p
 end
 
-local function redraw()
+function redraw()
 	for _, p in pairs(bars) do p:redraw() end
 end
 
@@ -366,8 +418,7 @@ local function show(l)
 end
 
 if opt.icons then
-	ui = require "widgets"
-	theme.size, theme.font = points, opt.font
+	widgets()
 	wm.follow("tray/event", function(l)
 		if not l then
 			tray = {}	-- it starts anew
@@ -385,6 +436,11 @@ end
 
 wm.on(function(l)
 	if l:sub(1, 7) == "output " then return monitors() end
+	local level = modules and l:match("^tell level (%a+) ")	-- osd.lua is changing it
+	if level then
+		level = ({ volume = "vol", brightness = "light" })[level] or level
+		for _, ms in ipairs{ 150, 700 } do after(ms, function() modules.look(level) end) end
+	end
 	if opt.tell ~= "" and l:sub(1, #opt.tell + 6) == "tell " .. opt.tell .. " " then
 		l = l:sub(#opt.tell + 7)
 		if l == "quit" then quit() end

@@ -15,6 +15,7 @@
 --	textwidth(words, { size, font })
 --	imagesize(file)		its width and height; or nil, and what is wrong with it
 --	require "widgets"	buttons, text fields, lists, menus...: see gui/lua/widgets.lua
+--	require "modules"	battery, Wi-Fi, volume...: see gui/lua/modules.lua
 --	theme			colours: bg fg dim border accent ink urgent, and font
 --	arg			the script's arguments; theme.KEY=VALUE sets that
 --

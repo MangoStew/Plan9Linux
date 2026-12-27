@@ -49,6 +49,8 @@ local warren = {
 	osd = true,		-- by p9ui: notifications, and the volume as it changes; or false
 	lock = ":lock",		-- the lock screen's looks, a script for p9ui; false: p9wm's own plain one
 	notify = true,		-- /wm/notify, by p9session, if nobody has it
+	-- in the bar, in this order, those that the machine has: gui/lua/modules.lua; or false
+	modules = { "cpu", "mem", "temp", "wired", "wifi", "bt", "light", "vol", "mic", "bat" },
 	tray = true,		-- icons of programs in the bar (/wm/tray, by p9session)
 	follow = false,		-- true: the window the pointer goes into is the current one
 	session = true,		-- under p9run: p9session is also /wm/session (idle and sleep lock, your programs) and /wm/settings
@@ -216,6 +218,20 @@ local function ink(k)
 	return (math.abs(light(k) - fg) > math.abs(light(k) - bg) and c.fg or c.bg):gsub("^#", ""):sub(1, 6)
 end
 
+-- What the clicks and the wheel do on the modules; wifi and bt have menus of their own.
+local onmodule = {
+	vol = "%{A:volume mute}%{A4:volume up}%{A5:volume down}", mic = "%{A:mic mute}",
+	light = "%{A4:brightness up}%{A5:brightness down}",
+}
+local function moduletext()
+	local t = {}
+	for _, name in ipairs(warren.modules or {}) do
+		local on = onmodule[name] or ""
+		t[#t+1] = on .. "%{M:" .. name .. "}" .. ("%{A}"):rep(select(2, on:gsub("%%{A", "")))
+	end
+	return table.concat(t)
+end
+
 local function plaintext(s) return (s:gsub("%%", "%%%%")) end
 
 function warren.bartext(name)
@@ -239,7 +255,7 @@ function warren.bartext(name)
 	local w = sel and name == selmon and wm.window(sel)
 	return table.concat(t)
 		.. "%{c}" .. plaintext(w and w.label or "")
-		.. string.format("%%{r}%%{A:on %s layout}%%{F%s}%s%%{F-}%%{A}   %%{D:%%a %%d %%b  %%H:%%M}", name, c.dim, layoutof(name))
+		.. string.format("%%{r}%%{A:on %s layout}%%{F%s}%s%%{F-}%%{A}  %s %%{D:%%a %%d %%b  %%H:%%M}", name, c.dim, layoutof(name), moduletext())
 end
 
 local lastbar
@@ -576,6 +592,7 @@ local commands = {
 	full = warren.full, float = function() warren.togglefloating() end,
 	gap = function(n) warren.setgap((tonumber(n) or warren.gap) - warren.gap) end,
 	volume = function(way) warren.level("volume", way) end,
+	mic = function(way) warren.level("mic", way or "mute") end,
 	brightness = function(way) warren.level("brightness", way) end,
 	reload = function() wm.reload() end, quit = function() wm.quit() end,
 	bar = function() bar(true) end,

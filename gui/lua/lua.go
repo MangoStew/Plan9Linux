@@ -22,3 +22,9 @@ var UI embed.FS
 //
 //go:embed widgets.lua
 var Widgets string
+
+// Modules is what it gets by require "modules": the battery, Wi-Fi and so on,
+// for bars.
+//
+//go:embed modules.lua
+var Modules string

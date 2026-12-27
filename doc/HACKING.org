@@ -73,6 +73,7 @@ it doesn't move.
   a slow program harmless.
 - =gui/wmsrv=: the connection to p9wm's files that all our Go programs use (=Dial=, =Read=, =Write=; =panel.Desk= is one).
 - =gui/panel/p9ui/carry.go=: drag and drop between canvases. =gui/lua/widgets.lua=: the widgets, in Lua.
+  =gui/lua/modules.lua=: the bar's battery, Wi-Fi, volume and so on; it reads =/sys= and =/proc=, and asks the usual programs.
 - =gui/session/p9session/tray.go=, =dbus.go=: =/wm/tray=, and what D-Bus it takes.
 - =gui/p9wm/services.go=, =gui/wmsrv=: other programs' trees in =/wm=: =gui/session/p9session=
   (=notify.go=, =settings.go=, the rest is =/wm/session=). The lock: =gui/p9wm/lock.go=, =gui/session/p9auth=; its looks:

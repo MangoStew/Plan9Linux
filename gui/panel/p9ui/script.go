@@ -81,12 +81,13 @@ func run(file string, args []string) error {
 		arg.RawSetInt(i+1, lua.LString(a))
 	}
 	L.SetGlobal("arg", arg)
-	// require "widgets"
-	widgets, err := L.Load(strings.NewReader(scripts.Widgets), "widgets.lua")
-	if err != nil {
-		return err
+	for name, src := range map[string]string{"widgets": scripts.Widgets, "modules": scripts.Modules} { // for require
+		f, err := L.Load(strings.NewReader(src), name+".lua")
+		if err != nil {
+			return err
+		}
+		L.SetField(L.GetField(L.GetGlobal("package"), "preload"), name, f)
 	}
-	L.SetField(L.GetField(L.GetGlobal("package"), "preload"), "widgets", widgets)
 	lib, err := L.Load(strings.NewReader(library), "ui.lua")
 	if err != nil {
 		return err
@@ -158,8 +159,8 @@ func (h *host) server(name string) (*client9p.Fid, error) {
 	if err == nil {
 		return f, nil
 	}
-	if _, e := h.desk.Read("ui"); e == nil { // it is there, and says no
-		return nil, err
+	if _, e := h.desk.Read("ui"); e == nil { // it is there, maybe only since: another script started it
+		return h.desk.Open("ui/"+name, proto.ORDWR)
 	}
 	self, err := os.Executable()
 	if err != nil {

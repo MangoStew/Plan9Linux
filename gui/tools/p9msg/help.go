@@ -44,6 +44,7 @@ These are warren's, the default window manager; an init.lua can have others.
   close                    the window
   terminal, scratchpad
   volume up|down|mute
+  mic mute
   brightness up|down
   wallpaper FILE
   bar                      start it again

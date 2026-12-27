@@ -111,8 +111,10 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    monitors; =pkill -f 'p9ui :lock'= from another VT while it is locked: p9wm's plain one. Headless only, tty2 untried.
    The user says the lock works on tty2 (2026-12-24), once glenda had a password. Left to try: two monitors, the pkill,
    and the power menu's words when it can't lock (headless only).
+- [ ] 1y. The bar's modules (=gui/lua/modules.lua=), on tty2 (needs you): the wheel and a click on the volume, the wheel on the
+   brightness, a click on Wi-Fi and Bluetooth and on something in their menus, the charger in and out. Headless only, tty2 untried.
 - [ ] 1a. Missing, for package =panel= or p9ui: D-Bus's notifications (mako shows
-   them), a volume in the bar, calendar, stats, icons in the launcher.
+   them), calendar, icons in the launcher.
    To try on tty2 (needs you): warren's bar and its map, on by default.
 - [ ] 2. =/wm= under glenda on tty2: the user got "file does not exist" /
    "permission denied" reading =winid= and writing =label= (2026-12-21).

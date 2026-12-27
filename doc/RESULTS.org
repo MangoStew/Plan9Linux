@@ -1522,3 +1522,11 @@ Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do w
 - Not done: drag and drop with Wayland programs; tray icons of X's older kind.
 - *Bug mended*: p9session's D-Bus reader panicked if its connection was closed while it read; nothing did that before.
 - =test/step37-desktop.sh=: 93 checks, also with =P9WM_GPU=on=.
+
+** Modules in the bar (2026-12-27; headless only, tty2 untried)
+
+- =%{M:NAME}= in =p9ui :bar=, and =warren.modules=: bat, wifi, wired, bt, light, vol, mic, cpu, mem, temp. Seen with real values
+  on the desktop (connman, bluez, wpctl); NetworkManager and pactl only pretended (=modules_test.go=).
+- They are looked at every 5 or 10 seconds, not told of changes; the volume and brightness also right after =level=.
+- =bluetoothctl= without its daemon waits for one, so it is asked only if =bluetoothd= runs.
+- A network not used before is grey in the menu: its password has to be given in a terminal.

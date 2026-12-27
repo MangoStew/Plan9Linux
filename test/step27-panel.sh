@@ -201,7 +201,7 @@ ch = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc
 open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
     + ch(b"IDAT", zlib.compress((b"\0" + b"\x30\x60\x90"*w)*h)) + ch(b"IEND", b""))
 X
-{ cat "$T/plain.lua"; echo "warren.bar, warren.wallpaper = '-size 0x24', '$T/wall.png'"; echo 'warren.start()'; } >"$T/b.lua"
+{ cat "$T/plain.lua"; echo "warren.bar, warren.wallpaper = '-size 0x24', '$T/wall.png'"; echo 'warren.modules = false'; echo 'warren.start()'; } >"$T/b.lua"
 start off "$T/b.lua"
 check "warren: a bar and a wallpaper" waitfor '[ $(px 400 300) = 306090 ] && [ $(px 200 12) = 1b1916 ]'
 check "the workspace in it"        waitfor '[ $(px 14 12) = 336b78 ] && [ $(px 11 1) != 336b78 ]'
