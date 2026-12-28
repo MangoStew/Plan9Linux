@@ -248,6 +248,12 @@ static Ext **exts;		/* overlays: bottom to top */
 static int next;
 static int extkbd = -1, extout;	/* focus p9wl knows of */
 static int extmouse;		/* surface the pointer is in, for p9wl */
+static struct {			/* a program of p9wl's holds the pointer: ext.c's "lock" */
+	int s, mode;
+	Rectangle r;
+} hold;
+static int wantmoved;		/* p9wl's "relative" */
+static Point absxy = { -1, -1 };	/* core_mouseabs's last */
 static int outsdirty;
 static int desktop;		/* the policy is one's: it asked for "desk" */
 static int clicked;		/* overlay with kbd 2 that has the keyboard */
@@ -3241,6 +3247,8 @@ extfree(Ext *e)
 	gpu_blurfree(&e->blur);
 	if(extmouse == e->s)
 		extmouse = 0;
+	if(hold.s == e->s)
+		hold.s = 0;
 	free(e);
 }
 
@@ -4530,6 +4538,7 @@ core_exthello(void)
 	outsdirty = 1;
 	extkbd = -1;
 	extmouse = 0;
+	hold.s = wantmoved = 0;
 	extcw = -1;
 	event("bridge");	/* a policy that is a desktop's says so again */
 	s = core_getsnarf();
@@ -4911,6 +4920,84 @@ core_warp(Win *w, Point p)
 	backend->warp(p.x, p.y);
 	core_mouse(p.x, p.y, ui.b, keymods, wm_msec());
 	return nil;
+}
+
+/* What holds the pointer now: 1 locked, 2 kept in *r. Only the current
+ * window may, while the pointer is in it: another one current frees it. */
+static int
+holds(Rectangle *r)
+{
+	if(hold.s == 0 || lk.on || cur == nil || cur->hidden || cur->ext == nil || cur->ext->s != hold.s
+	|| ui.state != Idle && ui.state != Grab || !ptinrect(ui.xy, content(cur)))
+		return 0;
+	*r = rectaddpt(hold.r, content(cur).min);
+	if(!rectclip(r, content(cur)))
+		return 0;
+	return hold.mode;
+}
+
+int
+core_moved(double *x, double *y, double nx, double ny, double dx, double dy, double ux, double uy, uint ms)
+{
+	Rectangle r;
+	int h;
+
+	h = back ? holds(&r) : 0;
+	if((h == 1 || wantmoved && extmouse && !lk.on) && (dx != 0 || dy != 0 || ux != 0 || uy != 0))
+		ext_send("moved %d %d %d %d %u", (int)rint(256*dx), (int)rint(256*dy), (int)rint(256*ux), (int)rint(256*uy), ms);
+	if(h == 1){
+		active();
+		return 1;
+	}
+	if(h == 2){
+		nx = nx < r.min.x ? r.min.x : nx > r.max.x-1 ? r.max.x-1 : nx;
+		ny = ny < r.min.y ? r.min.y : ny > r.max.y-1 ? r.max.y-1 : ny;
+	}
+	*x = nx;
+	*y = ny;
+	return 0;
+}
+
+void
+core_mouseabs(int x, int y, int b, int mods, uint ms)
+{
+	double px, py, dx, dy;
+	int locked;
+
+	if(absxy.x < 0)
+		absxy = ui.xy;
+	dx = x - absxy.x;
+	dy = y - absxy.y;
+	absxy = Pt(x, y);
+	px = ui.xy.x;
+	py = ui.xy.y;
+	locked = core_moved(&px, &py, x, y, dx, dy, dx, dy, ms);
+	if(!locked || b != ui.b)
+		core_mouse(px, py, b, mods, ms);
+}
+
+void
+core_extlock(int s, int mode, int x0, int y0, int x1, int y1)
+{
+	hold.s = s;
+	hold.mode = mode;
+	hold.r = Rect(x0, y0, x1, y1);
+}
+
+void
+core_extwarp(int s, int x, int y)
+{
+	Ext *e;
+
+	e = extof(s);
+	if(e && e->w)
+		core_warp(e->w, Pt(x, y));
+}
+
+void
+core_extrelative(int on)
+{
+	wantmoved = on;
 }
 
 /* Which edges of w a border point grabs: 1 left, 2 right, 4 top, 8 bottom. */
@@ -6205,7 +6292,7 @@ ctl(int nf, char **f, char *rest)
 	if(nf == 0)
 		return reply("!empty ctl message");
 	if(strcmp(f[0], "mouse") == 0 && (nf == 4 || nf == 5)){
-		core_mouse(atoi(f[1]), atoi(f[2]), atoi(f[3]), nf == 5 ? strtol(f[4], nil, 0) : 0, wm_msec());
+		core_mouseabs(atoi(f[1]), atoi(f[2]), atoi(f[3]), nf == 5 ? strtol(f[4], nil, 0) : 0, wm_msec());
 		return reply("");
 	}
 	if(strcmp(f[0], "scroll") == 0 && nf >= 3 && nf <= 5){	/* DX DY [SOURCE [MODS]] */

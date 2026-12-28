@@ -314,7 +314,7 @@ w_dispatch(int revents)
 	while(p9win_event(win, &e))
 		switch(e.type){
 		case P9mouse:
-			core_mouse(e.x, e.y, e.buttons, mods & 15, wm_msec());
+			core_mouseabs(e.x, e.y, e.buttons, mods & 15, wm_msec());
 			break;
 		case P9resize:
 			resized = 1;

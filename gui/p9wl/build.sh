@@ -23,6 +23,8 @@ g idle-inhibit "$wp/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml"
 g fractional-scale "$wp/staging/fractional-scale/fractional-scale-v1.xml"
 g xdg-activation "$wp/staging/xdg-activation/xdg-activation-v1.xml"
 g primary-selection "$wp/unstable/primary-selection/primary-selection-unstable-v1.xml"
+g pointer-constraints "$wp/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml"
+g relative-pointer "$wp/unstable/relative-pointer/relative-pointer-unstable-v1.xml"
 g layer-shell "$wlr/unstable/wlr-layer-shell-unstable-v1.xml"
 $CC -std=gnu11 -O2 -g -Wall -Wno-parentheses $P9WL_CFLAGS -I"$gen" -o "$out" "$src"/*.c "$gen"/*.c \
 	$LDFLAGS $($PKG_CONFIG --cflags --libs wayland-server xkbcommon pixman-1 libdrm)

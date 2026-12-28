@@ -1,7 +1,7 @@
 #!/bin/sh
 # Step-31 test, headless: scrolling, swipes, the settings of mice and
 # touchpads; volume and brightness keys and what p9ui :osd shows; the primary
-# selection and drag and drop between Wayland programs. The devices themselves
+# selection, drag and drop and a locked pointer in Wayland programs. The devices themselves
 # (kms.c, libinput) are for tty2. The sound server and the backlight are pretend.
 #   ./dev.sh ./build.sh && ./dev.sh test/step31-input.sh
 # P9WL_ASAN=1 tests a p9wl built with the address sanitizer.
@@ -65,11 +65,12 @@ wm.bind("super-swipe4-up", function() wm.log("super four up") end)
 wm.bind("play", function() wm.log("played") end)
 E
 xdg=$($PKG_CONFIG --variable=pkgdatadir wayland-protocols)
-for i in "xdg $xdg/stable/xdg-shell/xdg-shell.xml" "primary $xdg/unstable/primary-selection/primary-selection-unstable-v1.xml"; do
+for i in "xdg $xdg/stable/xdg-shell/xdg-shell.xml" "primary $xdg/unstable/primary-selection/primary-selection-unstable-v1.xml" \
+	"cons $xdg/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml" "rel $xdg/unstable/relative-pointer/relative-pointer-unstable-v1.xml"; do
 	set -- $i
 	wayland-scanner client-header $2 $T/$1.h; wayland-scanner private-code $2 $T/$1.c
 done
-$CC -O1 -w -I$T -o $T/bin/inputtest test/inputtest.c $T/xdg.c $T/primary.c $($PKG_CONFIG --cflags --libs wayland-client) || exit 1
+$CC -O1 -w -I$T -o $T/bin/inputtest test/inputtest.c $T/xdg.c $T/primary.c $T/cons.c $T/rel.c $($PKG_CONFIG --cflags --libs wayland-client) || exit 1
 
 p9wm -b headless -gpu off -size 800x600 -wl -init "$T/init.lua" -term "sleep 600" 2>"$T/log" & P=$!
 waitfor 'p9msg -r status | grep -q monitor'; waitfor 'grep -q "Wayland display" $T/log'
@@ -196,6 +197,39 @@ waitfor 'p9msg -r win/7/label'; sleep 0.4
 p9msg mouse 600 300 0; p9msg mouse 600 300 1; waitfor '! p9msg -r win/7/label'; p9msg mouse 610 300 1; p9msg mouse 610 300 0
 p9msg mouse 600 300 0; p9msg scroll 0 30
 check "the one that drags died: the mouse goes on" said a "scroll 0 30 source 0 notches 0 2"
+
+# a program holds the pointer: a is at the left, b at the right
+at() { waitfor "p9msg -r pointer | awk '{print \$4, \$5}' | grep -qx '$1 $2'" || { p9msg -r pointer; return 1; }; }
+cur() { echo current | 9p -a "unix!$T/srv/wsys" write win/$1/ctl; }
+inputtest b lock >"$T/b" 2>&1 & B=$!
+waitfor 'p9msg -r win/8/label'; sleep 0.4
+p9msg mouse 590 300 0; p9msg mouse 600 300 0
+check "how far the mouse went"   said b "moved 10 0"
+p9msg mouse 600 300 1; p9msg mouse 600 300 0
+check "a lock"                   said b locked
+check "buttons go on"            said b "button 0 up"
+clear_; p9msg mouse 650 330 0
+check "locked: it still says how far" said b "moved 50 30"
+check "and the pointer stays"    t 'at 600 300 && never b "^at"'
+p9msg mouse 100 300 0; check "even over there" t 'said b "moved -550 -30" && at 600 300 && never a enter'
+cur 2;	check "another window current: free" said b unlocked
+p9msg mouse 110 300 0; check "it moves" t 'at 110 300 && said a enter'
+clear_; cur 8; p9msg mouse 600 300 0
+check "back: locked again"       said b locked
+p9msg mouse 600 300 1
+check "let go, where the program says" at 410 20
+p9msg mouse 600 300 0
+clear_; p9msg mouse 500 100 0;	check "and free" t 'said b "at 100 100" && at 500 100'
+p9msg mouse 500 100 1; p9msg mouse 500 100 0; said b locked; kill $B; waitfor '! p9msg -r win/8/label'
+p9msg mouse 300 310 0; check "a program that dies lets go" at 300 310
+inputtest b confine >"$T/b" 2>&1 & B=$!
+waitfor 'p9msg -r win/9/label'; sleep 0.4
+p9msg mouse 600 300 0; p9msg mouse 600 300 1; p9msg mouse 600 300 0; sleep 0.2
+check "outside its box: not yet" never b confined
+p9msg mouse 500 100 0; check "in it: confined" said b confined
+p9msg mouse 790 20 0; check "it stays in there" t 'said b "at 149 50" && at 549 50'
+p9msg mouse 549 50 1; p9msg mouse 549 50 0; p9msg mouse 790 590 0; check "until let go" at 790 590
+kill $B; waitfor '! p9msg -r win/9/label'
 
 # keys, and what shows
 level() { waitfor "p9msg -r ui/\$(9p -a 'unix!$T/srv/wsys' ls ui | grep '^[0-9]' | tail -1)/draw | grep -qF '$1'"; }

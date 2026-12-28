@@ -1,9 +1,10 @@
 /* For step31-input.sh: a window that says what the pointer does in it.
- * inputtest NAME [drag|mark|gone]
+ * inputtest NAME [drag|mark|gone|lock|confine]
  *	drag: button 1 drags the text "from NAME", with a red square for a
  *	picture; gone: and the program ends as soon as it does. mark: button 1
  *	makes "mark NAME" the primary selection. Button 2 pastes that. What is
- *	dropped here is taken. */
+ *	dropped here is taken. lock: button 1 locks the pointer, or frees it, with
+ *	10 20 for where it is then; confine: keeps it in 50 50 100x100. */
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <stdio.h>
@@ -15,6 +16,8 @@
 #include <wayland-client.h>
 #include "xdg.h"
 #include "primary.h"
+#include "cons.h"
+#include "rel.h"
 
 static struct wl_display *dpy;
 static struct wl_compositor *comp;
@@ -28,6 +31,11 @@ static struct zwp_primary_selection_device_v1 *pd;
 static struct wl_data_offer *offer, *dropped;
 static struct zwp_primary_selection_offer_v1 *poffer;
 static struct wl_surface *win;
+static struct wl_pointer *ptr;
+static struct zwp_pointer_constraints_v1 *cm;
+static struct zwp_relative_pointer_manager_v1 *rm;
+static struct zwp_locked_pointer_v1 *locked;
+static struct zwp_confined_pointer_v1 *confined;
 static const char *name, *mode = "";
 static int w = 200, h = 200, ready;
 static int infd = -1;
@@ -42,6 +50,8 @@ global(void *d, struct wl_registry *r, uint32_t n, const char *i, uint32_t v)
 	BIND(base, xdg_wm_base_interface, 1);
 	BIND(seat, wl_seat_interface, 5);
 	BIND(ddm, wl_data_device_manager_interface, 3);
+	BIND(cm, zwp_pointer_constraints_v1_interface, 1);
+	BIND(rm, zwp_relative_pointer_manager_v1_interface, 1);
 	BIND(pm, zwp_primary_selection_device_manager_v1_interface, 1);
 }
 static void gone(void *d, struct wl_registry *r, uint32_t n) { }
@@ -95,7 +105,47 @@ static const struct zwp_primary_selection_source_v1_listener psl = { psend, pcan
 static struct { int any, src; double v[2]; int n[2], stop; } ax;
 static void penter(void *d, struct wl_pointer *p, uint32_t n, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) { printf("enter\n"); }
 static void pleave(void *d, struct wl_pointer *p, uint32_t n, struct wl_surface *s) { printf("leave\n"); }
-static void pmotion(void *d, struct wl_pointer *p, uint32_t ms, wl_fixed_t x, wl_fixed_t y) { }
+static void pmotion(void *d, struct wl_pointer *p, uint32_t ms, wl_fixed_t x, wl_fixed_t y)
+{
+	if(cm && (mode[0] == 'l' || mode[0] == 'c'))
+		printf("at %d %d\n", wl_fixed_to_int(x), wl_fixed_to_int(y));
+}
+static void lon(void *d, struct zwp_locked_pointer_v1 *l) { printf("locked\n"); }
+static void loff(void *d, struct zwp_locked_pointer_v1 *l) { printf("unlocked\n"); }
+static const struct zwp_locked_pointer_v1_listener ll = { lon, loff };
+static void con(void *d, struct zwp_confined_pointer_v1 *l) { printf("confined\n"); }
+static void coff(void *d, struct zwp_confined_pointer_v1 *l) { printf("unconfined\n"); }
+static const struct zwp_confined_pointer_v1_listener cl = { con, coff };
+static void
+rmotion(void *d, struct zwp_relative_pointer_v1 *r, uint32_t hi, uint32_t lo, wl_fixed_t x, wl_fixed_t y, wl_fixed_t ux, wl_fixed_t uy)
+{
+	printf("moved %g %g\n", wl_fixed_to_double(x), wl_fixed_to_double(y));
+}
+static const struct zwp_relative_pointer_v1_listener rl = { rmotion };
+static void
+hold(void)
+{
+	struct wl_region *r;
+
+	if(mode[0] == 'l' && locked == NULL){
+		locked = zwp_pointer_constraints_v1_lock_pointer(cm, win, ptr, NULL, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
+		zwp_locked_pointer_v1_add_listener(locked, &ll, NULL);
+	}else if(mode[0] == 'l'){
+		zwp_locked_pointer_v1_set_cursor_position_hint(locked, wl_fixed_from_int(10), wl_fixed_from_int(20));
+		wl_surface_commit(win);
+		zwp_locked_pointer_v1_destroy(locked);
+		locked = NULL;
+	}else if(confined == NULL){
+		r = wl_compositor_create_region(comp);
+		wl_region_add(r, 50, 50, 100, 100);
+		confined = zwp_pointer_constraints_v1_confine_pointer(cm, win, ptr, r, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
+		zwp_confined_pointer_v1_add_listener(confined, &cl, NULL);
+		wl_region_destroy(r);
+	}else{
+		zwp_confined_pointer_v1_destroy(confined);
+		confined = NULL;
+	}
+}
 static void
 pbutton(void *d, struct wl_pointer *p, uint32_t n, uint32_t ms, uint32_t b, uint32_t on)
 {
@@ -122,6 +172,8 @@ pbutton(void *d, struct wl_pointer *p, uint32_t n, uint32_t ms, uint32_t b, uint
 			exit(0);
 		}
 	}
+	if(b == BTN_LEFT && (mode[0] == 'l' || mode[0] == 'c'))
+		hold();
 	if(b == BTN_LEFT && strcmp(mode, "mark") == 0){
 		ps = zwp_primary_selection_device_manager_v1_create_source(pm);
 		zwp_primary_selection_source_v1_add_listener(ps, &psl, NULL);
@@ -215,7 +267,10 @@ main(int argc, char **argv)
 		return 1;
 	wl_registry_add_listener(wl_display_get_registry(dpy), &reg, NULL);
 	wl_display_roundtrip(dpy);
-	wl_pointer_add_listener(wl_seat_get_pointer(seat), &pl, NULL);
+	ptr = wl_seat_get_pointer(seat);
+	wl_pointer_add_listener(ptr, &pl, NULL);
+	if(mode[0] == 'l' || mode[0] == 'c')
+		zwp_relative_pointer_v1_add_listener(zwp_relative_pointer_manager_v1_get_relative_pointer(rm, ptr), &rl, NULL);
 	dd = wl_data_device_manager_get_data_device(ddm, seat);
 	wl_data_device_add_listener(dd, &dl, NULL);
 	pd = zwp_primary_selection_device_manager_v1_get_device(pm, seat);

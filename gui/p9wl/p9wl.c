@@ -59,6 +59,8 @@
 #include "idle-inhibit.h"
 #include "fractional-scale.h"
 #include "primary-selection.h"
+#include "pointer-constraints.h"
+#include "relative-pointer.h"
 #ifdef SYNCOBJ
 #include "syncobj.h"
 #endif
@@ -235,6 +237,22 @@ static int curout, gotouts, wantouts;
 static Surf *kfocus, *msub;	/* keyboard; pointer: the subsurface it is on */
 static struct wl_event_source *frametimer;
 static int framearmed;
+
+/* A program holds the pointer in s: where it is, or inside a region. */
+typedef struct Con Con;
+struct Con {
+	struct wl_list link;		/* cons */
+	struct wl_resource *res;
+	Surf *s;			/* NULL: it is gone */
+	int confine, oneshot, dead;
+	pixman_region32_t *in;		/* NULL: all of s */
+	int hinted;			/* where the program shows a pointer of its own: */
+	double hx, hy;
+};
+static struct wl_list cons, relptrs;
+static Con *con;			/* the one in force */
+static double msx, msy;			/* the pointer, in msub */
+static void checkcon(void);
 
 static int buttons;
 static struct wl_resource *cursurf;
@@ -987,6 +1005,7 @@ setkfocus(Surf *s)
 		conftop(old);
 	if(s && s->top)
 		conftop(s);
+	checkcon();
 }
 
 static void
@@ -1270,6 +1289,9 @@ setmsub(Surf *s, double x, double y)
 					wl_fixed_from_double(x), wl_fixed_from_double(y));
 				ptrframe(p);
 			}
+	msx = x;
+	msy = y;
+	checkcon();
 }
 
 static void
@@ -1310,11 +1332,15 @@ onmouse(Surf *s, int mx, int my, int b, uint32_t ms)
 		sy = y;
 	}
 	setmsub(t, sx, sy);
+	msx = sx;
+	msy = sy;
+	checkcon();
 	ch = (b ^ buttons) & 7;
 	wl_resource_for_each(p, &pointers){
 		if(wl_resource_get_client(p) != clientof(t))
 			continue;
-		wl_pointer_send_motion(p, ms, wl_fixed_from_double(sx), wl_fixed_from_double(sy));
+		if(con == NULL || con->confine)
+			wl_pointer_send_motion(p, ms, wl_fixed_from_double(sx), wl_fixed_from_double(sy));
 		for(i = 0; i < 3; i++)
 			if(ch & (1<<i))
 				wl_pointer_send_button(p, wl_display_next_serial(dpy), ms, code[i],
@@ -1368,6 +1394,243 @@ onscroll(Surf *s, int dx, int dy, int source, uint32_t ms)
 		}
 	for(a = 0; a < 2; a++)
 		moving[a] = !stop && (moving[a] || d[a]) && source != WL_POINTER_AXIS_SOURCE_WHEEL;
+}
+
+/* ---- the pointer held by a program, and how far the mouse moves ----
+ * Only while the pointer is in its window and that has the keyboard: with
+ * another window current the pointer is free. p9wm holds it ("lock"). */
+
+static void
+freecon(Con *c)
+{
+	if(c == con){
+		con = NULL;
+		tell("lock 0 0 0 0 0 0");
+	}
+}
+
+/* c's region is new, or it is in force now. */
+static void
+tellcon(Con *c)
+{
+	Surf *r;
+	Box g, b;
+	pixman_box32_t *e;
+	int k, ox, oy;
+
+	r = rootof(c->s);
+	b = (Box){0, 0, 1<<20, 1<<20};		/* p9wm cuts it to the window */
+	if(c->in || c->s != r){
+		k = kof(r);
+		g = geomof(r);
+		origin(c->s, &ox, &oy);
+		b = (Box){0, 0, c->s->w, c->s->h};
+		if(c->in){
+			e = pixman_region32_extents(c->in);
+			if(e->x1 > b.x0) b.x0 = e->x1;
+			if(e->y1 > b.y0) b.y0 = e->y1;
+			if(e->x2 < b.x1) b.x1 = e->x2;
+			if(e->y2 < b.y1) b.y1 = e->y2;
+		}
+		b.x0 = px(b.x0 + ox, k) - px(g.x0, k);
+		b.x1 = px(b.x1 + ox, k) - px(g.x0, k);
+		b.y0 = px(b.y0 + oy, k) - px(g.y0, k);
+		b.y1 = px(b.y1 + oy, k) - px(g.y0, k);
+	}
+	tell("lock %d %d %d %d %d %d", r->id, c->confine ? 2 : 1, b.x0, b.y0, b.x1, b.y1);
+}
+
+static int
+mayhold(Con *c)
+{
+	if(c->dead || c->s == NULL || c->s != msub || kfocus == NULL || kfocus->top == NULL || rootof(msub) != kfocus)
+		return 0;
+	if(c == con && !c->confine)
+		return 1;
+	return c->in == NULL || pixman_region32_contains_point(c->in, floor(msx), floor(msy), NULL);
+}
+
+static void
+checkcon(void)
+{
+	Con *c;
+
+	if(con && !mayhold(con)){
+		c = con;
+		freecon(c);
+		if(c->oneshot)
+			c->dead = 1;
+		if(c->confine)
+			zwp_confined_pointer_v1_send_unconfined(c->res);
+		else
+			zwp_locked_pointer_v1_send_unlocked(c->res);
+	}
+	if(con)
+		return;
+	wl_list_for_each(c, &cons, link)
+		if(mayhold(c)){
+			con = c;
+			tellcon(c);
+			if(c->confine)
+				zwp_confined_pointer_v1_send_confined(c->res);
+			else
+				zwp_locked_pointer_v1_send_locked(c->res);
+			return;
+		}
+}
+
+static void
+congone(struct wl_resource *r)
+{
+	Con *c = wl_resource_get_user_data(r);
+	Surf *s;
+	Box g;
+	int k, ox, oy;
+
+	if(c == con){
+		freecon(c);
+		if(c->hinted && c->s){
+			s = rootof(c->s);
+			k = kof(s);
+			g = geomof(s);
+			origin(c->s, &ox, &oy);
+			tell("warp %d %d %d", s->id, (int)floor((c->hx + ox)*k/One) - px(g.x0, k),
+				(int)floor((c->hy + oy)*k/One) - px(g.y0, k));
+		}
+	}
+	wl_list_remove(&c->link);
+	freeregion(c->in);
+	free(c);
+	checkcon();
+}
+
+static void
+setconin(Con *c, struct wl_resource *region)
+{
+	freeregion(c->in);
+	c->in = NULL;
+	if(region == NULL)
+		return;
+	NEW(c->in);
+	pixman_region32_init(c->in);
+	pixman_region32_copy(c->in, wl_resource_get_user_data(region));
+}
+
+/* At once, though it should wait for the surface's commit. */
+static void
+con_region(struct wl_client *cl, struct wl_resource *r, struct wl_resource *region)
+{
+	Con *c = wl_resource_get_user_data(r);
+
+	(void)cl;
+	setconin(c, region);
+	checkcon();
+	if(c == con)
+		tellcon(c);
+}
+
+static void
+con_hint(struct wl_client *cl, struct wl_resource *r, wl_fixed_t x, wl_fixed_t y)
+{
+	Con *c = wl_resource_get_user_data(r);
+
+	(void)cl;
+	c->hx = wl_fixed_to_double(x);
+	c->hy = wl_fixed_to_double(y);
+	c->hinted = c->s && c->hx >= 0 && c->hy >= 0 && c->hx < c->s->w && c->hy < c->s->h;
+}
+
+static const struct zwp_locked_pointer_v1_interface locked_impl = { destroyreq, con_hint, con_region };
+static const struct zwp_confined_pointer_v1_interface confined_impl = { destroyreq, con_region };
+
+static void
+hold(struct wl_client *cl, struct wl_resource *r, uint32_t id, struct wl_resource *sr,
+	struct wl_resource *region, uint32_t life, int confine)
+{
+	Surf *s = wl_resource_get_user_data(sr);
+	Con *c;
+
+	wl_list_for_each(c, &cons, link)
+		if(c->s == s && !c->dead){
+			wl_resource_post_error(r, ZWP_POINTER_CONSTRAINTS_V1_ERROR_ALREADY_CONSTRAINED,
+				"the pointer is constrained to this surface already");
+			return;
+		}
+	NEW(c);
+	c->res = confine ? mkres(cl, &zwp_confined_pointer_v1_interface, wl_resource_get_version(r), id, &confined_impl, c, congone)
+		: mkres(cl, &zwp_locked_pointer_v1_interface, wl_resource_get_version(r), id, &locked_impl, c, congone);
+	if(c->res == NULL){
+		free(c);
+		return;
+	}
+	c->s = s;
+	c->confine = confine;
+	c->oneshot = life == ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT;
+	setconin(c, region);
+	wl_list_insert(&cons, &c->link);
+	checkcon();
+}
+
+static void
+con_lock(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *s,
+	struct wl_resource *p, struct wl_resource *region, uint32_t life)
+{
+	(void)p;
+	hold(c, r, id, s, region, life, 0);
+}
+
+static void
+con_confine(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *s,
+	struct wl_resource *p, struct wl_resource *region, uint32_t life)
+{
+	(void)p;
+	hold(c, r, id, s, region, life, 1);
+}
+
+static const struct zwp_pointer_constraints_v1_interface cons_impl = { destroyreq, con_lock, con_confine };
+
+static void
+relgone(struct wl_resource *r)
+{
+	wl_list_remove(wl_resource_get_link(r));
+	if(wl_list_empty(&relptrs))
+		tell("relative 0");
+}
+
+static const struct zwp_relative_pointer_v1_interface rel_impl = { destroyreq };
+
+static void
+rel_get(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *p)
+{
+	struct wl_resource *n;
+
+	(void)p;
+	n = mkres(c, &zwp_relative_pointer_v1_interface, wl_resource_get_version(r), id, &rel_impl, NULL, relgone);
+	if(n == NULL)
+		return;
+	if(wl_list_empty(&relptrs))
+		tell("relative 1");
+	wl_list_insert(&relptrs, wl_resource_get_link(n));
+}
+
+static const struct zwp_relative_pointer_manager_v1_interface relmgr_impl = { destroyreq, rel_get };
+
+/* The mouse moved by dx dy, or ux uy without acceleration, in 1/256. */
+static void
+onmoved(int dx, int dy, int ux, int uy, uint32_t ms)
+{
+	struct wl_resource *r;
+	uint64_t us;
+
+	if(msub == NULL || drag.on)
+		return;
+	us = (uint64_t)ms*1000;
+	wl_resource_for_each(r, &relptrs)
+		if(wl_resource_get_client(r) == clientof(msub))
+			zwp_relative_pointer_v1_send_relative_motion(r, us>>32, us, dx, dy, ux, uy);
+	wl_resource_for_each(r, &pointers)
+		if(wl_resource_get_client(r) == clientof(msub))
+			ptrframe(r);
 }
 
 /* ---- roles ---- */
@@ -2283,6 +2546,10 @@ surfgone(struct wl_resource *r)
 	unmap(s);
 	if(msub == s)
 		setmsub(NULL, 0, 0);
+	Con *q;
+	wl_list_for_each(q, &cons, link)
+		if(q->s == s)
+			q->s = NULL;
 	if(cursurf == r)
 		cursurf = NULL;
 	if(drag.over == s)
@@ -4259,6 +4526,8 @@ static const Global globals[] = {
 	{ &zxdg_output_manager_v1_interface, 3, &xdgoutmgr_impl },
 	{ &zwp_idle_inhibit_manager_v1_interface, 1, &inhmgr_impl },
 	{ &wp_fractional_scale_manager_v1_interface, 1, &fracmgr_impl },
+	{ &zwp_pointer_constraints_v1_interface, 1, &cons_impl },
+	{ &zwp_relative_pointer_manager_v1_interface, 1, &relmgr_impl },
 };
 
 static void
@@ -4325,6 +4594,8 @@ run(char *m, int fd)
 		onmouse(id ? surfid(id) : NULL, a, b, c, ms);
 	else if(sscanf(m, "scroll %d %d %d %d %u", &id, &a, &b, &c, &ms) == 5 && c >= 0 && c <= 2)
 		onscroll(surfid(id), a, b, c, ms);
+	else if(sscanf(m, "moved %d %d %d %d %u", &a, &b, &c, &d, &ms) == 5)
+		onmoved(a, b, c, d, ms);
 	else if(sscanf(m, "key %d %d %d", &a, &b, &c) == 3)
 		onkey(a, b, c);
 	else if(strcmp(m, "release") == 0){
@@ -4557,6 +4828,8 @@ main(int argc, char **argv)
 	wl_list_init(&surfs);
 	wl_list_init(&dbufs);
 	wl_list_init(&pointers);
+	wl_list_init(&cons);
+	wl_list_init(&relptrs);
 	wl_list_init(&keyboards);
 	wl_list_init(&datadevs);
 	wl_list_init(&primdevs);

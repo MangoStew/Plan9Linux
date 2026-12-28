@@ -97,6 +97,8 @@ static struct {
 	struct udev *udev;
 	struct libinput *li;
 	double x, y;
+	double absx, absy;	/* where an absolute pointer was last, if hasabs */
+	int hasabs;
 	int buttons;
 	struct libinput_device *dev[64];
 	int ndev;
@@ -1353,16 +1355,30 @@ inputevents(void)
 			break;
 		case LIBINPUT_EVENT_POINTER_MOTION:
 			p = libinput_event_get_pointer_event(e);
-			k.x += libinput_event_pointer_get_dx(p);
-			k.y += libinput_event_pointer_get_dy(p);
+			dx = libinput_event_pointer_get_dx(p);
+			dy = libinput_event_pointer_get_dy(p);
+			if(core_moved(&k.x, &k.y, k.x + dx, k.y + dy, dx, dy, libinput_event_pointer_get_dx_unaccelerated(p),
+			   libinput_event_pointer_get_dy_unaccelerated(p), libinput_event_pointer_get_time(p)))
+				break;
 			clampxy();
 			movecursor();
 			core_mouse(k.x, k.y, k.buttons, keymods(k.xstate), libinput_event_pointer_get_time(p));
 			break;
 		case LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE:
 			p = libinput_event_get_pointer_event(e);
-			k.x = libinput_event_pointer_get_absolute_x_transformed(p, k.w);
-			k.y = libinput_event_pointer_get_absolute_y_transformed(p, k.h);
+			dx = libinput_event_pointer_get_absolute_x_transformed(p, k.w);
+			dy = libinput_event_pointer_get_absolute_y_transformed(p, k.h);
+			if(!k.hasabs){
+				k.absx = k.x;
+				k.absy = k.y;
+				k.hasabs = 1;
+			}
+			b = core_moved(&k.x, &k.y, dx, dy, dx - k.absx, dy - k.absy, dx - k.absx, dy - k.absy,
+				libinput_event_pointer_get_time(p));
+			k.absx = dx;
+			k.absy = dy;
+			if(b)
+				break;
 			clampxy();
 			movecursor();
 			core_mouse(k.x, k.y, k.buttons, keymods(k.xstate), libinput_event_pointer_get_time(p));

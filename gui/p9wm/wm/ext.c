@@ -42,6 +42,12 @@
  *	del S
  *	cursor w h hotx hoty  +memfd	over p9wl's surfaces (w 0: hidden)
  *	cursor				the arrow
+ *	lock S mode x0 y0 x1 y1		while S's window is current and has the
+ *					pointer, mode 1: it stays where it is; 2: it
+ *					stays in that box, from the window's corner;
+ *					S 0: it is free
+ *	warp S x y			the pointer goes there, in S's window
+ *	relative on			a program wants "moved"
  *	snarf text
  *	ask S N WHAT			after "desk", for the policy: a program with
  *					window S, or a taskbar with window N, wants
@@ -73,6 +79,9 @@
  *	release				all keys went up (another VT is in front)
  *	rune r mods			a key injected through /wm/ctl
  *	mouse S x y buttons msec	S 0: the pointer left
+ *	moved dx dy ux uy msec		the mouse did, in 1/256 of a pixel; ux uy:
+ *					without acceleration. After "relative 1", or
+ *					with the pointer locked
  *	scroll S dx dy source msec	in 1/256 of wl_pointer's units, of which a
  *					wheel's notch is 15; source as there; 0 0:
  *					the fingers are off. A wheel may come as
@@ -169,7 +178,7 @@ vsend(int fd, const char *fmt, va_list arg)
 		memcpy(CMSG_DATA(&c.h), &fd, sizeof(int));
 	}
 	if(sendmsg(cfd, &m, MSG_DONTWAIT|MSG_NOSIGNAL) < 0){
-		if(errno == EAGAIN && (strncmp(buf, "mouse", 5) == 0 || strncmp(buf, "scroll", 6) == 0))
+		if(errno == EAGAIN && (strncmp(buf, "mouse", 5) == 0 || strncmp(buf, "moved", 5) == 0 || strncmp(buf, "scroll", 6) == 0))
 			return;		/* it is behind: the next one will do */
 		fprintf(stderr, "p9wm: p9wl: %s; hanging up\n", strerror(errno));
 		shutdown(cfd, SHUT_RDWR);	/* ext_dispatch cleans up */
@@ -342,6 +351,12 @@ run(char *m, int *fds, int nfd)
 		}
 	}else if(strcmp(m, "drag") == 0)
 		core_extdrag();
+	else if(sscanf(m, "lock %d %d %d %d %d %d", &s, &a, &b, &c, &d, &e) == 6)
+		core_extlock(s, a, b, c, d, e);
+	else if(sscanf(m, "warp %d %d %d", &s, &a, &b) == 3)
+		core_extwarp(s, a, b);
+	else if(sscanf(m, "relative %d", &a) == 1)
+		core_extrelative(a);
 	else if(strcmp(m, "cursor") == 0)
 		core_extcursor(NULL, -1, 0, 0, 0);
 	else if(strncmp(m, "snarf ", 6) == 0)

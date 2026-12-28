@@ -193,6 +193,12 @@ void core_nearest(double *x, double *y);	/* clamp a pointer to the outputs */
 void core_damageall(void);
 /* mods: held modifiers, as for core_key. */
 void core_mouse(int x, int y, int buttons, int mods, unsigned msec);
+/* The mouse moved by dx dy (ux uy: without acceleration), which would take the
+ * pointer from *x *y to nx ny: sets *x *y. 1: a program has it locked, it
+ * stays, and there is no need for core_mouse. */
+int core_moved(double *x, double *y, double nx, double ny, double dx, double dy, double ux, double uy, unsigned msec);
+/* core_mouse for a backend that only knows where the pointer is, not how far it went. */
+void core_mouseabs(int x, int y, int buttons, int mods, unsigned msec);
 /* Scrolling, by dx dy: 15 is a notch of a wheel. 0 0: the fingers are off
  * the touchpad. Values are the source's, as wl_pointer has them. */
 enum { Swheel, Sfinger, Scontinuous };
@@ -258,6 +264,9 @@ enum { Partn = 9 };	/* a part: buffer x y w h, and of the buffer, in 1/256: x y 
 void core_exttree(int s, int w, int h, int n, const int *part);	/* n times Partn */
 void core_extfull(int s, int on);
 void core_extawake(int s, int on);
+void core_extlock(int s, int mode, int x0, int y0, int x1, int y1);
+void core_extwarp(int s, int x, int y);
+void core_extrelative(int on);
 void core_extdamage(int s, int x0, int y0, int x1, int y1);
 void core_exttitle(int s, const char *title);
 void core_extdel(int s);
