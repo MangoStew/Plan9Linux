@@ -42,6 +42,8 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 
 * Open
 
+- [ ] 1ab. Fonts from large collections (doc/RESULTS.org, "p9ui took 1.4 GB for a font"), on glados (needs you): install, log
+  in again; the bar is in Iosevka, and =grep VmHWM /proc/PID/status= of each p9ui stays far below 100 MB. Headless only, tty2 untried.
 - [ ] 1. Try stage 2 on tty2 (needs you): warren is the default since
    2026-12-23. super-return
    kitty, super-p the launcher (type =9term= or =acme= for Plan 9 ones), super-j/k focus, super-1..9 workspaces,

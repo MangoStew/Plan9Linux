@@ -1543,3 +1543,12 @@ Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do w
 - Everything in the bar is 14 pixels apart, measured from what is drawn (2026-12-28): icons have their own widths
   (=modules.ink=), no room is kept for a wider number, so the modules left of one move when it gets a digit more, and both
   ends of the bar are 8 from the edge. =%{O:N}= is a gap. Tray icons are 18 pixels (were 22). Headless only, tty2 untried.
+
+** p9ui took 1.4 GB for a font (2026-12-28; headless only, tty2 untried)
+
+- On glados "Iosevka Term" is one of the 324 fonts in =Iosevka.ttc=, 482 MB. =panel/font.go= read all of it, and x/image's
+  sfnt then refused it (more than 256 fonts); that wasn't kept, so every size read it again: 1.4 GB in =p9ui=, 517 MB in
+  the bar, for seconds, and all was drawn in Go's own font without a word.
+- Now the file stays open and only what is needed is read. A font of a collection is given to sfnt as a file of its own
+  (=member=), so the number of fonts doesn't matter. One that can't be used is tried once, and logged.
+- The same font there, five sizes, by a test program: 4 MB at most, and it is Iosevka. p9ui itself hasn't run there yet.

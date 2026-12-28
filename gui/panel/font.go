@@ -1,7 +1,12 @@
 package panel
 
 import (
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
+	"log"
+	"math"
 	"os"
 	"os/exec"
 	"strings"
@@ -52,7 +57,7 @@ func OpenFont(name string, size float64) (*Font, error) {
 	}
 	if len(f.faces) == 0 && err == nil {
 		var s *sfnt.Font
-		if s, err = parse(goregular.TTF, 0, ""); err == nil {
+		if s, err = sfnt.Parse(goregular.TTF); err == nil {
 			err = f.use(s, "")
 		}
 	}
@@ -71,10 +76,15 @@ type source struct {
 	index int
 }
 
+type result struct {
+	f   *sfnt.Font
+	err error // kept too: else every size would try it again
+}
+
 var (
 	knownMu sync.Mutex
 	matches = map[string]source{} // by the pattern
-	parsed  = map[source]*sfnt.Font{}
+	parsed  = map[source]result{}
 )
 
 func fcMatch(pattern string) (source, bool) {
@@ -112,36 +122,100 @@ func (f *Font) match(more string) bool {
 }
 
 func (f *Font) add(file string, index int) error {
-	k := source{file, index}
-	knownMu.Lock()
-	s := parsed[k]
-	knownMu.Unlock()
-	if s != nil {
-		return f.use(s, file)
-	}
-	b, err := os.ReadFile(file)
+	s, err := load(source{file, index})
 	if err != nil {
 		return err
 	}
-	if s, err = parse(b, index, file); err != nil {
-		return err
-	}
-	knownMu.Lock()
-	parsed[k] = s
-	knownMu.Unlock()
 	return f.use(s, file)
 }
 
-func parse(b []byte, index int, file string) (*sfnt.Font, error) {
-	c, err := opentype.ParseCollection(b)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
+// load opens a font, once. The file stays open: what is needed of it is read
+// when it is, as a collection can be hundreds of megabytes.
+func load(k source) (*sfnt.Font, error) {
+	knownMu.Lock()
+	defer knownMu.Unlock()
+	if p, ok := parsed[k]; ok {
+		return p.f, p.err
 	}
-	s, err := c.Font(index)
+	r, err := os.Open(k.file)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
+		return nil, err // not kept: it may be there later
 	}
-	return s, nil
+	s, err := parse(r, k.index)
+	if err != nil {
+		r.Close()
+		err = fmt.Errorf("%s: %w", k.file, err)
+		log.Print("font: ", err)
+	}
+	parsed[k] = result{s, err}
+	return s, err
+}
+
+func parse(r io.ReaderAt, index int) (*sfnt.Font, error) {
+	var h [12]byte
+	if _, err := r.ReadAt(h[:], 0); err != nil {
+		return nil, err
+	}
+	if string(h[:4]) == "ttcf" {
+		m, err := newMember(r, index, binary.BigEndian.Uint32(h[8:]))
+		if err != nil {
+			return nil, err
+		}
+		return sfnt.ParseReaderAt(m)
+	}
+	c, err := sfnt.ParseCollectionReaderAt(r)
+	if err != nil {
+		return nil, err
+	}
+	return c.Font(index)
+}
+
+// member is one font of a collection, as a file of its own: its table of
+// contents, then the whole collection. sfnt's own way refuses a collection of
+// more than 256 fonts, and Iosevka's has 324.
+type member struct {
+	head []byte
+	r    io.ReaderAt
+}
+
+func newMember(r io.ReaderAt, index int, fonts uint32) (*member, error) {
+	if index < 0 || int64(index) >= int64(fonts) {
+		return nil, fmt.Errorf("no font %d in a collection of %d", index, fonts)
+	}
+	var b [12]byte
+	if _, err := r.ReadAt(b[:4], 12+4*int64(index)); err != nil {
+		return nil, err
+	}
+	at := int64(binary.BigEndian.Uint32(b[:]))
+	if _, err := r.ReadAt(b[:], at); err != nil {
+		return nil, err
+	}
+	head := make([]byte, 12+16*int(binary.BigEndian.Uint16(b[4:])))
+	if _, err := r.ReadAt(head, at); err != nil {
+		return nil, err
+	}
+	for t := head[12:]; len(t) > 0; t = t[16:] { // tag, checksum, offset, length
+		o := uint64(binary.BigEndian.Uint32(t[8:])) + uint64(len(head))
+		if o > math.MaxUint32 {
+			return nil, errors.New("a table is too far into the file")
+		}
+		binary.BigEndian.PutUint32(t[8:], uint32(o))
+	}
+	return &member{head, r}, nil
+}
+
+func (m *member) ReadAt(b []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, errors.New("negative offset")
+	}
+	n := 0
+	if off < int64(len(m.head)) {
+		if n = copy(b, m.head[off:]); n == len(b) {
+			return n, nil
+		}
+	}
+	k, err := m.r.ReadAt(b[n:], off+int64(n)-int64(len(m.head)))
+	return n + k, err
 }
 
 // use adds s, at f's size.
