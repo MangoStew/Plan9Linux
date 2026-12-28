@@ -14,7 +14,7 @@ cd "$(dirname "$0")/../.."
 self=$PWD/etc/install/wm.sh
 . ./etc/install/lib.sh
 
-init= user= prefix=/usr/local destdir= mode=install stage= prebuilt= reinstall= yes=
+init= user= prefix=/usr/local destdir= mode=install stage= prebuilt= reinstall= update= yes=
 parts= asked= seat= udev=ask pkgs= extra=
 plan9=${PLAN9:-} p9src=	# plan9port: where it is or goes, and our build of it if any
 while [ $# -gt 0 ]; do
@@ -35,6 +35,7 @@ while [ $# -gt 0 ]; do
 	--build-only) mode=build;;
 	--prebuilt) prebuilt=1;;
 	--reinstall) reinstall=1;;
+	--update) update=1;;
 	--uninstall) mode=uninstall;;
 	*) die "unknown option $1 (see ./install.sh --help)";;
 	esac
@@ -443,6 +444,7 @@ packages)
 	for p in $extra; do add_packages "$p" || have_package "$p" || warn "no package $p"; done
 	exit;;
 install) install_files; setup_system; exit;;
+update) install_files; exit;;
 reinstall) step "Removing p9wm from $bin"; remove_wm; install_files; setup_system; exit;;
 uninstall) step "Removing p9wm from $bin"; remove_wm; exit;;
 '') ;;
@@ -467,7 +469,12 @@ check) report; exit;;
 uninstall) root_stage uninstall; say "Left in place: the tools, your packages, their services, and plan9port."; exit;;
 esac
 
-if [ $mode = install ] && [ -z "$destdir" ]; then
+if [ -n "$update" ]; then
+	# as it is here: the lock if it was wanted then; the rest of parts is packages
+	parts=
+	[ ! -x "$bin/p9auth" ] || parts=lock
+	seat=none udev=no
+elif [ $mode = install ] && [ -z "$destdir" ]; then
 	[ -x "$bin/p9d" ] || die "no tools in $bin: run ./install.sh"
 	report
 	questions
@@ -488,7 +495,9 @@ fi
 if [ $mode = build ]; then say "Built in out/"; exit; fi
 if [ -n "$destdir" ]; then install_files; exit; fi
 
-root_stage ${reinstall:+re}install
+if [ -n "$update" ]; then root_stage update
+else root_stage ${reinstall:+re}install
+fi
 step "Done"
 ! pgrep -x p9wm >/dev/null 2>&1 || say "The p9wm that is running is still the old one: quit it (Ctrl-Alt-Backspace) and start it again."
 [ "$seat$udev" = noneno ] || say "Log out and in again first (if it doesn't start then: reboot)."

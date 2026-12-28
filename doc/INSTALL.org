@@ -29,6 +29,7 @@ runs on a real laptop. Not tried: runit, SysV, and =--wm= on the other distribut
 ./install.sh --wm         # with it
 ./install.sh --tools      # without: p9, p9d, and p9mountd as a service
 ./install.sh --check      # only says what the desktop needs and has here
+./install.sh --update     # builds and installs this version over the one that is here
 ./install.sh --reinstall  # removes what is installed, builds and installs it again
 ./install.sh --uninstall  # everything; with --wm only the desktop
 #+end_example
@@ -61,6 +62,13 @@ For a machine without Go or a network: =./install.sh --build-only= here, copy
 the directory there, then =./install.sh --prebuilt=. =--help= lists the rest.
 
 It also gets wlr-protocols where the distribution has no package of it.
+
+Once it is installed, =./install.sh= alone does what =--update= does: it builds and
+installs what is there already (the desktop too, if it is), and restarts p9mountd. It
+asks nothing and doesn't look at packages, services, groups or =/net=. To have all that
+again, =--reinstall=. A new version may need a package more: the build says what is
+missing, and =--reinstall= installs it. =--parts=, =--seat=, =--no-udev=, =--init= and
+=--user= also bring the checks back. It doesn't fetch the new version: =git pull= first.
 
 * Guix System
 

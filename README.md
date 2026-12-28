@@ -287,6 +287,8 @@ socket (the top of `gui/p9wm/wm/ext.c`).
   snarf.
 - Drag and drop and the primary selection (button 2 pastes) work between Wayland
   programs; Plan 9 ones have the snarf buffer.
+- Mouse lock: a game may hold the pointer, or keep it in a box, and is told how far
+  the mouse goes, while its window is the current one: switching to another frees it.
 - Missing: what `NEXT.org` lists (5b).
 
 ### Desktops
@@ -316,7 +318,8 @@ Through p9wl or Xwayland; native Plan 9 apps have no GPU API.
 - Game/VA-API video renders into a dmabuf → texture, no copy.
 - Fullscreen: buffer goes straight to a KMS plane (direct scanout).
 - Explicit sync, frame timing from vblank, tearing control, VRR.
-- Mouse-look needs a relative mode in the mouse file; gamepads go to the
+- Mouse-look: Wayland programs lock the pointer; Plan 9 ones and SDL's port put it back
+  with `warp`, for want of a relative mode in the mouse file. Gamepads go to the
   game directly; audio is PipeWire.
 - CPU-only core: works, every frame copied; poor for games.
 

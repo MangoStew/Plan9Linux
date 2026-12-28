@@ -1544,6 +1544,17 @@ Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do w
   (=modules.ink=), no room is kept for a wider number, so the modules left of one move when it gets a digit more, and both
   ends of the bar are 8 from the edge. =%{O:N}= is a gap. Tray icons are 18 pixels (were 22). Headless only, tty2 untried.
 
+** The pointer held by a program, and install.sh --update (2026-12-28; headless only, tty2 untried)
+
+- p9wl has =zwp_pointer_constraints_v1= and =zwp_relative_pointer_v1=. It decides when a lock is in force (the pointer on the
+  surface, its window with the keyboard); p9wm keeps the pointer there, and looks itself at which window is current, so that
+  no program can keep it once another window is.
+- A region is its bounding box; a new one counts at once, not at the surface's next commit.
+- A nested p9wm (=-b win=) and =ctl mouse= only know where the pointer is: how far it went is the difference, so a turn ends
+  at the edge of the window it is in.
+- =install.sh= over an installed one only builds and installs. Tried with programs that only pretend, in a =guix shell -C= with
+  a writable root and no init system: first install, update, tools alone, without the lock, reinstall. Not on a real machine.
+
 ** p9ui took 1.4 GB for a font (2026-12-28; headless only, tty2 untried)
 
 - On glados "Iosevka Term" is one of the 324 fonts in =Iosevka.ttc=, 482 MB. =panel/font.go= read all of it, and x/image's

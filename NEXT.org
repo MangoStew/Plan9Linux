@@ -118,6 +118,9 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 - [ ] 1z. warren's first =init.lua= (made under p9run if there is none; =gui/lua/init.lua=), =warren.autostart=, smaller gaps
    (7, everywhere), rounder by less (9, the bar too), on tty2 (needs you): move =~/.config/p9wm/init.lua= away,
    log in, look at the new one, put a program in autostart, see the bar (layout and title left, the time in the middle), super-minus and super-=. Headless only, tty2 untried.
+- [ ] 1c2. The pointer lock (Wayland programs, =p9wl.c=, =core_moved=), on tty2 (needs you): turn round in a 3D game, with a mouse and a
+   touchpad; super-j or another workspace frees the pointer, and back it is held again. And =./install.sh --update= on
+   glados (Void, runit). Headless only, tty2 untried.
 - [ ] 1a. Missing, for package =panel= or p9ui: D-Bus's notifications (mako shows
    them), calendar, icons in the launcher.
    To try on tty2 (needs you): warren's bar and its map, on by default.
@@ -293,7 +296,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step27-panel.sh= | panels, p9ui :bar and :wall, warren's bar; the second half needs a GPU or llvmpipe | 87 |
 | =step28-menu.sh= | =p9ui :menu=, the launcher, by itself and warren's | 18 |
 | =step29-ui.sh= | p9ui: its files from the shell, scripts, windows, the power menu | 68 |
-| =step31-input.sh= | scrolling, swipes, =/wm/input=, volume keys, notifications on the screen, primary selection, drag and drop | 59 |
+| =step31-input.sh= | scrolling, swipes, =/wm/input=, volume keys, notifications on the screen, primary selection, drag and drop, a locked pointer | 75 |
 | =step32-blur.sh= | a kept blur is what a new one would be, after random changes (KMS as step 12, and headless); =geom= in a drag; no gap in a window made larger | 17 |
 | =step35-ssh.sh= | import -ssh and exportfs by a real sshd here: directories, =/net=, connecting again, refusals, a key for one tree; run as step 9 | 20 |
 | =step37-desktop.sh= | modifiers, hover, clip, bad images, title bars, drag and drop, widgets, the tray; =wm.after=, =dragend=, =enter=, =wm.look=; =P9WM_GPU=on= too | 93 |

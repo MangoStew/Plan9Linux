@@ -11,7 +11,8 @@ step() { printf '\n== %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 die() { printf '%s: %s\n' "install.sh" "$*" >&2; trap - EXIT; exit 1; }
 # set -e ends a script without a word. (With $stage, who called says it.)
-trap 'r=$?; [ $r = 0 ] || [ -n "$stage" ] || printf "%s: stopped by the error above; what comes after it was not done\n" "install.sh" >&2' EXIT
+trap 'r=$?; [ $r = 0 ] || [ -n "$stage" ] || printf "%s: stopped by the error above; what comes after it was not done\n" "install.sh" >&2
+	[ $r = 0 ] || [ -n "$stage" ] || [ -z "$update" ] || printf "If it lacks a package: ./install.sh --reinstall looks for those.\n" >&2' EXIT
 have() { command -v "$1" >/dev/null 2>&1; }
 usage() { sed -n '2,/^set -eu/{/^set -eu/d;s/^# \{0,1\}//;p;}' "$self"; }
 

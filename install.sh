@@ -8,8 +8,12 @@
 #   ./install.sh --tools         only p9, p9d and p9mountd: /net, namespaces,
 #                                other machines' files. No C compiler needed
 #   ./install.sh --check         only say what the desktop needs and has here
-#   ./install.sh --reinstall     remove what is installed, and build and install
-#                                it all again. Settings, packages and plan9port stay
+#   ./install.sh --update        build and install this version over the one that is
+#                                here, the desktop too if it is: no questions, no
+#                                looking at packages and services, no trying out.
+#                                Without options too, if all of it is installed
+#   ./install.sh --reinstall     with all of that: remove what is installed, and build
+#                                and install it again. Settings, packages and plan9port stay
 #   ./install.sh --uninstall     remove all of it; with --wm only the desktop
 #
 #   --yes           don't ask: the desktop with the defaults, and the options below
@@ -37,14 +41,14 @@ cd "$(dirname "$0")"
 self=$PWD/install.sh
 . ./etc/install/lib.sh
 
-wm= tools= init= user= prefix=/usr/local destdir= mode=install stage= prebuilt= reinstall=
+wm= tools= setup= init= user= prefix=/usr/local destdir= mode=install stage= prebuilt= reinstall= update=
 yes= parts= seat= noudev=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--init|--user|--prefix|--destdir|--stage|--parts|--seat)
 		[ $# -ge 2 ] || die "$1 needs a value"
 		case $1 in
-		--init) init=$2;; --user) user=$2;; --prefix) prefix=$2;; --destdir) destdir=$2;;
+		--init) init=$2 setup=1;; --user) user=$2 setup=1;; --prefix) prefix=$2;; --destdir) destdir=$2;;
 		--parts) parts=$2;; --seat) seat=$2;;
 		--stage) stage=$2;;	# from root_stage
 		esac
@@ -57,6 +61,7 @@ while [ $# -gt 0 ]; do
 	--build-only) mode=build;;
 	--prebuilt) prebuilt=1;;
 	--reinstall) reinstall=1;;
+	--update) update=1;;
 	--uninstall) mode=uninstall;;
 	-h|--help) usage; exit 0;;
 	*) die "unknown option $1 (see --help)";;
@@ -65,7 +70,15 @@ while [ $# -gt 0 ]; do
 done
 [ -z "$tools" ] || [ -z "$wm$parts$seat$noudev" ] || die "--tools is without the desktop: --wm, --parts, --seat and --no-udev don't go with it"
 [ -z "$parts$seat$noudev" ] || wm=1
+if [ -n "$update" ]; then
+	[ -z "$reinstall" ] || die "--update or --reinstall, not both"
+	[ -z "$parts$seat$noudev" ] || die "--update asks and changes nothing: --parts, --seat and --no-udev don't go with it"
+	[ $mode = install ] && [ -z "$destdir" ] || die "--update doesn't go with --check, --build-only, --destdir or --uninstall"
+fi
 check_options
+
+has_tools() { [ -x "$bin/p9" ] && [ -x "$bin/p9d" ] && [ -x "$bin/p9mountd" ]; }
+has_wm() { [ -x "$bin/p9wm" ]; }
 
 root_stage() {	# run this script's root part
 	as_root sh "$self" --stage "$1" --init "$init" --user "$user" --prefix "$prefix"
@@ -237,6 +250,11 @@ uninstall() {
 
 case $stage in
 uninstall) uninstall; exit;;
+update)
+	install_files
+	service_files
+	start_service
+	exit;;
 install|reinstall)
 	[ $stage = install ] || remove_tools
 	install_files
@@ -253,6 +271,22 @@ esac
 # ---- main ----
 
 if [ $mode = check ]; then exec sh ./etc/install/wm.sh --check --init "$init" --user "$user" --prefix "$prefix"; fi
+
+# What is installed already is only brought up to date. An option that says how
+# to set up the desktop, or another init system or user, wants all of it.
+if [ $mode = install ] && [ -z "$destdir$reinstall" ] && ! on_guix; then
+	if [ -n "$update" ]; then
+		has_tools || die "nothing to update in $bin: run ./install.sh"
+		[ -z "$wm" ] || has_wm || die "no p9wm in $bin to update: run ./install.sh --wm"
+		[ -n "$tools" ] || ! has_wm || wm=1
+		[ -n "$wm" ] || tools=1
+	elif [ -z "$parts$seat$noudev$setup" ] && has_tools; then
+		if [ -n "$tools" ]; then update=1
+		elif has_wm; then update=1 wm=1
+		fi
+	fi
+	[ -z "$update" ] || say "Installed already: only updating it. For all the checks and questions: ./install.sh --reinstall"
+fi
 
 if [ $mode != uninstall ] && [ -z "$wm$tools" ]; then
 	if [ -n "$yes" ]; then wm=1
@@ -296,6 +330,7 @@ wm() {	# go on with p9wm, if asked for
 	[ $mode != build ] || set -- "$@" --build-only
 	[ -z "$prebuilt" ] || set -- "$@" --prebuilt
 	[ -z "$reinstall" ] || set -- "$@" --reinstall
+	[ -z "$update" ] || set -- "$@" --update
 	[ -z "$destdir" ] || set -- "$@" --destdir "$destdir"
 	[ -z "$yes" ] || set -- "$@" --yes
 	[ -z "$parts" ] || set -- "$@" --parts "$parts"
@@ -310,6 +345,12 @@ else build_tools
 fi
 if [ $mode = build ]; then say "Built in out/"; wm; fi
 if [ -n "$destdir" ]; then install_files; service_files; wm; fi
+
+if [ -n "$update" ]; then
+	root_stage update
+	[ -n "$wm" ] || say "Updated."
+	wm
+fi
 
 root_stage ${reinstall:+re}install
 cat <<-X
