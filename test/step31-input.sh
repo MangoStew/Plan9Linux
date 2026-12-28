@@ -205,7 +205,9 @@ inputtest b lock >"$T/b" 2>&1 & B=$!
 waitfor 'p9msg -r win/8/label'; sleep 0.4
 p9msg mouse 590 300 0; p9msg mouse 600 300 0
 check "how far the mouse went"   said b "moved 10 0"
-p9msg mouse 600 300 1; p9msg mouse 600 300 0
+check "and where, as one event"  waitfor 'tail -3 $T/b | tr "\n" , | grep -qx "moved 10 0,at 200 300,frame,"'
+clear_; p9msg mouse 600 300 1; p9msg mouse 600 300 0
+check "a click says no place again" t 'said b "button 0 up" && never b "^at"'
 check "a lock"                   said b locked
 check "buttons go on"            said b "button 0 up"
 clear_; p9msg mouse 650 330 0

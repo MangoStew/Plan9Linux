@@ -1549,6 +1549,9 @@ Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do w
 - p9wl has =zwp_pointer_constraints_v1= and =zwp_relative_pointer_v1=. It decides when a lock is in force (the pointer on the
   surface, its window with the keyboard); p9wm keeps the pointer there, and looks itself at which window is current, so that
   no program can keep it once another window is.
+- How far and where are one =wl_pointer.frame=, and a click repeats no place: for Xwayland a motion alone is another device's, and
+  SDL under X then took distances for places (seen with Minecraft on glados: the view went back to the centre). SDL 3 takes
+  Xwayland by itself as p9wl has no =fifo-v1=; =SDL_VIDEO_DRIVER=wayland= is the other way. Both tried with =test/sdltest.c=.
 - A region is its bounding box; a new one counts at once, not at the surface's next commit.
 - A nested p9wm (=-b win=) and =ctl mouse= only know where the pointer is: how far it went is the difference, so a turn ends
   at the edge of the window it is in.

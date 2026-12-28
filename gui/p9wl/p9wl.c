@@ -251,7 +251,8 @@ struct Con {
 };
 static struct wl_list cons, relptrs;
 static Con *con;			/* the one in force */
-static double msx, msy;			/* the pointer, in msub */
+static double msx, msy;			/* the pointer, in msub, */
+static double toldx, toldy;		/* and as its program was told */
 static void checkcon(void);
 
 static int buttons;
@@ -1282,6 +1283,8 @@ setmsub(Surf *s, double x, double y)
 		tell("cursor");
 	}
 	msub = s;
+	toldx = x;
+	toldy = y;
 	if(s)
 		wl_resource_for_each(p, &pointers)
 			if(wl_resource_get_client(p) == clientof(s)){
@@ -1302,7 +1305,7 @@ onmouse(Surf *s, int mx, int my, int b, uint32_t ms)
 	Surf *t;
 	Box g;
 	double x, y, sx, sy;
-	int i, ch, ox, oy, k;
+	int i, ch, ox, oy, k, moved;
 
 	if(s == NULL){
 		if(drag.on)
@@ -1336,10 +1339,17 @@ onmouse(Surf *s, int mx, int my, int b, uint32_t ms)
 	msy = sy;
 	checkcon();
 	ch = (b ^ buttons) & 7;
+	/* Not without need: for Xwayland a motion that no relative one goes with is
+	 * another device's, and SDL then takes how far for where. */
+	moved = (con == NULL || con->confine) && (sx != toldx || sy != toldy);
+	if(moved){
+		toldx = sx;
+		toldy = sy;
+	}
 	wl_resource_for_each(p, &pointers){
 		if(wl_resource_get_client(p) != clientof(t))
 			continue;
-		if(con == NULL || con->confine)
+		if(moved)
 			wl_pointer_send_motion(p, ms, wl_fixed_from_double(sx), wl_fixed_from_double(sy));
 		for(i = 0; i < 3; i++)
 			if(ch & (1<<i))
@@ -1615,7 +1625,8 @@ rel_get(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resou
 
 static const struct zwp_relative_pointer_manager_v1_interface relmgr_impl = { destroyreq, rel_get };
 
-/* The mouse moved by dx dy, or ux uy without acceleration, in 1/256. */
+/* The mouse moved by dx dy, or ux uy without acceleration, in 1/256. Unless the
+ * pointer is locked "mouse" follows, and is of the same frame. */
 static void
 onmoved(int dx, int dy, int ux, int uy, uint32_t ms)
 {
@@ -1628,9 +1639,10 @@ onmoved(int dx, int dy, int ux, int uy, uint32_t ms)
 	wl_resource_for_each(r, &relptrs)
 		if(wl_resource_get_client(r) == clientof(msub))
 			zwp_relative_pointer_v1_send_relative_motion(r, us>>32, us, dx, dy, ux, uy);
-	wl_resource_for_each(r, &pointers)
-		if(wl_resource_get_client(r) == clientof(msub))
-			ptrframe(r);
+	if(con && !con->confine)
+		wl_resource_for_each(r, &pointers)
+			if(wl_resource_get_client(r) == clientof(msub))
+				ptrframe(r);
 }
 
 /* ---- roles ---- */

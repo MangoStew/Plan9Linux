@@ -199,6 +199,8 @@ pframe(void *d, struct wl_pointer *p)
 	if(ax.any)
 		printf("scroll %g %g source %d notches %d %d%s\n", ax.v[1], ax.v[0], ax.src, ax.n[1], ax.n[0], ax.stop ? " stop" : "");
 	memset(&ax, 0, sizeof ax);
+	if(mode[0] == 'l' || mode[0] == 'c')
+		printf("frame\n");
 }
 static void psource(void *d, struct wl_pointer *p, uint32_t s) { ax.src = s; }
 static void pstop(void *d, struct wl_pointer *p, uint32_t ms, uint32_t a) { ax.stop = ax.any = 1; }
