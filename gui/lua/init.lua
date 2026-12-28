@@ -24,14 +24,29 @@ warren.mod = mod
 -- warren.follow = false	-- true: the window under the pointer is the current one
 -- warren.font = "sans"		-- the bar's and the launcher's
 -- warren.wallpaper = ":pines"	-- or a file: "/home/me/wall.jpg"; false: none
--- warren.bar = true		-- false: none
--- warren.clock = "%d %b  %H:%M  %A"	-- 27 Dec  20:47  Sunday, in the middle of the bar; false: none
--- warren.tray = true		-- programs' icons in the bar
--- warren.modules = { "cpu", "mem", "temp", "wired", "wifi", "bt", "light", "vol", "mic", "bat" }
 -- warren.term = nil		-- another terminal than kitty: "foot"
 
 -- warren.colors.accent = "336b78"	-- where you are; and bg, raised, border, dim, fg, urgent
 -- wm.style{ border = 2, shadow = false, blur = 0, anim = 0 }	-- less work for a slow machine
+
+
+-- THE BAR. What is in it, and where: take away, move, or add. There are
+--	workspaces	a click goes there
+--	layout		a click: the next one
+--	title		of the current window
+--	clock
+--	cpu mem temp wired wifi bt light vol mic bat	those that the machine has;
+--			the wheel is for light and vol, a click for vol, mic, wifi, bt
+-- and a function that returns text: function() return "hello" end
+
+warren.bar = {		-- or false: no bar
+	left = { "workspaces", "layout", "title" },
+	middle = { "clock" },
+	right = { "cpu", "mem", "temp", "wired", "wifi", "bt", "light", "vol", "mic", "bat" },
+	height = 32,
+}
+warren.clock = "%d %b  %H:%M  %A"	-- 27 Dec  20:47  Sunday; %a: Sun, %m: 12, %I:%M %p: 08:47 PM
+warren.tray = true			-- programs' icons, before the right part
 
 
 -- AUTOSTART. Commands to run once, when p9wm starts; a reload doesn't run them

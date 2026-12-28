@@ -276,7 +276,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step12-kms.sh= | kms.c with a faked seat and commits | 85 |
 | =step13-ports.sh= | emacs by p9wl, mpv, kitty by window files, on the GPU too; p9win's sockets and a rude program (=sock=); run as step 5 | 111 |
 | =step14-views.sh= | wsyswin: a program sees only its own windows; run as step 5 |  |
-| =step15-warren.sh= | warren, its first =init.lua=, and the effects; needs a GPU or llvmpipe | 75 |
+| =step15-warren.sh= | warren, its first =init.lua=, and the effects; needs a GPU or llvmpipe | 76 |
 | =step16-remote.sh= | rcpu, rexport, reconnecting, devices, =/env=; run as step 9 | 38 |
 | =step17-x.sh= | X programs, a window's text; see its top | 19 |
 | =step18-two.sh= | step 9 and 16's main parts between two machines, by ssh to =FAR=user@host=; see its top | 30, without p9mountd there |

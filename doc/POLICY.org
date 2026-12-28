@@ -111,6 +111,8 @@ rooms: the number is where you are, a dot has windows, a ring is empty.
 
 #+begin_src lua
 warren.bar = false                -- or p9ui :bar's arguments: "-size 0x32 -margin 8,12,0,12 -radius 16 -bg 1b1916a0"
+warren.bar = { left = { "workspaces", "title" }, middle = { "clock" }, right = { "wifi", "bat" }, height = 32 }
+                                  -- also: layout, modules (warren.modules), a function(monitor) that returns text
 warren.wallpaper = "/home/me/wall.jpg"   -- p9msg do wallpaper FILE: another; false: none
 warren.colors.accent = "5891d5"  -- after warren.start(): then warren.restyle()
 warren.modules = { "wifi", "vol", "bat" }   -- these, in this order; false: none

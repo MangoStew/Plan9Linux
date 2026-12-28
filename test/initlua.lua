@@ -32,10 +32,10 @@ local function run(which)
 		fn({ id = 1 })
 		does[k] = table.concat(log, ", ")
 	end
-	return does, was
+	return does, was, warren
 end
 local a, defaults = run("keys")
-local b = run("init.lua")
+local b, _, set = run("init.lua")
 local n = 0
 for k, v in pairs(a) do n = n + 1; if b[k] ~= v then print(k, v, b[k]) end end
 for k, v in pairs(b) do if not a[k] then print(k, "only in init.lua", v) end end
@@ -47,6 +47,10 @@ local function same(x, y)
 	for k, v in pairs(x) do if not same(v, y[k]) then return false end end
 	return #x == #y
 end
+local bar, own = set.bar, defaults.bar
+if not (same(bar.left, own.left) and same(bar.middle, own.middle) and bar.height == own.height
+and same(own.right, { "modules" }) and same(bar.right, defaults.modules)) then print("another bar") end
+for _, k in ipairs{ "clock", "tray" } do if set[k] ~= defaults[k] then print("warren." .. k, set[k], defaults[k]) end end
 local said = 0
 for l in io.lines("gui/lua/init.lua") do
 	local key, value = l:match("^%-%- warren%.([%w.]+) = (.*)$")

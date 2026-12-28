@@ -46,7 +46,10 @@ local warren = {
 	scratch = nil,		-- nil: term
 	menu = nil,		-- a command or a function; nil: p9ui :menu, in our colours
 	font = "sans",		-- the bar's and the launcher's
-	bar = true,		-- p9ui :bar, floating; or your arguments for it, or false
+	-- p9ui :bar, floating: what it has where; or your arguments for it; or false. They are
+	-- workspaces, layout, title, clock, modules (those below), one of these modules, or a
+	-- function that gets the monitor's name and returns text as bar.lua has it.
+	bar = { left = { "workspaces", "layout", "title" }, middle = { "clock" }, right = { "modules" }, height = 32 },
 	osd = true,		-- by p9ui: notifications, and the volume as it changes; or false
 	lock = ":lock",		-- the lock screen's looks, a script for p9ui; false: p9wm's own plain one
 	notify = true,		-- /wm/notify, by p9session, if nobody has it
@@ -226,18 +229,15 @@ local onmodule = {
 	vol = "%{A:volume mute}%{A4:volume up}%{A5:volume down}", mic = "%{A:mic mute}",
 	light = "%{A4:brightness up}%{A5:brightness down}",
 }
-local function moduletext()
-	local t = {}
-	for _, name in ipairs(warren.modules or {}) do
-		local on = onmodule[name] or ""
-		t[#t+1] = on .. "%{M:" .. name .. "}" .. ("%{A}"):rep(select(2, on:gsub("%%{A", "")))
-	end
-	return table.concat(t)
+local function module(name)
+	local on = onmodule[name] or ""
+	return on .. "%{M:" .. name .. "}" .. ("%{A}"):rep(select(2, on:gsub("%%{A", "")))
 end
 
 local function plaintext(s) return (s:gsub("%%", "%%%%")) end
 
-function warren.bartext(name)
+local items = {}
+function items.workspaces(name)
 	local m, c, n, t = mon(name), warren.colors, {}, {}
 	for id, w in pairs(win) do
 		if monof(id) == name then n[w.ws] = true end
@@ -255,10 +255,37 @@ function warren.bartext(name)
 		t[#t+1] = string.format("%%{A:on %s view %d}%s%s%%{F-}%%{A}", name, i,
 			i > 1 and "%{F" .. c.border .. "}%{G:line}" or "", room)
 	end
-	local w = sel and name == selmon and wm.window(sel)
 	return table.concat(t)
-		.. string.format("  %%{A:on %s layout}%%{F%s}%s%%{F-}%%{A}%%{E}  %s", name, c.dim, layoutof(name), plaintext(w and w.label or ""))
-		.. "%{c}" .. (warren.clock and "%{D:" .. warren.clock .. "}" or "") .. "%{r}" .. moduletext()
+end
+function items.layout(name)
+	return string.format("%%{A:on %s layout}%%{F%s}%s%%{F-}%%{A}", name, warren.colors.dim, layoutof(name))
+end
+function items.title(name)
+	local w = sel and name == selmon and wm.window(sel)
+	return w and w.label ~= "" and "%{E}" .. plaintext(w.label) or ""
+end
+function items.clock() return warren.clock and "%{D:" .. warren.clock .. "}" or "" end
+function items.modules()
+	local t = {}
+	for _, name in ipairs(warren.modules or {}) do t[#t+1] = module(name) end
+	return table.concat(t)
+end
+
+local wholebar = warren.bar
+function warren.bartext(name)
+	local all = type(warren.bar) == "table" and warren.bar or wholebar
+	local s = ""
+	for _, side in ipairs{ { "%{l}", all.left }, { "%{c}", all.middle }, { "%{r}", all.right } } do
+		s = s .. side[1]
+		for i, x in ipairs(side[2] or {}) do
+			local fn = type(x) == "function" and x or items[x]
+			local text = fn and tostring(fn(name) or "") or module(tostring(x))
+			-- modules have room at their sides
+			if i > 1 and text ~= "" and fn and x ~= "modules" then s = s .. "  " end
+			s = s .. text
+		end
+	end
+	return s
 end
 
 local lastbar
@@ -292,7 +319,7 @@ local function startbar()
 	wm.tell("bar quit")
 	if warren.bar then
 		local more = type(warren.bar) == "string" and warren.bar
-			or string.format("-size 0x32 -margin %s -radius %d -pad 8 -bg ", barmargin(), math.floor(tonumber(wm.styled("radius")) or warren.radius)) .. warren.colors.bg:gsub("^#", ""):sub(1, 6) .. "d0"
+			or string.format("-size 0x%d -margin %s -radius %d -pad 8 -bg ", type(warren.bar) == "table" and warren.bar.height or wholebar.height, barmargin(), math.floor(tonumber(wm.styled("radius")) or warren.radius)) .. warren.colors.bg:gsub("^#", ""):sub(1, 6) .. "d0"
 		wm.spawn(string.format("p9ui :bar -tell bar -do %s -font %s -fg %s -bg %s %s %s", warren.tray and "-tray" or "",
 			quoted(warren.font), warren.colors.fg, warren.colors.bg, more, theme()))
 	end
@@ -465,7 +492,7 @@ end
 
 function warren.setgap(d)
 	warren.gap = math.min(80, math.max(0, warren.gap + d))
-	if warren.bar == true then wm.tell("bar margin " .. barmargin()) end
+	if warren.bar and type(warren.bar) ~= "string" then wm.tell("bar margin " .. barmargin()) end
 	warren.arrange()
 end
 
