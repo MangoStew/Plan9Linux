@@ -12,11 +12,14 @@
 --	%{P#RRGGBB}           a round label of that colour behind it, no narrower than high; %{P-}
 --	%{G:dot} %{G:ring} %{G:line}   a small shape in the text's colour; a line
 --	                      touches what is beside it, so they make a map
+--	%{O:14}               14 pixels of nothing
 --	%{A:TEXT}...%{A}      a click on this prints TEXT; %{A3:TEXT} with button 3,
 --	                      4 and 5 the wheel; they may be in one another
 --	%{M:bat}              a module: a small picture and its number, kept right. They
 --	                      are bat wifi wired bt light vol mic cpu mem temp: see
 --	                      modules.lua. What the machine hasn't got takes no room.
+--	                      7 pixels at both its sides are its own, but none at the
+--	                      bar's ends: %{O:7} between one and a text makes all alike
 --	                      The pointer on it says more, and a click on wifi or bt
 --	                      has a menu, unless it is in an %{A:}
 --	%{D:%a %d %b %H:%M}   the date, as strftime has it, kept right
@@ -159,9 +162,9 @@ local function parse(l, out)
 	local at, ink, back, pill, mine = "l", fg, nil, false, true
 	local clicks = {}	-- never changed, only replaced: pieces share it
 	local text, cut = "", false
-	local function add(shape, mod)
+	local function add(shape, mod, n)
 		if mine and (shape or mod or text ~= "") then
-			ps[#ps + 1] = { at = at, text = text, shape = shape, mod = mod, cut = cut, fg = ink, bg = back, pill = pill, clicks = clicks }
+			ps[#ps + 1] = { at = at, text = text, shape = shape, n = n, mod = mod, cut = cut, fg = ink, bg = back, pill = pill, clicks = clicks }
 		end
 		if not shape then text = "" end
 	end
@@ -192,6 +195,9 @@ local function parse(l, out)
 			elseif k == "G" then
 				v = v:gsub("^:", "")
 				if v == "dot" or v == "ring" or v == "line" then add(v) end
+			elseif k == "O" then
+				local n = tonumber((v:gsub("^:", "")))
+				if n and n > 0 then add("gap", nil, n) end
 			elseif k == "M" then
 				v = v:gsub("^:", "")
 				if mine then
@@ -232,18 +238,22 @@ local line = ""
 local bars = {}	-- by monitor
 local clock
 
+local side = 7	-- what a module or a tray icon has at both sides, so that one that isn't there leaves no hole
+
 local function round(x) return math.floor(x + 0.5) end
 
 -- How wide a piece is. A label is never narrower than it is high, so that one
 -- digit has a circle, and they line up; shapes are in whole pixels, and touch.
 local function width(p, h)
+	if p.shape == "gap" then return p.n end
 	if p.shape == "line" then return round(h * 0.4) end
 	if p.shape then return 2 * round(h / 6) end
-	if p.mod then	-- 7 at both sides, so that one that isn't there leaves no hole
+	if p.mod then
 		local s = modules.state[p.mod]
 		if not s then return 0 end
-		local w = points + 2 + 14
-		if s.text then w = w + 5 + math.max(textwidth(s.text, font), s.room and textwidth(s.room, font) or 0) end
+		local l, r = modules.ink(s.icon, points + 2)
+		local w = r - l + 2 * side
+		if s.text then w = w + 5 + textwidth(s.text, font) else w = w + 1 end	-- a text's width has a pixel of nothing at its end
 		return math.ceil(w)
 	end
 	local w = p.w or textwidth(p.text, font)
@@ -266,10 +276,12 @@ local function drawpiece(c, p, x, w, h, room)
 	if p.mod then
 		local s, size = modules.state[p.mod], points + 2
 		local ink = s.urgent and theme.urgent or p.fg
-		modules.icon(c, s.icon, round(x) + 7, round((h - size) / 2), size, ink, theme.dim .. "80")
-		if s.text then c:text(round(x) + 7 + size + 5, h / 2, s.text, { size = points, font = opt.font, color = s.off and theme.dim or ink }) end
+		local l, r = modules.ink(s.icon, size)
+		modules.icon(c, s.icon, round(x + side - l), round((h - size) / 2), size, ink, theme.dim)
+		if s.text then c:text(round(x + side - l) + r + 5, h / 2, s.text, { size = points, font = opt.font, color = s.off and theme.dim or ink }) end
 		return
 	end
+	if p.shape == "gap" then return end
 	x = p.shape and math.floor(x) or x
 	if p.shape == "line" then
 		c:rect(x, h / 2 - 1, w, 2, { color = p.fg })
@@ -287,35 +299,44 @@ local function newbar(name)
 	function p.draw(c)
 		local ps, ticks = parse(line, name)
 		local h, sum = p.h, { l = 0, c = 0, r = 0 }
+		local first, last = {}, {}
 		for _, q in ipairs(ps) do
 			local w = width(q, h)
 			if not (q.cut and q.at == "l") then sum[q.at] = sum[q.at] + w end
+			if w > 0 then
+				first[q.at] = first[q.at] or q
+				last[q.at] = q
+			end
 		end
+		-- at the bar's ends a module goes as far as a text would
+		local function mod(q) return q and q.mod and side or 0 end
+		local from, to = pad - mod(first.l), p.w - pad + mod(last.r)
 		c:rect(0, 0, p.w, h, { radius = radius, color = bg })
 		areas = {}
 		-- the ends have what they need, and the middle what is left
-		local left = pad + sum.l
-		local right = math.max(p.w - pad - sum.r, left)
+		local left = from + sum.l
+		local right = math.max(to - sum.r, left)
 		local lo, hi = left + 16, right - 16
 		if #tray > 0 then
-			local w = round(h * 0.8)
-			local size = math.min(22, h - 2 * round(h / 6))
-			hi = hi - #tray * w
+			local size = math.min(points + 4, h - 2 * round(h / 6))
+			local w = size + 2 * side
+			local right = not first.r and right + side or first.r.mod and right or right - side
+			hi = right - #tray * w - 16 + side
 			for i, it in ipairs(tray) do
-				local at = right - 8 - (#tray - i + 1) * w
+				local at = right - (#tray - i + 1) * w
 				if at > left then
 					if p.over == "tray" .. it.id then c:rect(at, round(h / 6), w, h - 2 * round(h / 6), { radius = 6, color = theme.fg .. "20" }) end
 					if it.icon == "" or not c:image(round(at + (w - size) / 2), round((h - size) / 2), size, size, it.icon) then
 						local s = (it.title ~= "" and it.title or it.name):match("[%z\1-\127\194-\244][\128-\191]*") or "?"
 						c:text(at + w / 2, h / 2, s:upper(), { size = points, font = opt.font, color = fg, align = "center" })
 					end
-					if it.urgent then c:circle(at + w - 6, round(h / 6) + 4, 3, { color = theme.urgent }) end
+					if it.urgent then c:circle(at + (w + size) / 2 - 1, round((h - size) / 2) + 1, 3, { color = theme.urgent }) end
 					c:click(at, 0, w, h, "tray" .. it.id)
 				end
 			end
 		end
-		local x = { l = pad, r = right, c = math.min(math.max((p.w - sum.c) / 2, lo), math.max(hi - sum.c, lo)) }
-		local most = { l = p.w - pad, r = p.w - pad, c = hi }
+		local x = { l = from, r = right, c = math.min(math.max((p.w - sum.c) / 2, lo), math.max(hi - sum.c, lo)) }
+		local most = { l = p.w - pad, r = to, c = hi }
 		for _, q in ipairs(ps) do
 			if q.cut and q.at == "l" then most.l = sum.c > 0 and x.c - 16 or hi end
 		end

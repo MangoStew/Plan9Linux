@@ -14,10 +14,11 @@
 --
 --	local modules = require "modules"
 --	modules.use(name, fn)	look now and then; fn() after each change
---	modules.state[name]	nil: there is none; or { icon, text, room, tip, menu,
---		urgent, off }. icon: what modules.icon draws; room: the
---		widest that text gets; menu(): items for ui.menu
+--	modules.state[name]	nil: there is none; or { icon, text, tip, menu,
+--		urgent, off }. icon: what modules.icon draws, x: from where to
+--		where it is, of 24; menu(): items for ui.menu
 --	modules.icon(c, icon, x, y, size, color, dim)
+--	modules.ink(icon, size)	where in it the drawing begins and ends
 --	modules.look(name)	now, not at its time
 
 local M = { state = {} }
@@ -93,7 +94,7 @@ function look.bat()
 			tip = tip .. ", " .. hours(now / rate) .. " left"
 		end
 	end
-	local icon = { { "M2 7 H19 V17 H2 Z M22 10.5 V13.5" } }
+	local icon = { x = { 1.2, 22.8 }, { "M2 7 H19 V17 H2 Z M22 10.5 V13.5" } }
 	if charging then
 		icon[2] = { "M11.5 8.2 L7 12.7 H10.2 L9.5 15.8 L14 11.3 H10.8 Z", fill = true }
 	elseif v > 5 then
@@ -202,7 +203,7 @@ function look.wifi()
 	end
 	local up = read(d .. "/operstate") == "up"
 	local v = up and (now.strength or 100) or 0
-	local icon = { { "M12 18.5 V19.5", dim = not up } }
+	local icon = { x = { 1.7, 22.3 }, { "M12 18.5 V19.5", dim = not up } }
 	for i, a in ipairs{ "M8.8 15.8 A4.5 4.5 0 0 1 15.2 15.8", "M5.6 12.6 A9 9 0 0 1 18.4 12.6", "M2.5 9.5 A13.5 13.5 0 0 1 21.5 9.5" } do
 		icon[i + 1] = { a, dim = v < ({ 1, 40, 65 })[i] }
 	end
@@ -226,7 +227,7 @@ function look.wired()
 	for _, d in ipairs(adapters(false)) do
 		if read(d .. "/type") == "1" and read(d .. "/operstate") == "up" then
 			local v = number(d .. "/speed")
-			return { icon = { { "M9 3 H15 V8 H9 Z M12 8 V12 M5 16 V12 H19 V16 M2 16 H8 V21 H2 Z M16 16 H22 V21 H16 Z" } },
+			return { icon = { x = { 1.2, 22.8 }, { "M9 3 H15 V8 H9 Z M12 8 V12 M5 16 V12 H19 V16 M2 16 H8 V21 H2 Z M16 16 H22 V21 H16 Z" } },
 				tip = "Wired: " .. d:match("[^/]+$") .. (v and v > 0 and (", %d Mb/s"):format(v) or "") }
 		end
 	end
@@ -260,7 +261,7 @@ function look.bt()
 		for i, d in ipairs(devices("Connected")) do names[i] = d.name end
 		if #names > 0 then tip = "Bluetooth: " .. table.concat(names, ", ") end
 	end
-	return { icon = { { "M7 7 L17 17 L12 21 V3 L17 7 L7 17", dim = not on } }, text = n > 0 and tostring(n) or nil,
+	return { icon = { x = { 6.2, 17.8 }, { "M7 7 L17 17 L12 21 V3 L17 7 L7 17", dim = not on } }, text = n > 0 and tostring(n) or nil,
 		tip = tip, off = not on, menu = ours and function()
 		local t = { { "Bluetooth", function()
 			run("bt", on and "bluetoothctl power off" or "rfkill unblock bluetooth; timeout 9 bluetoothctl power on")
@@ -284,7 +285,7 @@ function look.light()
 		local v, most = number(d .. "/brightness"), number(d .. "/max_brightness")
 		if v and most and most > 0 then
 			v = percent(v, most)
-			return { icon = { { "M12 8 A4 4 0 1 1 12 16 A4 4 0 1 1 12 8 M12 2 V4 M12 20 V22 M2 12 H4 M20 12 H22"
+			return { icon = { x = { 1.2, 22.8 }, { "M12 8 A4 4 0 1 1 12 16 A4 4 0 1 1 12 8 M12 2 V4 M12 20 V22 M2 12 H4 M20 12 H22"
 				.. " M5 5 L6.4 6.4 M17.6 17.6 L19 19 M5 19 L6.4 17.6 M17.6 6.4 L19 5" } }, text = v .. "%", tip = "Brightness " .. v .. "%" }
 		end
 	end
@@ -303,7 +304,7 @@ end
 function look.vol()
 	local v, off = sound("sink")
 	if not v then return nil end
-	local icon = { { "M4 9 H8 L13 5 V19 L8 15 H4 Z", dim = off } }
+	local icon = { x = { 3.2, 22.3 }, { "M4 9 H8 L13 5 V19 L8 15 H4 Z", dim = off } }
 	if off then
 		icon[2] = { "M16.5 9.5 L21.5 14.5 M21.5 9.5 L16.5 14.5" }
 	else
@@ -316,7 +317,7 @@ end
 function look.mic()
 	local v, off = sound("source")
 	if not v then return nil end
-	local icon = { { "M12 3 A3 3 0 0 1 15 6 V11 A3 3 0 0 1 9 11 V6 A3 3 0 0 1 12 3 M5.5 11 A6.5 6.5 0 0 0 18.5 11 M12 17.5 V21", dim = off } }
+	local icon = { x = { 4.7, 19.3 }, { "M12 3 A3 3 0 0 1 15 6 V11 A3 3 0 0 1 9 11 V6 A3 3 0 0 1 12 3 M5.5 11 A6.5 6.5 0 0 0 18.5 11 M12 17.5 V21", dim = off } }
 	if off then icon[2] = { "M4 4 L20 20" } end
 	return { icon = icon, off = off, tip = "Microphone " .. v .. "%" .. (off and ", muted" or "") }
 end
@@ -334,8 +335,8 @@ function look.cpu()
 	if all and sum > all then v = max(0, min(100, percent(work - busy, sum - all))) end
 	busy = work
 	all = sum
-	return { icon = { { "M7 7 H17 V17 H7 Z M10 3 V7 M14 3 V7 M10 17 V21 M14 17 V21 M3 10 H7 M3 14 H7 M17 10 H21 M17 14 H21" } },
-		text = v .. "%", room = "88%", urgent = v >= 95,
+	return { icon = { x = { 2.2, 21.8 }, { "M7 7 H17 V17 H7 Z M10 3 V7 M14 3 V7 M10 17 V21 M14 17 V21 M3 10 H7 M3 14 H7 M17 10 H21 M17 14 H21" } },
+		text = v .. "%", urgent = v >= 95,
 		tip = "Processors " .. v .. "%, load " .. ((read("/proc/loadavg") or ""):match("^%S+ %S+ %S+") or "?") }
 end
 
@@ -344,8 +345,8 @@ function look.mem()
 	local most, free = tonumber(s:match("MemTotal:%s+(%d+)") or ""), tonumber(s:match("MemAvailable:%s+(%d+)") or "")
 	if not most or not free then return nil end
 	local v = percent(most - free, most)
-	return { icon = { { "M3 7 H21 V16 H3 Z M7.5 10 V13 M12 10 V13 M16.5 10 V13 M6 16 V19 M12 16 V19 M18 16 V19" } },
-		text = v .. "%", room = "88%", urgent = v >= 92,
+	return { icon = { x = { 2.2, 21.8 }, { "M3 7 H21 V16 H3 Z M7.5 10 V13 M12 10 V13 M16.5 10 V13 M6 16 V19 M12 16 V19 M18 16 V19" } },
+		text = v .. "%", urgent = v >= 92,
 		tip = ("Memory: %.1f of %.1f GB"):format((most - free) / 1048576, most / 1048576) }
 end
 
@@ -374,8 +375,8 @@ function look.temp()
 	end
 	if not v then return nil end
 	v = floor(v / 1000 + 0.5)
-	return { icon = { { "M10 14.5 V5 A2 2 0 0 1 14 5 V14.5 A4 4 0 1 1 10 14.5 Z" }, { "M12 9 V17" } },
-		text = v .. "°", room = "88°", urgent = v >= 90, tip = "Processor: " .. v .. " °C" }
+	return { icon = { x = { 7.2, 16.8 }, { "M10 14.5 V5 A2 2 0 0 1 14 5 V14.5 A4 4 0 1 1 10 14.5 Z" }, { "M12 9 V17" } },
+		text = v .. "°", urgent = v >= 90, tip = "Processor: " .. v .. " °C" }
 end
 
 -- ---- when ----
@@ -428,6 +429,12 @@ function M.use(name, fn)
 		tick()
 	end
 	return true
+end
+
+-- An icon is as wide as what is drawn: a thin one has no more room round it.
+function M.ink(icon, size)
+	local x = icon.x or { 0, 24 }
+	return x[1] * size / 24, x[2] * size / 24
 end
 
 -- 24 by 24, enlarged to size

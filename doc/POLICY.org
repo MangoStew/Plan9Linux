@@ -123,6 +123,7 @@ warren.bartext = function(monitor) return "..." end   -- to say something else
 The modules are =cpu mem temp wired wifi bt light vol mic bat= (=gui/lua/modules.lua=); one the machine has nothing for
 isn't there. The pointer on one says more. A click on =wifi= or =bt= has a menu (connman or NetworkManager, bluetoothctl), on =vol= or
 =mic= it mutes, and the wheel changes =vol= and =light=. In a bar of your own: =%{M:bat}=.
+What is in the bar is 14 pixels apart; =%{O:14}= is 14 pixels of nothing, for a =bartext= of your own.
 
 =p9ui :menu= is warren's launcher (super-p): applications (desktop files) and the
 commands in =$PATH=, by some of their letters, those used often first. Scripts

@@ -271,18 +271,28 @@ function items.modules()
 	return table.concat(t)
 end
 
+-- What is between two items: 14, of which a module has 7 itself.
+local function between(a, b)
+	local n = 14
+	if a:gsub("%%{A}", ""):find("%%{M:[^}]*}$") then n = n - 7 end
+	if b:gsub("%%{A%d?:[^}]*}", ""):find("^%%{M:") then n = n - 7 end
+	return n > 0 and "%{O:" .. n .. "}" or ""
+end
+
 local wholebar = warren.bar
 function warren.bartext(name)
 	local all = type(warren.bar) == "table" and warren.bar or wholebar
 	local s = ""
 	for _, side in ipairs{ { "%{l}", all.left }, { "%{c}", all.middle }, { "%{r}", all.right } } do
 		s = s .. side[1]
-		for i, x in ipairs(side[2] or {}) do
+		local last
+		for _, x in ipairs(side[2] or {}) do
 			local fn = type(x) == "function" and x or items[x]
 			local text = fn and tostring(fn(name) or "") or module(tostring(x))
-			-- modules have room at their sides
-			if i > 1 and text ~= "" and fn and x ~= "modules" then s = s .. "  " end
-			s = s .. text
+			if text ~= "" then
+				s = s .. (last and between(last, text) or "") .. text
+				last = text
+			end
 		end
 	end
 	return s

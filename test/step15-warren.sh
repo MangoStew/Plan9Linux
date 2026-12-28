@@ -176,7 +176,7 @@ row() { for y in $(seq $1 $2); do [ "$(px 60 $y)" = 000000 ] && printf . || prin
 check "bar: 7 above, 32 high, 7 below" waitfor '[ "$(row 0 47)" = .......XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.......XX ]'
 check "square, as the windows"   t '[ "$(px 7 7)" != 000000 ] && [ "$(px 792 7)" != 000000 ] && [ "$(px 6 7)" = 000000 ]'
 (timeout 2 p9msg -f event >"$T/ev" & sleep 0.3; p9msg do bar; wait)
-check "what is in the bar"       grep -qF 'tell bar %{S:screen}%{l}%{l}%{A:on screen layout}%{F948a7b}dwindle%{F-}%{A}  on screen%{M:nosuch}%{c}%{r}%{M:bat}  %{A:on screen view 1}' "$T/ev"
+check "what is in the bar"       grep -qF 'tell bar %{S:screen}%{l}%{l}%{A:on screen layout}%{F948a7b}dwindle%{F-}%{A}%{O:14}on screen%{O:7}%{M:nosuch}%{c}%{r}%{M:bat}%{O:7}%{A:on screen view 1}' "$T/ev"
 p9msg do gap 24
 check "another gap: the bar too" t "current '24 80 776 576' && waitfor '[ \"\$(row 21 26)\" = ...XXX ]'"
 p9msg reload; sleep 0.5

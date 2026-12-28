@@ -1540,3 +1540,6 @@ Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do w
   after it, by a timer.
 - The bar: layout and title at the left, the clock in the middle, modules at the right. =%{E}= in =p9ui :bar= marks what is cut
   short, so that a long title doesn't move the clock.
+- Everything in the bar is 14 pixels apart, measured from what is drawn (2026-12-28): icons have their own widths
+  (=modules.ink=), no room is kept for a wider number, so the modules left of one move when it gets a digit more, and both
+  ends of the bar are 8 from the edge. =%{O:N}= is a gap. Tray icons are 18 pixels (were 22). Headless only, tty2 untried.

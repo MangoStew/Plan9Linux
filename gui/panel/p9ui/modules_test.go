@@ -115,13 +115,13 @@ func TestBarModules(t *testing.T) {
 	package.preload.widgets = function() return { menu = function(t) menus = menus + #t.items end, tip = function(_, _, _, s) tip = s end } end
 	package.preload.modules = function() return {
 		state = { vol = { icon = {}, text = "5%", tip = "Volume" }, bt = { icon = {}, tip = "none", menu = function() return { 1, 2 } end } },
-		use = function(n) return n ~= "cube" end, look = function(n) looked = looked .. n end, icon = function() end } end
+		use = function(n) return n ~= "cube" end, look = function(n) looked = looked .. n end, ink = function(i, size) return 2, size - 2 end, icon = function() end } end
 	assert(loadstring(source, "bar.lua"))()
 	local c, x = {}, {}
 	function c:rect() end
 	function c:text(at, _, s) x[#x + 1] = at .. " " .. s end
 	function c:click(at, _, w, _, name) x[#x + 1] = "[" .. at .. " " .. w .. " " .. name .. "]" end
-	say("%{A:volume mute}%{A4:volume up}%{M:vol}%{A}%{A}%{M:bat}%{M:cube}%{M:bt}x")
+	say("%{A:volume mute}%{A4:volume up}%{M:vol}%{A}%{A}%{M:bat}%{M:cube}%{M:bt}%{O:7}x%{r}%{M:bt}")
 	p.draw(c)
 	got = table.concat(x, " ")
 	p.press("1", 0, 0, 1) p.wheel("1", "up") p.press("2", 0, 0, 1) p.enter("2") event("tell level brightness up")
@@ -135,7 +135,7 @@ func TestBarModules(t *testing.T) {
 	}
 	for k, want := range map[string]string{
 		"cut": "10 ab 359|30 ttt 339|385 MID 379|780 R 10|10 ab 754|30 t 734|780 R 10|",
-		"got": "38 5% [10 55 1] [65 30 2] 95 x", "did": "do volume mute|do volume up|", "menus": "2", "tip": "none", "looked": "lightlight",
+		"got": "27 5% [3 51 1] [54 27 2] 88 x [770 27 3]", "did": "do volume mute|do volume up|", "menus": "2", "tip": "none", "looked": "lightlight",
 	} {
 		if got := L.GetGlobal(k).String(); got != want {
 			t.Errorf("%s: %q, want %q", k, got, want)

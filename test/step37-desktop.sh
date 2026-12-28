@@ -312,11 +312,11 @@ if command -v dbus-daemon >/dev/null && go test -c -o "$T/fake" ./gui/session/p9
 	p9ui :bar -tray -size 0x32 -bg 101010 -tell none 2>"$T/bar.err" & B=$!
 	check "a bar"                 is 400 10 101010
 	P9_FAKE_ITEM=1 "$T/fake" -test.run TestBeFake >>"$T/ev" 2>&1 & F=$!
-	check "an icon in it"         is 767 16 00ff00
-	m 767 16 0; m 767 16 1; m 767 16 0; check "a click goes to its program" said "Activate.767 16."
-	m 767 16 4; m 767 16 0; check "button 3: its menu" waitfor '[ "$($W ls panel | grep -c "^[0-9]")" = 2 ]'
+	check "an icon in it"         is 778 16 00ff00
+	m 778 16 0; m 778 16 1; m 778 16 0; check "a click goes to its program" said "Activate.778 16."
+	m 778 16 4; m 778 16 0; check "button 3: its menu" waitfor '[ "$($W ls panel | grep -c "^[0-9]")" = 2 ]'
 	sleep 0.1; p9msg rune 0xF800; p9msg rune 0x0A; check "what is chosen there" said "5 clicked"
-	kill $F; check "it goes with its program" is 767 16 101010
+	kill $F; check "it goes with its program" is 778 16 101010
 	kill $B $D $S
 else
 	echo "SKIP: no dbus-daemon, or no go"
