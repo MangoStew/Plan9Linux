@@ -43,7 +43,7 @@ struct Dumb {
 	uint64_t size;
 	uint32_t *pix;
 	int w, h;
-	int dx0, dy0, dx1, dy1;	/* damage not yet copied here */
+	Damage d;		/* not yet drawn here; from the monitor's corner */
 	Target *t;		/* the GPU's, not a dumb buffer */
 };
 
@@ -191,7 +191,7 @@ mkdumb(Dumb *d, int w, int h, int fb)
 		return -1;
 	}
 	memset(d->pix, 0, d->size);
-	d->dx0 = 0; d->dy0 = 0; d->dx1 = w; d->dy1 = h;
+	d->d = (Damage){ 1, {{ 0, 0, w, h }} };
 	return 0;
 }
 
@@ -276,7 +276,7 @@ mkgpubuf(Dumb *d, Out *o, int w, int h)
 		d->t = NULL;
 		return -1;
 	}
-	d->dx0 = 0; d->dy0 = 0; d->dx1 = w; d->dy1 = h;
+	d->d = (Damage){ 1, {{ 0, 0, w, h }} };
 	return 0;
 }
 
@@ -471,9 +471,7 @@ redrawall(void)
 	for(i = 0; i < k.nout; i++){
 		for(j = 0; j < 2; j++){
 			b = &k.out[i].buf[j];
-			b->dx0 = b->dy0 = 0;
-			b->dx1 = b->w;
-			b->dy1 = b->h;
+			b->d = (Damage){ 1, {{ 0, 0, b->w, b->h }} };
 		}
 		k.out[i].dirty = 1;
 	}
@@ -657,16 +655,23 @@ static Dumb*
 fillbuf(Out *o)
 {
 	Dumb *b;
-	int y;
+	Damage d;
+	Box *r;
+	int i, y;
 
 	b = &o->buf[o->back];
 	if(b->t){
 		if(o->fence >= 0)
 			close(o->fence);
 		o->fence = -1;
-		if(b->dx0 < b->dx1)
-			o->fence = core_paint(b->t, o->x, o->y, o->x + b->dx0, o->y + b->dy0,
-				o->x + b->dx1, o->y + b->dy1, 1);
+		if(b->d.n > 0){
+			d = b->d;
+			for(r = d.b; r < d.b + d.n; r++){
+				r->x0 += o->x; r->y0 += o->y;
+				r->x1 += o->x; r->y1 += o->y;
+			}
+			o->fence = core_paint(b->t, o->x, o->y, &d, 1);
+		}
 		if(o->fence >= 0 && o->prop.infence == 0){	/* wait here, then */
 			struct pollfd p = { o->fence, POLLIN, 0 };
 			poll(&p, 1, 1000);
@@ -675,9 +680,12 @@ fillbuf(Out *o)
 		}
 		return b;
 	}
-	for(y = b->dy0; y < b->dy1; y++)
-		memcpy((char*)b->pix + y*b->pitch + 4*b->dx0,
-			(const char*)k.pix + (o->y+y)*k.stride + 4*(o->x+b->dx0), 4*(b->dx1 - b->dx0));
+	for(i = 0; i < b->d.n; i++){
+		r = &b->d.b[i];
+		for(y = r->y0; y < r->y1; y++)
+			memcpy((char*)b->pix + y*b->pitch + 4*r->x0,
+				(const char*)k.pix + (o->y+y)*k.stride + 4*(o->x+r->x0), 4*(r->x1 - r->x0));
+	}
 	return b;
 }
 
@@ -687,7 +695,7 @@ shown(Out *o)
 	Dumb *b;
 
 	b = &o->buf[o->back];
-	b->dx0 = b->dy0 = b->dx1 = b->dy1 = 0;
+	b->d.n = 0;
 	if(o->fence >= 0)
 		close(o->fence);
 	o->fence = -1;
@@ -1674,11 +1682,11 @@ k_ready(void)
 
 /* Note the damage per output; k_flush, which comes next, shows it. */
 static void
-k_present(const uint32_t *pix, int stride, int w, int h, int x0, int y0, int x1, int y1)
+k_present(const uint32_t *pix, int stride, int w, int h, const Damage *d)
 {
 	Out *o;
-	Dumb *b;
-	int i, j, ax, ay, bx, by;
+	Box b;
+	int i, j;
 
 	if(w != k.w || h != k.h)
 		return;
@@ -1686,23 +1694,17 @@ k_present(const uint32_t *pix, int stride, int w, int h, int x0, int y0, int x1,
 	k.stride = stride;
 	for(i = 0; i < k.nout; i++){
 		o = &k.out[i];
-		ax = x0 - o->x; if(ax < 0) ax = 0;
-		ay = y0 - o->y; if(ay < 0) ay = 0;
-		bx = x1 - o->x; if(bx > o->mode.hdisplay) bx = o->mode.hdisplay;
-		by = y1 - o->y; if(by > o->mode.vdisplay) by = o->mode.vdisplay;
-		if(ax >= bx || ay >= by)
-			continue;
-		o->dirty = 1;
-		for(j = 0; j < 2; j++){
-			b = &o->buf[j];
-			if(b->dx1 <= b->dx0){
-				b->dx0 = ax; b->dy0 = ay; b->dx1 = bx; b->dy1 = by;
-			}else{
-				if(ax < b->dx0) b->dx0 = ax;
-				if(ay < b->dy0) b->dy0 = ay;
-				if(bx > b->dx1) b->dx1 = bx;
-				if(by > b->dy1) b->dy1 = by;
-			}
+		for(j = 0; j < d->n; j++){
+			b = d->b[j];
+			b.x0 -= o->x; if(b.x0 < 0) b.x0 = 0;
+			b.y0 -= o->y; if(b.y0 < 0) b.y0 = 0;
+			b.x1 -= o->x; if(b.x1 > o->mode.hdisplay) b.x1 = o->mode.hdisplay;
+			b.y1 -= o->y; if(b.y1 > o->mode.vdisplay) b.y1 = o->mode.vdisplay;
+			if(b.x0 >= b.x1 || b.y0 >= b.y1)
+				continue;
+			o->dirty = 1;
+			damage_add(&o->buf[0].d, b);
+			damage_add(&o->buf[1].d, b);
 		}
 	}
 }

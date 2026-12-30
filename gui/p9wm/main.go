@@ -567,8 +567,11 @@ func (d *winsDir) List() ([]srv9p.Node, error) {
 	return n, nil
 }
 
-func windowIDs() ([]int, error) {
-	s, err := wm.Request("list")
+func windowIDs() ([]int, error) { return listIDs("list") }
+
+// listIDs is the numbers in the core's answer to req.
+func listIDs(req string) ([]int, error) {
+	s, err := wm.Request(req)
 	if err != nil {
 		return nil, err
 	}

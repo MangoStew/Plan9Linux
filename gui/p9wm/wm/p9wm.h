@@ -41,6 +41,20 @@ enum {
 
 enum { Mshift = 1, Mctl = 2, Malt = 4, Msuper = 8 };
 
+/* damage.c: the parts of the screen to draw again. All 0 is none. */
+typedef struct Box Box;
+struct Box {
+	int x0, y0, x1, y1;
+};
+enum { Maxboxes = 4 };
+typedef struct Damage Damage;
+struct Damage {
+	int n;
+	Box b[Maxboxes];
+};
+void damage_add(Damage *d, Box b);
+int damage_whole(Damage *d, Box b);
+
 /*
  * An output backend. One is active; all calls happen on the core thread.
  * The core draws into its own XRGB8888 buffer; present copies the damaged
@@ -56,8 +70,7 @@ struct Backend {
 	void (*flush)(void);		/* before poll */
 	int (*dispatch)(int revents);	/* < 0: backend died */
 	int (*ready)(void);		/* may present now */
-	void (*present)(const uint32_t *pix, int stride, int w, int h,
-		int x0, int y0, int x1, int y1);
+	void (*present)(const uint32_t *pix, int stride, int w, int h, const Damage *d);
 	void (*setcursor)(const uint32_t *argb, int w, int h, int hotx, int hoty);
 	/* optional host clipboard: malloc'd text or NULL (use p9wm's own) */
 	char *(*getsnarf)(void);
@@ -177,7 +190,7 @@ void gpu_read(Target *t, uint32_t *pix, int stride, int x0, int y0, int x1, int 
 /* Called by backends. */
 /* Draw this part of the screen, now, into t, whose corner is at ox oy;
  * gives what gpu_end does. */
-int core_paint(Target *t, int ox, int oy, int x0, int y0, int x1, int y1, int fence);
+int core_paint(Target *t, int ox, int oy, const Damage *d, int fence);
 /* The buffer that is all there is to see there, or NULL. The backend holds
  * it (more than once, perhaps) from before the commit until it is off the
  * screen; its client doesn't draw in it meanwhile. */

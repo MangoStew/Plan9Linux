@@ -54,7 +54,7 @@ hl_timeout(void)
 }
 
 static void
-hl_present(const uint32_t *pix, int stride, int w, int h, int x0, int y0, int x1, int y1)
+hl_present(const uint32_t *pix, int stride, int w, int h, const Damage *d)
 {
 	char *tmp;
 	FILE *f;
@@ -62,7 +62,7 @@ hl_present(const uint32_t *pix, int stride, int w, int h, int x0, int y0, int x1
 	uint32_t v;
 	unsigned char *row;
 
-	(void)x0; (void)y0; (void)x1; (void)y1;
+	(void)d;
 	last = wm_msec();
 	if(path == NULL)
 		return;

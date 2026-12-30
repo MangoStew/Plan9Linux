@@ -275,7 +275,7 @@ func camera(ctx context.Context, c conf, emit func([]byte)) error {
 	// a camera's own JPEGs, passed on as they are
 	err := ffmpeg(ctx, emit, "-f", "v4l2", "-input_format", "mjpeg", "-video_size", fmt.Sprintf("%dx%d", c.w, c.h),
 		"-framerate", strconv.Itoa(c.fps), "-i", c.device, "-c:v", "copy")
-	if err == nil || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return err
 	}
 	q := 2 + (100-c.quality)*29/100 // ffmpeg's go from 2, the best, to 31

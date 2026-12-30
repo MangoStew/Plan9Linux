@@ -121,6 +121,12 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 - [ ] 1c2. The pointer lock (Wayland programs, =p9wl.c=, =core_moved=), on tty2 (needs you): turn round in a 3D game, with a mouse and a
    touchpad; super-j or another workspace frees the pointer, and back it is held again. And =./install.sh --update= on
    glados (Void, runit). Headless only, tty2 untried.
+- [ ] 1c3. Two changes far apart on the screen are drawn as two (=damage.c=, =kms.c=), on tty2 (needs you): the bar's clock while a
+   terminal at the bottom prints, a window dragged over others, two monitors, a VT switch. Nothing old may stay on
+   the screen. Headless only (steps 12, 32), tty2 untried.
+- [X] 1c4. =x/crypto= for =ccpoly= (doc/RESULTS.org, "A clean-up, and where the time goes").
+- [ ] 1c5. p9wl on wlroots (doc/RESULTS.org, "p9wl on wlroots"): on its own branch for now, =p9wl-wlroots=, where a sketch works
+   (=experiments/p9wl-wlroots=); main keeps p9wl. The rest would be ported there; p9wl goes only when steps 7, 10, 11, 17, 24, 25, 31 and 37 pass, and after tty2.
 - [ ] 1a. Missing, for package =panel= or p9ui: D-Bus's notifications (mako shows
    them), calendar, icons in the launcher.
    To try on tty2 (needs you): warren's bar and its map, on by default.
@@ -297,7 +303,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step28-menu.sh= | =p9ui :menu=, the launcher, by itself and warren's | 18 |
 | =step29-ui.sh= | p9ui: its files from the shell, scripts, windows, the power menu | 68 |
 | =step31-input.sh= | scrolling, swipes, =/wm/input=, volume keys, notifications on the screen, primary selection, drag and drop, a locked pointer | 77 |
-| =step32-blur.sh= | a kept blur is what a new one would be, after random changes (KMS as step 12, and headless); =geom= in a drag; no gap in a window made larger | 17 |
+| =step32-blur.sh= | a kept blur is what a new one would be, after random changes (KMS as step 12, and headless); =geom= in a drag; no gap in a window made larger; =damagetest.c= | 18 |
 | =step35-ssh.sh= | import -ssh and exportfs by a real sshd here: directories, =/net=, connecting again, refusals, a key for one tree; run as step 9 | 20 |
 | =step37-desktop.sh= | modifiers, hover, clip, bad images, title bars, drag and drop, widgets, the tray; =wm.after=, =dragend=, =enter=, =wm.look=; =P9WM_GPU=on= too | 93 |
 | =step36-vnet.sh= | =experiments/vnet=: bytes both ways, 12 connections, a refusal, names; =/net= without it; run as step 35 | 12 |

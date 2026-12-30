@@ -139,9 +139,10 @@ static const struct zwlr_layer_surface_v1_listener ll = { lconf, lclose };
 static void pref(void *d, struct wp_fractional_scale_v1 *f, uint32_t s) { printf("scale %d\n", k = s); dirty = 1; }
 static const struct wp_fractional_scale_v1_listener fl = { pref };
 
-static void penter(void *d, struct wl_pointer *p, uint32_t n, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) { }
 static void pleave(void *d, struct wl_pointer *p, uint32_t n, struct wl_surface *s) { }
 static void pmotion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) { printf("motion %g %g\n", wl_fixed_to_double(x), wl_fixed_to_double(y)); }
+/* where it came in is told once: no motion to there follows */
+static void penter(void *d, struct wl_pointer *p, uint32_t n, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) { pmotion(d, p, 0, x, y); }
 static void pbutton(void *d, struct wl_pointer *p, uint32_t n, uint32_t t, uint32_t b, uint32_t s) { }
 static void paxis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t v) { }
 static const struct wl_pointer_listener pl = { penter, pleave, pmotion, pbutton, paxis };

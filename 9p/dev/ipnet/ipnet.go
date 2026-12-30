@@ -234,8 +234,8 @@ func (s snapshot) Close() error                                      { return ni
 // ctlHandle: reading gives the conversation number, writes are commands.
 type ctlHandle struct{ c *conv }
 
-func (h *ctlHandle) Read(_ context.Context, p []byte, off int64) (int, error) {
-	return snapshot(strconv.Itoa(h.c.id)).Read(nil, p, off)
+func (h *ctlHandle) Read(ctx context.Context, p []byte, off int64) (int, error) {
+	return snapshot(strconv.Itoa(h.c.id)).Read(ctx, p, off)
 }
 
 func (h *ctlHandle) Write(ctx context.Context, p []byte, _ int64) (int, error) {

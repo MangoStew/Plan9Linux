@@ -69,7 +69,7 @@ Folders:
   srv9p/              server framework: fid table, blocking reads, flush/cancel
   client9p/           client
   dev/                ipnet (/net) ufs export union remote proc sd media
-  internal/           dp9ik ed448pak tlspsk ccpoly rcscript mountapi fdmsg
+  internal/           dp9ik ed448pak tlspsk rcscript mountapi fdmsg
 gui/                  the window system (./install.sh, guix.scm); uses 9p/, never the reverse
   p9wm/               the window system: its files; wm/ is the C core
   p9wl/               Wayland programs in p9wm

@@ -59,19 +59,7 @@ import (
 // mouse has one more record, outside of it; and so has a press elsewhere, if
 // it has the keyboard.
 
-func panelIDs() ([]int, error) {
-	s, err := wm.Request("panels")
-	if err != nil {
-		return nil, err
-	}
-	var ids []int
-	for _, f := range strings.Fields(s) {
-		if id, err := strconv.Atoi(f); err == nil {
-			ids = append(ids, id)
-		}
-	}
-	return ids, nil
-}
+func panelIDs() ([]int, error) { return listIDs("panels") }
 
 func panelCtl(id int, m string) error {
 	m = strings.TrimSpace(m)

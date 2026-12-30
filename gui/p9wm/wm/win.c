@@ -363,12 +363,14 @@ w_ready(void)
 /* Copy what changed, and find where that is: the network is slower than
  * looking at every pixel. */
 static void
-w_present(const uint32_t *pix, int stride, int w, int h, int x0, int y0, int x1, int y1)
+w_present(const uint32_t *pix, int stride, int w, int h, const Damage *d)
 {
+	static Damage all;
 	Part part[Maxpart], *p;
+	Box r;
 	uint32_t *to;
 	const uint32_t *from;
-	int st, n, y, a, b, last;
+	int i, st, n, y, a, b, last;
 
 	if((to = p9win_pixels(win, w, h, &st)) == NULL)
 		return;
@@ -376,37 +378,42 @@ w_present(const uint32_t *pix, int stride, int w, int h, int x0, int y0, int x1,
 		fresh = 1;
 	old = to;
 	if(fresh){
-		x0 = y0 = 0;
-		x1 = w;
-		y1 = h;
+		all.n = 1;
+		all.b[0] = (Box){ 0, 0, w, h };
+		d = &all;
 	}
 	n = 0;
-	last = 0;
-	for(y = y0; y < y1; y++){
-		from = (const uint32_t*)((const char*)pix + (size_t)y*stride);
-		to = (uint32_t*)((char*)old + (size_t)y*st);
-		a = x0;
-		b = x1;
-		if(!fresh){
-			if(memcmp(from+x0, to+x0, 4*(x1-x0)) == 0)
-				continue;
-			while(from[a] == to[a])
-				a++;
-			while(from[b-1] == to[b-1])
-				b--;
+	for(i = 0; i < d->n; i++){
+		r = d->b[i];
+		last = r.y0 - Gap - 2;	/* a box begins a part */
+		for(y = r.y0; y < r.y1; y++){
+			from = (const uint32_t*)((const char*)pix + (size_t)y*stride);
+			to = (uint32_t*)((char*)old + (size_t)y*st);
+			a = r.x0;
+			b = r.x1;
+			if(!fresh){
+				if(memcmp(from+a, to+a, 4*(b-a)) == 0)
+					continue;
+				while(from[a] == to[a])
+					a++;
+				while(from[b-1] == to[b-1])
+					b--;
+			}
+			memcpy(to+a, from+a, 4*(b-a));
+			if(n == 0 || y - last > Gap && n < Maxpart){
+				p = &part[n++];
+				p->x0 = a;
+				p->x1 = b;
+				p->y0 = y;
+				p->y1 = y+1;
+			}
+			p = &part[n-1];
+			if(a < p->x0) p->x0 = a;
+			if(b > p->x1) p->x1 = b;
+			if(y < p->y0) p->y0 = y;
+			if(y >= p->y1) p->y1 = y+1;
+			last = y;
 		}
-		memcpy(to+a, from+a, 4*(b-a));
-		if(n == 0 || y - last > Gap && n < Maxpart){
-			p = &part[n++];
-			p->x0 = a;
-			p->x1 = b;
-			p->y0 = y;
-		}
-		p = &part[n-1];
-		if(a < p->x0) p->x0 = a;
-		if(b > p->x1) p->x1 = b;
-		p->y1 = y+1;
-		last = y;
 	}
 	fresh = 0;
 	if(n == 0)

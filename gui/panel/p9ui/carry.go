@@ -21,7 +21,6 @@ type load struct {
 	kind  string
 	data  []string
 	label *panel.Panel // what follows the pointer, or nil
-	font  *panel.Font
 	size  image.Point
 	over  *canvas
 	at    string // where in that

@@ -27,7 +27,7 @@ it doesn't move.
 - =9p/p9d/net.go=: both ends of import: dialing, the listener, the
   exports file. =9p/internal/dp9ik= (p9any, tickets, keys file) over
   =9p/internal/ed448pak= (its key exchange); =9p/internal/tlspsk= over
-  =9p/internal/ccpoly=. =9p/dev/export=: a directory that can't be left (unlike
+  x/crypto's ChaCha20-Poly1305. =9p/dev/export=: a directory that can't be left (unlike
   =9p/dev/ufs=), and =ReadOnly=. =9p/p9/import.go=: the command.
 - =9p/usage=: =-h= of the Go programs that have flags; =9p/p9/help.go= that of =p9='s commands. A new command needs its text there.
 - =9p/dev/remote/stream.go=: read-ahead and write-behind on a far =/net/tcp/N/data=; only for files whose handle is
@@ -44,6 +44,7 @@ it doesn't move.
 - =gui/p9wm/wm/wm.go=, =wm.h=: Go API (Run, Request, Event); has =prelude.lua= and =gui/lua/warren.lua= built in.
 - =gui/p9wm/wm/loop.c=: the core thread's poll loop; requests in by eventfd, event
   lines out; picks the backend; runs the policy between rounds.
+- =gui/p9wm/wm/damage.c=: what to draw again: up to four boxes, apart if they are far apart (=test/damagetest.c=).
 - =gui/p9wm/wm/core.c=: windows, compositing (pixman), menu, gestures, requests.
 - =gui/p9wm/wm/lua.c=, =policy.h=: Lua host; =prelude.lua=: =wm.*=, for policies.
 - =gui/lua/=: the desktop's own scripts, all in one folder; =lua.go= embeds them. For p9wm (Lua 5.4): =warren.lua=, and
@@ -56,7 +57,8 @@ it doesn't move.
   strokes, =script.go= and =ui.lua= the Lua side, a client of those files.
   A window is =panel.Desk.Window=: the same type as a panel, from =/wm/clone=.
 - Large programs for p9ui, to strain it: https://github.com/MangoStew/p9wm-showcase (was =gui/showcase/=).
-- =vendor/=: golang.org/x/image and what it needs, gopher-lua (Lua 5.1 in Go, for p9ui) (=go mod vendor=); guix-tools.scm leaves it out.
+- =vendor/=: golang.org/x/image and x/crypto and what they need, gopher-lua (Lua 5.1 in Go, for p9ui) (=go mod vendor=).
+  guix-tools.scm takes only x/crypto and x/sys of it: what =9p/= imports must be named there.
 - =gui/p9wm/wm/ext.c=: the socket to p9wl (=$NAMESPACE/p9wm.wl=) and its messages;
   =core.c= "p9wl's surfaces" shows them (=Ext=: window or overlay).
 - =gui/p9wl/desktop.c=: what taskbars and pagers need of Wayland; see =doc/PORTING.org=, "XFCE on p9wm".
@@ -97,7 +99,8 @@ it doesn't move.
 
 * Pitfalls
 
-- gopher-lua in =vendor/= is changed (=forget=, =table.go=: deleted keys were kept for ever). =go mod vendor= undoes it;
+- gopher-lua in =vendor/= is changed (=forget=, =table.go=: deleted keys were kept for ever). =go mod vendor= undoes it
+  (=git checkout vendor/github.com/yuin/gopher-lua= brings it back);
   =TestForget= then fails. Its licence is MIT.
 - What changes the screen calls =damage=, or =damageover(who, r)= if only who's own picture did: a wrong who leaves an
   old blur in the windows over or under it (=test/step32-blur.sh=).
@@ -137,6 +140,10 @@ it doesn't move.
 
 - An =rfork= in an =rfork= keeps =/srv= as it is, whatever =$P9SRV= says: p9desk binds
   its own there.
+
+- A blur that has to be made anew needs all that is under it drawn first, in the same box: =damage_whole=. Two boxes that
+  each have a part of it give a wrong one.
+- A handle's =Read= mustn't keep its buffer, nor write to it after it returned: srv9p uses large ones again.
 
 * Decisions
 

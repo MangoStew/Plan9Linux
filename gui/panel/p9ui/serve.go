@@ -168,7 +168,8 @@ type canvas struct {
 	begun bool   // that was in here
 	drawn int    // how often it was
 	gone  bool
-	w, h  int // pixels
+	w, h  int  // pixels
+	sized bool // w and h are right, until a Resize or a setting of ours
 }
 
 // focus tells a window whether it has the keyboard, if that is new. With
@@ -305,6 +306,7 @@ func (c *canvas) rescale() {
 		return
 	}
 	if !c.window { // so many units high, still
+		c.sized = false
 		if px, err := c.allPixels(c.set); err == nil {
 			c.p.Set(px...)
 		}
@@ -328,11 +330,12 @@ func (c *canvas) allPixels(set []string) ([]string, error) {
 // resized asks for the size; canvas is the picture, as large as it was then.
 func (c *canvas) resized() (err error) {
 	c.w, c.h, err = c.p.Size()
+	c.sized = err == nil
 	return err
 }
 
 func (c *canvas) canvas() (*panel.Canvas, error) {
-	if c.w == 0 || !c.window {
+	if !c.sized {
 		if err := c.resized(); err != nil {
 			return nil, err
 		}
@@ -381,6 +384,7 @@ func (c *canvas) ctl(m string) error {
 	case "":
 		return nil
 	case "hide", "show", "delete", "drag", "drag move", "drag size":
+		c.sized = false
 		return c.p.Set(m)
 	}
 	if cmd, rest, _ := strings.Cut(m, " "); cmd == "carry" {
@@ -412,6 +416,7 @@ func (c *canvas) ctl(m string) error {
 	}
 	px, err := c.allPixels(set)
 	if err == nil {
+		c.sized = false
 		err = c.p.Set(px...)
 	}
 	if err != nil {

@@ -209,7 +209,7 @@ static Win *inwin;		/* the window with pictures (shm) it was in */
 static Win *clickedpan;		/* the panel with Kbdclick that has the keyboard */
 
 static Memimage *back;		/* what the output shows */
-static Rectangle dirty;		/* damage since the last frame */
+static Damage dirty;		/* since the last frame */
 static int quitting;
 static Memsubfont *menufont, *lockfont;
 
@@ -287,7 +287,7 @@ static void unwatch(Win*);
 static Win *kbdpanel(void);
 static void damagewin(Rectangle);
 static void animate(void);
-static Rectangle blurgrow(Rectangle, int);
+static void blurgrow(Damage*, int);
 static void changed(void*, Rectangle);
 static void moved(Win*, int);
 static void ghost(Win*);
@@ -514,6 +514,19 @@ xrgb(Memimage *c)
 	return *wordaddr(c, ZP);
 }
 
+static Box
+box(Rectangle r)
+{
+	return (Box){ r.min.x, r.min.y, r.max.x, r.max.y };
+}
+
+/* All of the screen. */
+static Damage
+everything(void)
+{
+	return (Damage){ 1, { box(back->r) } };
+}
+
 /* r changed, but nothing under who (a Win or an Ext; nil: perhaps there too). */
 static void
 damageover(void *who, Rectangle r)
@@ -521,10 +534,7 @@ damageover(void *who, Rectangle r)
 	if(back == nil || !rectclip(&r, back->r))
 		return;
 	changed(who, r);
-	if(Dx(dirty) <= 0)
-		dirty = r;
-	else
-		combinerect(&dirty, r);
+	damage_add(&dirty, box(r));
 }
 
 static void
@@ -581,17 +591,40 @@ addrect(Rectangle *d, Rectangle r)
 		combinerect(d, r);
 }
 
-/* Bring *t up to date with its pixels, and draw it at o. */
-static void
-blittex(Point o, Rectangle clip, Tex **t, Rectangle *stale, u32int *pix, int w, int h, int stride, int op)
+/* Bring *t up to date with its pixels, if it has any in memory. */
+static Tex*
+fresh(Tex **t, Rectangle *stale, u32int *pix, int w, int h, int stride)
 {
 	if(pix && (*t == nil || Dx(*stale) > 0)){
 		tex_upload(t, (uint32_t*)pix, stride, w, h,
 			stale->min.x, stale->min.y, stale->max.x, stale->max.y);
 		*stale = ZR;
 	}
-	if(*t)
-		gpu_draw(*t, o.x, o.y, clip.min.x, clip.min.y, clip.max.x, clip.max.y, op == PIXMAN_OP_OVER);
+	return *t;
+}
+
+static Tex*
+buftex(Buf *b)
+{
+	return fresh(&b->tex, &b->stale, b->pix, b->w, b->h, b->stride);
+}
+
+/* Of c's image in memory. */
+static Tex*
+memtex(Conn *c)
+{
+	Memimage *m;
+
+	m = c->c.screenimage;
+	return fresh(&c->tex, &c->stale, wordaddr(m, m->r.min), Dx(m->r), Dy(m->r), m->width*4);
+}
+
+/* Draw t, if it is there, at o. */
+static void
+drawtex(Tex *t, Point o, Rectangle clip, int op)
+{
+	if(t)
+		gpu_draw(t, o.x, o.y, clip.min.x, clip.min.y, clip.max.x, clip.max.y, op == PIXMAN_OP_OVER);
 }
 
 /* c's screen image, its corner at o. */
@@ -604,10 +637,9 @@ blitconn(Point o, Rectangle clip, Conn *c, int op)
 	if(ongpu && c->dcur && c->dcur->tex){
 		if(op == PIXMAN_OP_SRC && (c->dcur->w < Dx(m->r) || c->dcur->h < Dy(m->r)))
 			fill(rectaddpt(m->r, o), clip, black);
-		gpu_draw(c->dcur->tex, o.x, o.y, clip.min.x, clip.min.y, clip.max.x, clip.max.y, op == PIXMAN_OP_OVER);
+		drawtex(c->dcur->tex, o, clip, op);
 	}else if(ongpu)
-		blittex(o, clip, &c->tex, &c->stale, wordaddr(m, m->r.min), Dx(m->r), Dy(m->r),
-			m->width*4, op);
+		drawtex(memtex(c), o, clip, op);
 	else
 		blitpix(o, clip, wordaddr(m, m->r.min), Dx(m->r), Dy(m->r), m->width*4, op);
 }
@@ -616,7 +648,7 @@ static void
 blitbuf(Point o, Rectangle clip, Buf *b, int op)
 {
 	if(ongpu)
-		blittex(o, clip, &b->tex, &b->stale, b->pix, b->w, b->h, b->stride, op);
+		drawtex(buftex(b), o, clip, op);
 	else if(b->pix)
 		blitpix(o, clip, b->pix, b->w, b->h, b->stride, op);
 }
@@ -641,12 +673,7 @@ blitpart(Point o, Rectangle clip, Part *p, int op)
 	if(!rectclip(&clip, Rect(o.x, o.y, o.x+p->w, o.y+p->h)) || Dx(clip) <= 0 || Dy(clip) <= 0)
 		return;
 	if(ongpu){
-		if(b->pix && (b->tex == nil || Dx(b->stale) > 0)){
-			tex_upload(&b->tex, (uint32_t*)b->pix, b->stride, b->w, b->h,
-				b->stale.min.x, b->stale.min.y, b->stale.max.x, b->stale.max.y);
-			b->stale = ZR;
-		}
-		if(b->tex)
+		if(buftex(b))
 			gpu_drawscaled(b->tex, o.x, o.y, p->w, p->h, p->sx/256., p->sy/256., p->sw/256., p->sh/256.,
 				clip.min.x, clip.min.y, clip.max.x, clip.max.y, op == PIXMAN_OP_OVER);
 		return;
@@ -1272,12 +1299,7 @@ exttex(Ext *e)
 		|| p->sx || p->sy || p->sw != 256*b->w || p->sh != 256*b->h)
 			return nil;
 	}
-	if(b->pix && (b->tex == nil || Dx(b->stale) > 0)){
-		tex_upload(&b->tex, (uint32_t*)b->pix, b->stride, b->w, b->h,
-			b->stale.min.x, b->stale.min.y, b->stale.max.x, b->stale.max.y);
-		b->stale = ZR;
-	}
-	return b->tex;
+	return buftex(b);
 }
 
 /* Whether something may show through e: a guess, from some of its pixels. */
@@ -1339,14 +1361,9 @@ conntex(Conn *c, int *w, int *h)
 		return c->dcur->tex;
 	}
 	m = c->c.screenimage;
-	if(c->tex == nil || Dx(c->stale) > 0){
-		tex_upload(&c->tex, (uint32_t*)wordaddr(m, m->r.min), m->width*4, Dx(m->r), Dy(m->r),
-			c->stale.min.x, c->stale.min.y, c->stale.max.x, c->stale.max.y);
-		c->stale = ZR;
-	}
 	*w = Dx(m->r);
 	*h = Dy(m->r);
-	return c->tex;
+	return memtex(c);
 }
 
 static double
@@ -1485,22 +1502,22 @@ changedall(void)
 	}
 }
 
-/* What must be drawn again if r is. For a frame: a blur that changed did so
+/* Add to d what must be drawn again if that is. For a frame: a blur that changed did so
  * everywhere, in each of the backend's buffers. To paint one: a blur that
  * isn't kept needs all that is under it. */
-static Rectangle
-blurgrow(Rectangle r, int painting)
+static void
+blurgrow(Damage *d, int painting)
 {
-	Rectangle b, was;
+	Rectangle b;
 	Layer *l;
 	Shape s;
-	int i, n;
+	int i, n, more;
 
-	if(style.blur == 0 || Dx(r) <= 0 || !gpu_up() || !gpu_effects())
-		return r;
+	if(style.blur == 0 || d->n == 0 || !gpu_up() || !gpu_effects())
+		return;
 	n = layers(&l);
 	do{
-		was = r;
+		more = 0;
 		for(i = 0; i < n; i++){
 			if(painting){
 				s = shape(l[i].box, 0, 1);
@@ -1509,16 +1526,15 @@ blurgrow(Rectangle r, int painting)
 			}else if((!l[i].blurs || !l[i].k->again) && l[i].blurs == l[i].k->was)
 				continue;
 			b = insetrect(l[i].r, -gpu_blurreach(style.blur));
-			if(rectclip(&b, back->r) && Dx(b) > 0 && Dy(b) > 0 && rectXrect(b, r))
-				combinerect(&r, b);
+			if(rectclip(&b, back->r) && Dx(b) > 0 && Dy(b) > 0)
+				more |= damage_whole(d, box(b));
 		}
-	}while(!eqrect(was, r));
+	}while(more);
 	if(!painting)
 		for(i = 0; i < n; i++){
 			l[i].k->again = 0;
 			l[i].k->was = l[i].blurs;
 		}
-	return r;
 }
 
 /* p9wl's picture at x y, scaled by kx ky, in the shape s; all: of which it
@@ -1544,12 +1560,7 @@ fxext(double x, double y, double kx, double ky, Ext *e, const Shape *s, int opaq
 	for(i = 0; i < e->npart; i++){
 		p = &e->part[i];
 		b = p->b;
-		if(b->pix && (b->tex == nil || Dx(b->stale) > 0)){
-			tex_upload(&b->tex, (uint32_t*)b->pix, b->stride, b->w, b->h,
-				b->stale.min.x, b->stale.min.y, b->stale.max.x, b->stale.max.y);
-			b->stale = ZR;
-		}
-		if(b->tex == nil)
+		if(buftex(b) == nil)
 			continue;
 		dst[0] = x + p->x*kx; dst[1] = y + p->y*ky;
 		dst[2] = p->w*kx; dst[3] = p->h*ky;
@@ -1791,8 +1802,6 @@ render(Rectangle r)
 	Rectangle cr, tr;
 
 	fx = !plain() && fxon();
-	if(fx)
-		r = blurgrow(r, 1);
 	if(lk.on){
 		lockdraw(r, fx);
 		return;
@@ -1826,14 +1835,11 @@ render(Rectangle r)
 			|| w->ext->npart > 0 && w->ext->part[0].b->tex == nil)
 				fill(cr, r, w->sized ? lastcolor(w->ext) : black);
 			blitext(cr, r, w->ext, PIXMAN_OP_SRC);
-		}else if(c && c->c.screenimage)
-{
-			Rectangle vr;
-
-			vr = cr;
-			if(rectclip(&vr, r) && rectclip(&vr, back->r))
-				blitconn(cr.min, vr, c, PIXMAN_OP_SRC);
-		}		else
+		}else if(c && c->c.screenimage){
+			tr = cr;
+			if(rectclip(&tr, r) && rectclip(&tr, back->r))
+				blitconn(cr.min, tr, c, PIXMAN_OP_SRC);
+		}else
 			fill(cr, r, white);
 	}
 	if(fx)
@@ -1860,11 +1866,18 @@ render(Rectangle r)
 }
 
 int
-core_paint(Target *t, int ox, int oy, int x0, int y0, int x1, int y1, int fence)
+core_paint(Target *t, int ox, int oy, const Damage *dp, int fence)
 {
+	Damage d;
+	Box *b;
+
+	d = *dp;
 	gpu_begin(t, ox, oy);
 	ongpu = 1;
-	render(Rect(x0, y0, x1, y1));
+	if(!plain() && fxon())
+		blurgrow(&d, 1);
+	for(b = d.b; b < d.b + d.n; b++)
+		render(Rect(b->x0, b->y0, b->x1, b->y1));
 	ongpu = 0;
 	return gpu_end(fence);
 }
@@ -1960,11 +1973,12 @@ core_scanout(int x, int y, int wd, int ht)
 	return &b->scan;
 }
 
-/* Draw r on the GPU and read it back into back. */
+/* Draw d on the GPU and read it back into back. */
 static void
-paintback(Rectangle r)
+paintback(Damage d)
 {
 	static int w, h;
+	Box *b;
 
 	if(shot && (w != Dx(back->r) || h != Dy(back->r))){
 		target_free(shot);
@@ -1982,11 +1996,12 @@ paintback(Rectangle r)
 			render(back->r);
 			return;
 		}
-		r = back->r;
+		d = everything();
 	}
-	core_paint(shot, 0, 0, r.min.x, r.min.y, r.max.x, r.max.y, 0);
-	gpu_read(shot, (uint32_t*)wordaddr(back, back->r.min), back->width*4,
-		r.min.x, r.min.y, r.max.x, r.max.y);
+	core_paint(shot, 0, 0, &d, 0);
+	for(b = d.b; b < d.b + d.n; b++)
+		gpu_read(shot, (uint32_t*)wordaddr(back, back->r.min), back->width*4,
+			b->x0, b->y0, b->x1, b->y1);
 }
 
 /* back is to hold the whole screen as it is now. */
@@ -1994,7 +2009,7 @@ static void
 snap(void)
 {
 	if(gpu_up() && backend->nogpu)
-		paintback(back->r);
+		paintback(everything());
 }
 
 void
@@ -2074,7 +2089,8 @@ shmshown(void)
 void
 core_frame(void)
 {
-	Rectangle r;
+	Damage d;
+	Box *b;
 
 	if(gpu_lost()){
 		if(backend->nogpu)
@@ -2086,16 +2102,18 @@ core_frame(void)
 	animate();		/* even if it can't be shown: core_animwait waits for its end */
 	if(!backend->ready())
 		return;
-	if(Dx(dirty) <= 0)
+	if(dirty.n == 0)
 		return;
-	r = blurgrow(dirty, 0);
-	dirty = Rect(0, 0, 0, 0);
+	d = dirty;
+	dirty.n = 0;
+	blurgrow(&d, 0);
 	if(!gpu_up())
-		render(r);
+		for(b = d.b; b < d.b + d.n; b++)
+			render(Rect(b->x0, b->y0, b->x1, b->y1));
 	else if(!backend->nogpu)	/* else it calls core_paint */
-		paintback(r);
+		paintback(d);
 	backend->present((uint32_t*)wordaddr(back, back->r.min), back->width*4,
-		Dx(back->r), Dy(back->r), r.min.x, r.min.y, r.max.x, r.max.y);
+		Dx(back->r), Dy(back->r), &d);
 	shmshown();
 }
 
@@ -2104,7 +2122,7 @@ core_damageall(void)
 {
 	if(back == nil)
 		return;
-	dirty = back->r;
+	dirty = everything();
 	changedall();
 }
 
@@ -6167,7 +6185,7 @@ gpucheck(void)
 	if(!gpu_up())
 		return reply("!not drawing on the GPU");
 	core_frame();
-	if(Dx(dirty) > 0 && !backend->nogpu)
+	if(dirty.n > 0 && !backend->nogpu)
 		return reply("!a frame is due: try again");
 	snap();
 	if(!gpu_up() || (m = allocmemimage(back->r, XRGB32)) == nil)

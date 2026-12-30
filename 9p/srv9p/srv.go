@@ -241,6 +241,7 @@ type conn struct {
 	rw     io.ReadWriteCloser
 	msize  uint32
 	wmu    sync.Mutex // serialises writes; held across flush checks
+	out    []byte     // the message being written; under wmu
 	mu     sync.Mutex // guards fids, reqs
 	fids   map[uint32]*fid
 	reqs   map[uint16]*req
@@ -386,11 +387,12 @@ func (c *conn) send(f *proto.Fcall) {
 }
 
 func (c *conn) write(f *proto.Fcall) {
-	b, err := proto.Marshal(f)
+	b, err := proto.MarshalTo(c.out, f)
 	if err != nil {
 		c.logf("marshal: %v", err)
 		return
 	}
+	c.out = b
 	c.logf("-> %v", f)
 	if _, err := c.rw.Write(b); err != nil {
 		c.logf("write: %v", err)
@@ -413,6 +415,9 @@ func (c *conn) respond(tag uint16, r *req, f *proto.Fcall) (sent bool) {
 	c.mu.Unlock()
 	if !flushed {
 		c.write(f)
+		if f.Type == proto.Rread {
+			putBuf(f.Data)
+		}
 	}
 	return !flushed
 }
@@ -773,7 +778,7 @@ func (c *conn) read(ctx context.Context, f *proto.Fcall) (*proto.Fcall, error) {
 	}
 	fd.mu.Unlock() // don't hold the fid across a possibly blocking read
 
-	buf := make([]byte, count)
+	buf := getBuf(int(count))
 	n, err := h.Read(ctx, buf, int64(f.Offset))
 	if err != nil && err != io.EOF && n == 0 {
 		return nil, err
@@ -786,6 +791,26 @@ func (c *conn) read(ctx context.Context, f *proto.Fcall) (*proto.Fcall, error) {
 		fd.mu.Unlock()
 	}
 	return &proto.Fcall{Type: proto.Rread, Data: buf[:n]}, nil
+}
+
+// Programs ask for as much as a message holds and mostly get a line, so the
+// memory for large reads is used again once the answer is out. Not that of a
+// flushed read: an Ordered may have its bytes back.
+const bufSize = 128 * 1024
+
+var bufs = sync.Pool{New: func() any { return new([bufSize]byte) }}
+
+func getBuf(n int) []byte {
+	if n < 4096 || n > bufSize {
+		return make([]byte, n)
+	}
+	return bufs.Get().(*[bufSize]byte)[:n]
+}
+
+func putBuf(b []byte) {
+	if cap(b) == bufSize {
+		bufs.Put((*[bufSize]byte)(b[:bufSize]))
+	}
 }
 
 func (c *conn) readDir(fd *fid, off uint64, count uint32) (*proto.Fcall, error) {

@@ -1566,3 +1566,53 @@ Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do w
 - Now the file stays open and only what is needed is read. A font of a collection is given to sfnt as a file of its own
   (=member=), so the number of fonts doesn't matter. One that can't be used is tried once, and logged.
 - The same font there, five sizes, by a test program: 4 MB at most, and it is Iosevka. p9ui itself hasn't run there yet.
+
+** A clean-up, and where the time goes (2026-12-30; headless only, tty2 untried)
+
+- *Two small changes far apart were drawn as one large one*: damage was one rectangle, so the bar's clock and a terminal at the
+  bottom cost all of the screen between them, and each blur in it. Now up to four boxes (=damage.c=), made one if that costs
+  little, so a drag is as before. Two panels of 40x20 in opposite corners, 60 times a second, 1920x1080, four windows,
+  warren's look, 6 s on the desktop (Radeon); ms of p9wm's processor time and of the GPU's:
+
+  | | CPU drawing: before | now | GPU drawing: before | now |
+  |---+---+---+---+---|
+  | one panel | 160 | 130 | 230, GPU 28 | 210, GPU 35 |
+  | both | 620 | 210 | 650, GPU 470 | 300, GPU 53 |
+
+  One round each, side by side. The Celeron, where it should matter most, is not measured.
+- *Each large 9P read cleared 128 kB*, and copied its answer into as much again. srv9p now uses that memory again:
+  a line read by a program that asks for 128 kB takes 5.3 us, was 11.8; a full read 14.7, was 29.4; 0.8 kB of garbage a read,
+  was 132 to 271 (=go test -bench Read ./9p/srv9p=).
+- p9ui asked p9wm for a panel's size at every picture, four messages and more. It now asks after a =Resize= or a setting.
+- What is left of p9wm's time with one small panel is Go's scheduler and system calls, spread thin. GOMAXPROCS=2 or
+  GOGC=400 change nothing that can be measured.
+- =deadcode= finds no function that isn't used, =staticcheck= found two fields and some trifles.
+- =ccpoly=, our ChaCha20-Poly1305: 237 MB/s here, =golang.org/x/crypto='s 1305 (it has assembly). Only =import= and =rcpu= with
+  dp9ik use it, not ssh. Changed to x/crypto (v0.62.0, BSD, vendored), the first dependency of =9p/=. Steps 9, 16 and 26 pass,
+  and both Guix packages build.
+- Tests: step 24's "the mouse, between its pixels" had failed since a2049c2, as its client didn't look at where the pointer
+  came in; the test is changed. Steps 16, 26 and 30 fail if =/mnt/term= can't be read (here: the disk at =/mnt= is gone);
+  with another =/mnt= (=unshare -c -m --keep-caps=) all pass.
+
+** p9wl on wlroots: it can be done (2026-12-31; headless only, an experiment)
+
+- =experiments/p9wl-wlroots=, on the branch =p9wl-wlroots=, does p9wl's main work with wlroots 0.20.2 and the same messages to p9wm, which doesn't notice.
+  1000 lines; p9wl has 5200, but does more.
+- wlroots needs no display and no renderer: =wlr_compositor_create(dpy, 6, NULL)=. p9wm's formats go in as the dmabuf
+  feedback, a buffer stays locked until p9wm's =rel=, and rel's fence goes to the client's release point. wlroots itself holds
+  a commit back until its picture is drawn, as p9wl does by hand.
+- Guix's wlroots is 758 MB with all it needs. Built from source without backends, renderers and Xwayland it takes 5 s and is a
+  static library; the program is 0.5 MB and needs only libwayland-client more than p9wl. The build needs meson, ninja, hwdata,
+  and wayland 1.24, libdrm 2.4.129, xkbcommon 1.8 or later.
+- Tests with it in p9wl's place:
+  - step 11 (GPU, explicit sync): 49 of 50. "as the CPU scales it": one pixel differs by 4 of 255; why isn't known.
+  - step 25 (rude programs): 10 of 11. wlroots refuses a buffer with rows shorter than its width, and p9wl puts up with it.
+  - step 7: kitty runs, and is typed in. What fails needs what isn't written: layer-shell, the snarf, letters on no key.
+    Step 24 (19 of 49) needs scales, layer-shell and idle-inhibit.
+- Not written yet, but wlroots has the protocol: layer-shell, scales, primary selection, drag and drop, pointer lock,
+  idle-inhibit, activation, taskbars and workspaces (=desktop.c=). Ours in any case: where things go, pixels and scales, the snarf,
+  letters on no key. As a guess, 2000 to 2500 lines in all.
+- It would bring synchronized subsurfaces and popups moved again (both missing in p9wl), and makes cursor shapes, input
+  methods and tablets easier.
+- Against it: wlroots changes its interface with each release (0.19, 0.20), so its source must be pinned; and what p9wl learned
+  from real programs (Firefox, SDL, Xwayland) must be kept.

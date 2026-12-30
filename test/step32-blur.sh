@@ -179,6 +179,9 @@ b = open('$D/px.ppm', 'rb').read().split(b'\n', 3)[-1]; o = 3*($2*1024 + $1); pr
 	echo "$n: $pass passed, $fail failed"
 }
 S=${1:-1}
+# what is to be drawn again, by itself: random boxes against a map of pixels
+if $CC -O2 -w -o $T/damagetest test/damagetest.c gui/p9wm/wm/damage.c && out=$($T/damagetest); then echo "PASS damage: nothing left out"
+else echo "FAIL damage: $out"; fi >$T/0
 if bin/p9wm -probe >/dev/null 2>&1; then
 	$CC -shared -fPIC -O1 -w -o $T/kmsfake.so test/kmsfake.c $($PKG_CONFIG --cflags --libs libdrm gbm libseat) -ldl || exit 1
 	one still kms 'radius=12, blur=2, alpha=true, anim=0, shadow={26,"00000090",0,8}, opacity={1,0.9}' $S >$T/1 2>&1 &
@@ -188,5 +191,5 @@ fi
 one headless headless 'radius=12, blur=2, alpha=true, anim=0, opacity={1,0.9}' $((S+2)) >$T/3 2>&1 &
 late GPU on >$T/4 2>&1 &
 wait
-cat $T/[1-4]
-! grep -q '^FAIL' $T/[1-4]
+cat $T/[0-4]
+! grep -q '^FAIL' $T/[0-4]

@@ -65,7 +65,6 @@ type trayItem struct {
 	service, path string // as it registered
 	owner         string // the connection's own name
 	menu          string // that object
-	passive       bool   // it doesn't want to be seen now
 	shown         string // the event that was sent last
 	made          string // the icon file, if it is ours
 	dirty         chan struct{}

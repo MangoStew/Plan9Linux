@@ -98,7 +98,7 @@ func TestLink(t *testing.T) {
 	if _, err := dh.Read(ctx, b, 0); err == nil {
 		t.Error("device read went on")
 	}
-	if dh, err = dn.(srv9p.Opener).Open(ctx, proto.OREAD); err != nil {
+	if _, err = dn.(srv9p.Opener).Open(ctx, proto.OREAD); err != nil {
 		t.Error(err)
 	}
 	// down for a while

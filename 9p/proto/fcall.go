@@ -227,8 +227,14 @@ func MarshalDir(d Dir) []byte {
 }
 
 // Marshal encodes f as a complete message including the size prefix.
-func Marshal(f *Fcall) ([]byte, error) {
-	e := &enc{b: make([]byte, 4, 64+len(f.Data))}
+func Marshal(f *Fcall) ([]byte, error) { return MarshalTo(nil, f) }
+
+// MarshalTo is Marshal into b's memory, if it is large enough.
+func MarshalTo(b []byte, f *Fcall) ([]byte, error) {
+	if n := 64 + len(f.Data); cap(b) < n {
+		b = make([]byte, 0, n)
+	}
+	e := &enc{b: append(b[:0], 0, 0, 0, 0)}
 	e.u8(f.Type)
 	e.u16(f.Tag)
 	switch f.Type {
