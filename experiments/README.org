@@ -9,6 +9,7 @@ promised to stay. The rest of Plan9Linux doesn't need them.
 | =res/= | posts =/srv/res=: cores, load, memory, GPUs, disks, as files | step 26 too |
 | =vnet/= | runs any program with its network made by =/net=, which may be another machine's | TCP and names over IPv4 (=test/step36-vnet.sh=) |
 | =p9invite= | makes a Linux user for a guest, whose key opens a =p9desk= and nothing else | in a VM (=test/step34-view.sh guest guestbb=); no real guest yet |
+| =p9wl-wlroots/= | p9wl's work done with wlroots, a sketch | kitty and OpenGL programs run (doc/RESULTS.org, "p9wl on wlroots") |
 
 =rcpu-any= and =p9invite= are scripts: run them from here. The others, for example:
 
@@ -47,3 +48,12 @@ In a namespace of =rfork=, with a =/net= imported or mounted: =vnet curl https:/
 As root, on the machine that has the desktop: =p9invite 'ssh-ed25519 AAAA...'=, with the guest's public key. It says what
 they type. =-l= lists them; =-d p9-NAME= ends their programs and deletes user and files. In the desktop they are an
 ordinary user: they can use the network, and read what every user there may. Not on Guix System, which makes its users itself.
+
+* p9wl-wlroots
+
+#+begin_src sh
+guix shell -m manifest.scm meson ninja hwdata -- sh experiments/p9wl-wlroots/build.sh WLROOTS-SOURCE /tmp/x/p9wl
+cp bin/p9wm /tmp/x/     # p9wm runs the p9wl beside it
+#+end_src
+
+The source is =guix build -S wlroots= (0.20), copied to where it can be written to.
