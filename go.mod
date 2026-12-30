@@ -4,6 +4,7 @@ go 1.27
 
 require (
 	github.com/yuin/gopher-lua v1.1.2
+	golang.org/x/crypto v0.62.0
 	golang.org/x/image v0.49.0
 )
 

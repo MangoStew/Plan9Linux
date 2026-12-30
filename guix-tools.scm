@@ -16,7 +16,11 @@
          ;; Only these, so that work on p9wm doesn't rebuild the root daemon.
          (select? (lambda (file stat)
                     (let ((rel (string-drop file (string-length dir))))
-                      (or (member rel '("/go.mod" "/9p"))
+                      (or (member rel '("/go.mod" "/9p" "/vendor" "/vendor/modules.txt"
+                                        "/vendor/golang.org" "/vendor/golang.org/x"))
+                          ;; what 9p/ imports, and what that needs
+                          (string-prefix? "/vendor/golang.org/x/crypto" rel)
+                          (string-prefix? "/vendor/golang.org/x/sys" rel)
                           (and (string-prefix? "/9p/" rel)
                                (not (string-prefix? "/9p/examples" rel))))))))
     (package

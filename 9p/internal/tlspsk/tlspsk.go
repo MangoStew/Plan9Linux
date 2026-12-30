@@ -20,7 +20,7 @@ import (
 	"net"
 	"sync"
 
-	"plan9linux/9p/internal/ccpoly"
+	"golang.org/x/crypto/chacha20poly1305"
 )
 
 const (
@@ -113,21 +113,21 @@ func (c *Conn) readRecord() (byte, []byte, error) {
 		return 0, nil, err
 	}
 	n := int(binary.BigEndian.Uint16(h[3:]))
-	if h[1] != 3 || n > maxPlain+ccpoly.Overhead {
+	if h[1] != 3 || n > maxPlain+chacha20poly1305.Overhead {
 		return 0, nil, errors.New("tls: bad record")
 	}
 	if cap(c.rec) < n {
-		c.rec = make([]byte, maxPlain+ccpoly.Overhead)
+		c.rec = make([]byte, maxPlain+chacha20poly1305.Overhead)
 	}
 	b := c.rec[:n]
 	if _, err := io.ReadFull(c.Conn, b); err != nil {
 		return 0, nil, io.ErrUnexpectedEOF
 	}
 	if c.in.aead != nil {
-		if n < ccpoly.Overhead {
+		if n < chacha20poly1305.Overhead {
 			return 0, nil, errors.New("tls: bad record")
 		}
-		ad := c.in.ad(h[0], n-ccpoly.Overhead)
+		ad := c.in.ad(h[0], n-chacha20poly1305.Overhead)
 		var err error
 		if b, err = c.in.aead.Open(b[:0], c.in.nonce(), b, ad); err != nil {
 			return 0, nil, errors.New("tls: bad record MAC")
@@ -307,8 +307,8 @@ func derive(psk, crand, srand []byte) *secrets {
 	pm = append(pm, psk...)
 	s := &secrets{master: prf(pm, "master secret", append(bytes.Clone(crand), srand...), 48)}
 	k := prf(s.master, "key expansion", append(bytes.Clone(srand), crand...), 2*(32+12))
-	s.client.aead, _ = ccpoly.New(k[:32])
-	s.server.aead, _ = ccpoly.New(k[32:64])
+	s.client.aead, _ = chacha20poly1305.New(k[:32])
+	s.server.aead, _ = chacha20poly1305.New(k[32:64])
 	copy(s.client.iv[:], k[64:76])
 	copy(s.server.iv[:], k[76:88])
 	return s

@@ -23,7 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"plan9linux/9p/internal/ccpoly"
+	"golang.org/x/crypto/chacha20poly1305"
 	"plan9linux/9p/internal/ed448pak"
 )
 
@@ -94,7 +94,7 @@ func parseTreq(b []byte) *treq {
 var counter atomic.Uint32
 
 func seal(sig string, key, text []byte) []byte {
-	a, err := ccpoly.New(key)
+	a, err := chacha20poly1305.New(key)
 	if err != nil {
 		panic(err)
 	}
@@ -103,7 +103,7 @@ func seal(sig string, key, text []byte) []byte {
 }
 
 func open(sig string, key, b []byte) ([]byte, error) {
-	a, err := ccpoly.New(key)
+	a, err := chacha20poly1305.New(key)
 	if err != nil {
 		panic(err)
 	}
