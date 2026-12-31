@@ -36,13 +36,16 @@
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_primary_selection.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
+#include <wlr/types/wlr_relative_pointer_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_shm.h>
 #include <wlr/types/wlr_subcompositor.h>
@@ -112,6 +115,7 @@ struct Surf {
 	int	id;
 	int	sent;		/* p9wm knows this window, or overlay */
 	int	mapped;		/* and shows it */
+	int	awake;		/* p9wm was told that it is watched: see tellawake */
 	int	cw, ch;		/* the size p9wm gave */
 	int	k;		/* toplevel: its window's scale */
 	int	lout;		/* its monitor's number; -1: the current one */
@@ -141,6 +145,9 @@ static struct wlr_keyboard kbd;
 static struct wlr_linux_dmabuf_v1 *dmabuf;
 static struct wl_list surfs, dbufs;
 static struct wlr_surface *cursor;
+static struct wlr_drag *drag;		/* what is dragged, */
+static Surf *icon;			/* and what it looks like */
+static int buttons;
 static int curhx, curhy, framearmed;
 static Surf *kfocus;
 static uint32_t down[64];		/* keys the focused client has down */
@@ -675,7 +682,7 @@ tellover(Surf *s)
 	up = s->pop && s->pop->parent ? s->pop->parent->data : NULL;
 	tell("over %d %d %d %d %d %d %d %d", s->id, b.x0, b.y0, b.x1-b.x0, b.y1-b.y0,
 		s->lay ? s->l.kbd : s->pop && s->pop->seat, up ? up->id : 0,
-		s->lay ? s->l.under : 0);
+		s == icon ? 2 : s->lay && s->l.under);
 }
 
 struct region { pixman_region32_t g; };
@@ -875,6 +882,65 @@ layercommit(Surf *s)
 		conflayer(s);
 }
 
+/* ---- idle-inhibit: what is watched (a film) keeps the screen from
+ * locking, while p9wm shows it ---- */
+
+static struct wlr_idle_inhibit_manager_v1 *idle;
+
+typedef struct Inhibitor Inhibitor;
+struct Inhibitor {
+	struct wl_listener gone;
+	struct wlr_surface *s;
+};
+
+/* r's tree may have changed; not counting gone. */
+static void
+tellawake(Surf *r, struct wlr_idle_inhibitor_v1 *gone)
+{
+	struct wlr_idle_inhibitor_v1 *i;
+	int on;
+
+	if(!r->sent || r->top == NULL)
+		return;
+	on = 0;
+	wl_list_for_each(i, &idle->inhibitors, link)
+		on |= i != gone && rootof(i->surface) == r;
+	if(on != r->awake)
+		tell("awake %d %d", r->id, r->awake = on);
+}
+
+static void
+oninhgone(struct wl_listener *l, void *data)
+{
+	Inhibitor *h = OF(l, Inhibitor, gone);
+	struct wlr_idle_inhibitor_v1 *i;
+	Surf *r;
+
+	(void)data;
+	wl_list_for_each(i, &idle->inhibitors, link)
+		if(i->data == h){
+			if((r = rootof(i->surface)) != NULL)
+				tellawake(r, i);
+			break;
+		}
+	wl_list_remove(&h->gone.link);
+	free(h);
+}
+
+static void
+oninhibit(struct wl_listener *l, void *data)
+{
+	struct wlr_idle_inhibitor_v1 *i = data;
+	Inhibitor *h;
+	Surf *r;
+
+	(void)l;
+	i->data = h = xcalloc(sizeof *h);
+	LISTEN(&i->events.destroy, &h->gone, oninhgone);
+	if((r = rootof(i->surface)) != NULL)
+		tellawake(r, NULL);
+}
+
 /* ---- scales ---- */
 
 /* Tell s which monitor it is on, and how large to draw. */
@@ -1005,6 +1071,7 @@ rolecommit(Surf *s)
 			s->sent = 1;
 			tell("new %d", s->id);
 			telltitle(s);
+			tellawake(s, NULL);
 			if(s->top->requested.fullscreen)
 				tell("full %d 1", s->id);
 		}
@@ -1015,11 +1082,15 @@ rolecommit(Surf *s)
 		layercommit(s);
 	if(s->pop && s->pop->base->initial_commit)
 		wlr_xdg_surface_schedule_configure(s->pop->base);
-	if(s->pop == NULL && s->lay == NULL || !s->s->mapped)
+	if(s->pop == NULL && s->lay == NULL && s != icon || !s->s->mapped)
 		return;
 	g = geomof(s);
 	x = s->pop ? s->pop->current.geometry.x : s->ox;
 	y = s->pop ? s->pop->current.geometry.y : s->oy;
+	if(s == icon && (s->s->current.committed & WLR_SURFACE_STATE_OFFSET)){	/* only what is dragged moves so */
+		x = clampadd(x, s->s->current.dx);
+		y = clampadd(y, s->s->current.dy);
+	}
 	if(!s->mapped || g.width != s->ow || g.height != s->oh || x != s->ox || y != s->oy){
 		s->mapped = s->sent = 1;
 		s->ox = x;
@@ -1049,6 +1120,7 @@ oncommit(struct wl_listener *l, void *data)
 	rolecommit(s);
 	if((r = rootof(s->s)) == NULL)
 		return;
+	tellawake(r, NULL);
 	telltakes(r);
 	show(r, s);
 }
@@ -1066,7 +1138,7 @@ hide(Surf *s)
 	free(s->takes);
 	s->takes = NULL;
 	freetree(s);
-	s->sent = s->mapped = s->configured = 0;
+	s->sent = s->mapped = s->configured = s->awake = 0;
 	if(s->lay)
 		arrange(s->lout);
 	if(kfocus == s)
@@ -1096,6 +1168,8 @@ onsurfgone(struct wl_listener *l, void *data)
 	if(s->s == cursor)
 		cursor = NULL;
 	hide(s);
+	if(s == icon)
+		icon = NULL;
 	dbuse(s->db, -1);
 	freepix(s);
 	wl_list_remove(&s->link);
@@ -1499,6 +1573,267 @@ onprimary(struct wl_listener *l, void *data)
 	wlr_seat_set_primary_selection(seat, e->source, e->serial);
 }
 
+/* ---- drag and drop ----
+ * p9wm says what surface the pointer is on, and when the buttons are up. */
+
+static double msx, msy;			/* the pointer, in the surface it is on */
+
+/* wlroots does nothing for a drag without a source, the program's own business. */
+static void
+ondragfocus(struct wl_listener *l, void *data)
+{
+	struct wl_resource *d;
+	uint32_t n;
+
+	(void)l; (void)data;
+	if(drag->source || drag->focus_client == NULL)
+		return;
+	n = wlr_seat_client_next_serial(drag->focus_client);
+	wl_resource_for_each(d, &drag->focus_client->data_devices)
+		wl_data_device_send_enter(d, n, drag->focus->resource,
+			wl_fixed_from_double(msx), wl_fixed_from_double(msy), NULL);
+}
+
+static struct wl_listener dragfocus, draggone;
+
+static void
+ondraggone(struct wl_listener *l, void *data)
+{
+	(void)l; (void)data;
+	wl_list_remove(&dragfocus.link);
+	wl_list_remove(&draggone.link);
+	drag = NULL;
+	if(icon)
+		hide(icon);
+	icon = NULL;
+}
+
+static void
+ondrag(struct wl_listener *l, void *data)
+{
+	struct wlr_seat_request_start_drag_event *e = data;
+
+	(void)l;
+	if(drag || (buttons & 7) == 0 || seat->pointer_state.focused_client != e->drag->seat_client){
+		if(e->drag->source)
+			wlr_data_source_destroy(e->drag->source);
+		return;
+	}
+	drag = e->drag;
+	LISTEN(&drag->events.focus, &dragfocus, ondragfocus);
+	LISTEN(&drag->events.destroy, &draggone, ondraggone);
+	wlr_seat_start_pointer_drag(seat, drag, e->serial);	/* no more mouse for anybody */
+	if(drag->icon && (icon = drag->icon->surface->data) != NULL){
+		icon->ox = icon->oy = 0;
+		if(icon->s->mapped){	/* it was drawn before */
+			rolecommit(icon);
+			show(icon, NULL);
+		}
+	}
+	tell("drag");
+}
+
+/* The buttons are up: the last thing wlroots' drag wants to know. */
+static void
+drop(int ok)
+{
+	struct wlr_seat_pointer_state *p = &seat->pointer_state;
+	struct wl_resource *d;
+
+	if(drag && drag->source && !(ok && drag->focus_client && drag->source->accepted && drag->source->current_dnd_action))
+		wlr_data_source_destroy(drag->source);	/* and with it the drag */
+	else if(drag && drag->source == NULL && ok && drag->focus_client)
+		wl_resource_for_each(d, &drag->focus_client->data_devices)
+			wl_data_device_send_drop(d);
+	if(p->button_count > 0)
+		wlr_seat_pointer_notify_button(seat, msec(), p->grab_button, WL_POINTER_BUTTON_STATE_RELEASED);
+	while(p->button_count > 0)
+		wlr_seat_pointer_notify_button(seat, msec(), p->buttons[0].button, WL_POINTER_BUTTON_STATE_RELEASED);
+}
+
+/* ---- the pointer held by a program, and how far the mouse moves ----
+ * Only while the pointer is in its window and that has the keyboard: with
+ * another window current the pointer is free. p9wm holds it ("lock"). */
+
+typedef struct Con Con;
+struct Con {
+	struct wlr_pointer_constraint_v1 *c;
+	int	dead;
+	struct wl_listener region, gone;
+};
+static struct wlr_pointer_constraints_v1 *cons;
+static Con *con;			/* the one in force */
+static struct wlr_relative_pointer_manager_v1 *relmgr;
+static int nrel;
+
+static void
+freecon(void)
+{
+	con = NULL;
+	tell("lock 0 0 0 0 0 0");
+}
+
+/* c's region is new, or it is in force now. */
+static void
+tellcon(Con *n)
+{
+	struct wlr_pointer_constraint_v1 *c = n->c;
+	int k, ox, oy, in;
+	pixman_box32_t *e;
+	Surf *r;
+	Box g, b;
+
+	r = rootof(c->surface);
+	b = (Box){0, 0, 1<<20, 1<<20};		/* p9wm cuts it to the window */
+	in = pixman_region32_not_empty(&c->current.region);
+	if(in || c->surface != r->s){
+		k = kof(r);
+		g = pxgeom(r);
+		origin(c->surface, &ox, &oy);
+		b = (Box){0, 0, c->surface->current.width, c->surface->current.height};
+		if(in){
+			e = pixman_region32_extents(&c->current.region);
+			if(e->x1 > b.x0) b.x0 = e->x1;
+			if(e->y1 > b.y0) b.y0 = e->y1;
+			if(e->x2 < b.x1) b.x1 = e->x2;
+			if(e->y2 < b.y1) b.y1 = e->y2;
+		}
+		b.x0 = px(b.x0 + ox, k) - g.x0;
+		b.x1 = px(b.x1 + ox, k) - g.x0;
+		b.y0 = px(b.y0 + oy, k) - g.y0;
+		b.y1 = px(b.y1 + oy, k) - g.y0;
+	}
+	tell("lock %d %d %d %d %d %d", r->id, c->type == WLR_POINTER_CONSTRAINT_V1_CONFINED ? 2 : 1, b.x0, b.y0, b.x1, b.y1);
+}
+
+static int
+mayhold(Con *n)
+{
+	struct wlr_pointer_constraint_v1 *c = n->c;
+
+	if(n->dead || c->surface != seat->pointer_state.focused_surface || kfocus == NULL || kfocus->top == NULL
+	|| rootof(c->surface) != kfocus)
+		return 0;
+	if(n == con && c->type == WLR_POINTER_CONSTRAINT_V1_LOCKED)
+		return 1;
+	return !pixman_region32_not_empty(&c->current.region)
+		|| pixman_region32_contains_point(&c->current.region, floor(msx), floor(msy), NULL);
+}
+
+static void
+checkcon(void)
+{
+	struct wlr_pointer_constraint_v1 *c;
+	Con *old;
+
+	if(con && !mayhold(con)){
+		old = con;
+		freecon();
+		wlr_pointer_constraint_v1_send_deactivated(old->c);	/* the end of it, if for once only */
+	}
+	if(con)
+		return;
+	wl_list_for_each(c, &cons->constraints, link)
+		if(c->data && mayhold(c->data)){
+			con = c->data;
+			tellcon(con);
+			wlr_pointer_constraint_v1_send_activated(c);
+			return;
+		}
+}
+
+static void
+onconregion(struct wl_listener *l, void *data)
+{
+	Con *n = OF(l, Con, region);
+
+	(void)data;
+	checkcon();
+	if(n == con)
+		tellcon(n);
+}
+
+static void
+oncongone(struct wl_listener *l, void *data)
+{
+	Con *n = OF(l, Con, gone);
+	struct wlr_pointer_constraint_v1_state *h;
+	struct wlr_surface *s = n->c->surface;
+	int k, ox, oy;
+	Surf *r;
+	Box g;
+
+	(void)data;
+	n->dead = 1;
+	if(n == con){
+		freecon();
+		/* where the program shows a pointer of its own: at once, though it
+		 * should wait for the surface's commit */
+		h = n->c->pending.committed & WLR_POINTER_CONSTRAINT_V1_STATE_CURSOR_HINT ? &n->c->pending : &n->c->current;
+		if(h->cursor_hint.enabled && h->cursor_hint.x >= 0 && h->cursor_hint.y >= 0
+		&& h->cursor_hint.x < s->current.width && h->cursor_hint.y < s->current.height && (r = rootof(s)) != NULL){
+			k = kof(r);
+			g = pxgeom(r);
+			origin(s, &ox, &oy);
+			tell("warp %d %d %d", r->id, (int)floor((h->cursor_hint.x + ox)*k/One) - g.x0,
+				(int)floor((h->cursor_hint.y + oy)*k/One) - g.y0);
+		}
+	}
+	wl_list_remove(&n->region.link);
+	wl_list_remove(&n->gone.link);
+	n->c->data = NULL;
+	free(n);
+	checkcon();
+}
+
+static void
+oncon(struct wl_listener *l, void *data)
+{
+	struct wlr_pointer_constraint_v1 *c = data;
+	Con *n;
+
+	(void)l;
+	c->data = n = xcalloc(sizeof *n);
+	n->c = c;
+	LISTEN(&c->events.set_region, &n->region, onconregion);
+	LISTEN(&c->events.destroy, &n->gone, oncongone);
+	checkcon();
+}
+
+static void
+onrelgone(struct wl_listener *l, void *data)
+{
+	(void)data;
+	wl_list_remove(&l->link);
+	free(l);
+	if(--nrel == 0)
+		tell("relative 0");
+}
+
+static void
+onrel(struct wl_listener *l, void *data)
+{
+	struct wlr_relative_pointer_v1 *p = data;
+
+	l = xcalloc(sizeof *l);
+	LISTEN(&p->events.destroy, l, onrelgone);
+	if(nrel++ == 0)
+		tell("relative 1");
+}
+
+/* The mouse moved by dx dy, or ux uy without acceleration, in 1/256. Unless the
+ * pointer is locked "mouse" follows, and is of the same frame. */
+static void
+onmoved(int dx, int dy, int ux, int uy, uint32_t ms)
+{
+	if(drag)
+		return;
+	wlr_relative_pointer_manager_v1_send_relative_motion(relmgr, seat, (uint64_t)ms*1000,
+		dx/256., dy/256., ux/256., uy/256.);
+	if(con && con->c->type == WLR_POINTER_CONSTRAINT_V1_LOCKED)
+		wlr_seat_pointer_send_frame(seat);
+}
+
 /* ---- keys ---- */
 
 static void
@@ -1562,51 +1897,91 @@ focus(Surf *s)
 		conftop(old);
 	if(s)
 		conftop(s);
+	checkcon();
+}
+
+/* The pointer is on another surface, or none: a program's cursor is for its own. */
+static void
+onptrfocus(struct wl_listener *l, void *data)
+{
+	static struct wl_client *was;	/* only to compare */
+	struct wlr_surface *m = seat->pointer_state.focused_surface;
+	struct wl_client *c;
+
+	(void)l; (void)data;
+	c = m ? wl_resource_get_client(m->resource) : NULL;
+	if(c == NULL || c != was){
+		cursor = NULL;
+		tell("cursor");
+	}
+	was = c;
+	checkcon();
 }
 
 static void
 onmouse(Surf *s, int mx, int my, int b, uint32_t ms)
 {
 	static const int code[] = { BTN_LEFT, BTN_MIDDLE, BTN_RIGHT };
-	static int buttons;
 	struct wlr_surface *t;
 	Box g;
 	double x, y, sx, sy;
 	int i, k, ox, oy;
 
 	if(s == NULL){
-		wlr_seat_pointer_notify_clear_focus(seat);
+		if(drag)
+			wlr_seat_pointer_notify_clear_focus(seat);
+		else{
+			wlr_seat_pointer_clear_focus(seat);
+			seat->pointer_state.button_count = 0;	/* p9wm says nothing of them now */
+		}
 		buttons = 0;
-		cursor = NULL;
 		return;
 	}
 	g = pxgeom(s);
 	k = kof(s);
 	x = (double)(mx + g.x0)*One/k;
 	y = (double)(my + g.y0)*One/k;
+	if(drag){
+		t = wlr_surface_surface_at(s->s, x, y, &msx, &msy);
+		if(t && t == drag->focus)
+			wlr_seat_pointer_notify_motion(seat, ms, msx, msy);
+		else if(t)
+			wlr_seat_pointer_notify_enter(seat, t, msx, msy);
+		else
+			wlr_seat_pointer_notify_clear_focus(seat);
+		buttons = b & 7;
+		return;
+	}
 	t = seat->pointer_state.focused_surface;
 	if((buttons & 7) && t && rootof(t) == s){	/* a grab: stay on it */
 		origin(t, &ox, &oy);
 		sx = x - ox;
 		sy = y - oy;
+	/* Firefox's picture is a subsurface with an empty input region: the mouse
+	 * is for the surface below */
 	}else if((t = wlr_surface_surface_at(s->s, x, y, &sx, &sy)) == NULL){
 		t = s->s;
 		sx = x;
 		sy = y;
 	}
-	if(t != seat->pointer_state.focused_surface)
-		cursor = NULL;
-	wlr_seat_pointer_notify_enter(seat, t, sx, sy);
-	wlr_seat_pointer_notify_motion(seat, ms, sx, sy);
+	msx = sx;
+	msy = sy;
+	/* straight, not by notify_: a menu's grab is p9wm's business */
+	wlr_seat_pointer_enter(seat, t, sx, sy);
+	checkcon();
+	/* Not without need: for Xwayland a motion that no relative one goes with is
+	 * another device's, and SDL then takes how far for where. wlroots sees to it. */
+	if(con == NULL || con->c->type == WLR_POINTER_CONSTRAINT_V1_CONFINED)
+		wlr_seat_pointer_send_motion(seat, ms, sx, sy);
 	for(i = 0; i < 3; i++)
-		if((b ^ buttons) & 1<<i)
+		if((b ^ buttons) & 1<<i)	/* notify_: it counts them, for drags */
 			wlr_seat_pointer_notify_button(seat, ms, code[i], b>>i & 1);
 	if(b & (8|16)){
 		i = b & 8 ? -1 : 1;
-		wlr_seat_pointer_notify_axis(seat, ms, WL_POINTER_AXIS_VERTICAL_SCROLL, 15*i, 120*i,
+		wlr_seat_pointer_send_axis(seat, ms, WL_POINTER_AXIS_VERTICAL_SCROLL, 15*i, 120*i,
 			WL_POINTER_AXIS_SOURCE_WHEEL, WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
 	}
-	wlr_seat_pointer_notify_frame(seat);
+	wlr_seat_pointer_send_frame(seat);
 	buttons = b & 7;
 }
 
@@ -1929,6 +2304,10 @@ run(char *m, int fd)
 		onmouse(id ? surfid(id) : NULL, a, b, c, ms);
 	else if(sscanf(m, "scroll %d %d %d %d %u", &id, &a, &b, &c, &ms) == 5 && c >= 0 && c <= 2)
 		onscroll(a, b, c, ms);
+	else if(sscanf(m, "moved %d %d %d %d %u", &a, &b, &c, &d, &ms) == 5)
+		onmoved(a, b, c, d, ms);
+	else if(sscanf(m, "drop %d", &a) == 1)
+		drop(a);
 	else if(sscanf(m, "key %d %d %d", &a, &b, &c) == 3)
 		onkey(a, b, c);
 	else if(strcmp(m, "release") == 0){
@@ -2025,7 +2404,7 @@ main(int argc, char **argv)
 {
 	static const struct wlr_keyboard_impl kbdimpl = { "p9wm" };
 	static const uint32_t shmformats[] = { DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888 };
-	static struct wl_listener surface, toplevel, popup, layer, deco, setcursor, sel, selset, prim, mods;
+	static struct wl_listener surface, toplevel, popup, layer, deco, setcursor, sel, selset, prim, startdrag, ptrfocus, inhibit, constraint, relative, mods;
 	struct wlr_compositor *comp;
 	struct wlr_xdg_shell *xdg;
 	struct sockaddr_un sa = { AF_UNIX };
@@ -2074,6 +2453,14 @@ main(int argc, char **argv)
 	LISTEN(&seat->events.request_set_selection, &sel, onsel);
 	LISTEN(&seat->events.set_selection, &selset, onselset);
 	LISTEN(&seat->events.request_set_primary_selection, &prim, onprimary);
+	LISTEN(&seat->events.request_start_drag, &startdrag, ondrag);
+	LISTEN(&seat->pointer_state.events.focus_change, &ptrfocus, onptrfocus);
+	idle = wlr_idle_inhibit_v1_create(dpy);
+	LISTEN(&idle->events.new_inhibitor, &inhibit, oninhibit);
+	cons = wlr_pointer_constraints_v1_create(dpy);
+	LISTEN(&cons->events.new_constraint, &constraint, oncon);
+	relmgr = wlr_relative_pointer_manager_v1_create(dpy);
+	LISTEN(&relmgr->events.new_relative_pointer, &relative, onrel);
 	wlr_keyboard_init(&kbd, &kbdimpl, "p9wm");
 	LISTEN(&kbd.events.modifiers, &mods, onmods);
 	wlr_keyboard_set_repeat_info(&kbd, 30, 500);	/* as gui/p9wm/wm/kms.c */
