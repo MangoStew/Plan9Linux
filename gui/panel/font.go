@@ -43,6 +43,7 @@ type glyph struct {
 	i    sfnt.GlyphIndex
 	r    rune
 	adv  float64
+	pic  *sized // in place of an outline
 }
 
 // OpenFont finds a font by its name as fontconfig knows them ("Iosevka:bold"),
@@ -85,6 +86,7 @@ var (
 	knownMu sync.Mutex
 	matches = map[string]source{} // by the pattern
 	parsed  = map[source]result{}
+	emoji   = map[*sfnt.Font]*pictures{} // of parsed, those that have them
 )
 
 func fcMatch(pattern string) (source, bool) {
@@ -148,6 +150,11 @@ func load(k source) (*sfnt.Font, error) {
 		log.Print("font: ", err)
 	}
 	parsed[k] = result{s, err}
+	if err == nil {
+		if p := newPictures(r); p != nil {
+			emoji[s] = p
+		}
+	}
 	return s, err
 }
 
@@ -232,7 +239,14 @@ func (f *Font) find(r rune) (glyph, bool) {
 	for _, c := range f.faces {
 		if i, err := c.f.GlyphIndex(&f.buf, r); err == nil && i != 0 {
 			if a, ok := c.GlyphAdvance(r); ok {
-				return glyph{c.Face, c.f, i, r, float64(a) / 64}, true
+				g := glyph{face: c.Face, f: c.f, i: i, r: r, adv: float64(a) / 64}
+				knownMu.Lock()
+				p := emoji[c.f]
+				knownMu.Unlock()
+				if p != nil {
+					g.pic, _ = p.sized(int(i), f.size)
+				}
+				return g, true
 			}
 		}
 	}
@@ -249,7 +263,7 @@ func (f *Font) glyph(r rune) glyph {
 	}
 	if !ok { // nobody has it: the first one's box
 		a, _ := f.faces[0].GlyphAdvance(r)
-		g = glyph{f.faces[0].Face, f.faces[0].f, 0, r, float64(a) / 64}
+		g = glyph{face: f.faces[0].Face, f: f.faces[0].f, r: r, adv: float64(a) / 64}
 	}
 	f.runes[r] = g
 	return g
@@ -262,6 +276,9 @@ func (f *Font) each(s string, do func(g glyph, x float64)) float64 {
 	x := 0.0
 	var last glyph
 	for _, r := range s {
+		if r == 0xFE0F || r == 0x200D { // an emoji's: as a picture, and joined to the next
+			continue
+		}
 		g := f.glyph(r)
 		if last.face != nil && last.face == g.face {
 			// not face.Kern: that is in the font's units, not pixels

@@ -316,7 +316,7 @@ local keynames = {
 	home = 0xF00D, ["end"] = 0xF018, pgup = 0xF00F, pgdown = 0xF013,
 	volumeup = 0xF024, volumedown = 0xF023, mute = 0xF025, micmute = 0xF028,
 	brightnessup = 0xF027, brightnessdown = 0xF026,
-	play = 0xF022, next = 0xF021, prev = 0xF020,
+	play = 0xF022, next = 0xF021, prev = 0xF020, print = 0xF010,
 }
 for i = 1, 12 do keynames["f" .. i] = 0xF000 + i end
 

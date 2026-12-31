@@ -135,6 +135,7 @@ core_putsnarf(char *s)
 {
 	free(snarf);
 	snarf = strdup(s);
+	core_snarfed();
 	if(strlen(s) < 65536)
 		ext_send("snarf %s", s);
 	if(backend->putsnarf)

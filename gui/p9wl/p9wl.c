@@ -39,7 +39,9 @@
 #include <math.h>
 #include <sys/eventfd.h>
 #include <sys/file.h>
+#include <sys/wait.h>
 #include <sys/mman.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -935,6 +937,9 @@ armframe(void)
 
 /* ---- keyboard and pointer focus ---- */
 
+static struct wl_client *clicked;	/* the last one a button went down in; only to compare */
+static uint32_t clickms;
+
 static struct wl_client*
 clientof(Surf *s)
 {
@@ -1341,6 +1346,10 @@ onmouse(Surf *s, int mx, int my, int b, uint32_t ms)
 	ch = (b ^ buttons) & 7;
 	/* Not without need: for Xwayland a motion that no relative one goes with is
 	 * another device's, and SDL then takes how far for where. */
+	if(ch & b){
+		clicked = clientof(t);
+		clickms = msec();
+	}
 	moved = (con == NULL || con->confine) && (sx != toldx || sy != toldy);
 	if(moved){
 		toldx = sx;
@@ -3253,17 +3262,54 @@ lsh_get(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resou
 
 static const struct zwlr_layer_shell_v1_interface layershell_impl = { lsh_get, destroyreq };
 
-/* ---- xdg-activation: tokens for launchers; focus stays p9wm's business ---- */
+/* ---- xdg-activation: a program wants its window in front ----
+ * Not whenever it likes, only if the user did something for it: the token is of
+ * the program that had the keyboard or was just clicked, or of p9wm ("token",
+ * for a click on a notification). After one of p9wm's the first who asks may,
+ * too: not all programs know that they got a token. The policy does it. */
+
+enum { Tokenlife = 10000, Clicklife = 5000, Grantlife = 3000 };	/* ms */
+
+static struct { char t[40]; uint32_t ms; } tokens[16];
+static int granted;		/* p9wm gave one, */
+static uint32_t grantms;	/* then */
+
+static void
+addtoken(const char *t)
+{
+	static int n;
+
+	if(strlen(t) >= sizeof tokens[n].t)
+		return;
+	strcpy(tokens[n].t, t);
+	tokens[n].ms = msec();
+	n = (n+1) % nelem(tokens);
+}
+
+static int
+usetoken(const char *t)
+{
+	int i;
+
+	for(i = 0; i < nelem(tokens); i++)
+		if(tokens[i].t[0] && strcmp(tokens[i].t, t) == 0){
+			tokens[i].t[0] = 0;
+			return msec() - tokens[i].ms < Tokenlife;
+		}
+	return 0;
+}
 
 static void ac_serial(struct wl_client *c, struct wl_resource *r, uint32_t n, struct wl_resource *s) { (void)c; (void)r; (void)n; (void)s; }
 static void
 ac_commit(struct wl_client *c, struct wl_resource *r)
 {
-	static int n;
-	char t[32];
+	uint64_t n[2] = {0, 0};
+	char t[40];
 
-	(void)c;
-	snprintf(t, sizeof t, "p9wl-%d", ++n);
+	getrandom(n, sizeof n, 0);
+	snprintf(t, sizeof t, "%016llx%016llx", (unsigned long long)n[0], (unsigned long long)n[1]);
+	if(kfocus && clientof(kfocus) == c || clicked == c && msec() - clickms < Clicklife)
+		addtoken(t);
 	xdg_activation_token_v1_send_done(r, t);
 }
 static const struct xdg_activation_token_v1_interface token_impl = {
@@ -3274,7 +3320,19 @@ ac_token(struct wl_client *c, struct wl_resource *r, uint32_t id)
 {
 	mkres(c, &xdg_activation_token_v1_interface, wl_resource_get_version(r), id, &token_impl, NULL, NULL);
 }
-static void ac_activate(struct wl_client *c, struct wl_resource *r, const char *t, struct wl_resource *s) { (void)c; (void)r; (void)t; (void)s; }
+static void
+ac_activate(struct wl_client *c, struct wl_resource *r, const char *t, struct wl_resource *sr)
+{
+	Surf *s = wl_resource_get_user_data(sr);
+
+	(void)c; (void)r;
+	if(s == NULL || s->top == NULL || !s->sentnew)
+		return;
+	if(!usetoken(t) && !(granted && msec() - grantms < Grantlife))
+		return;
+	granted = 0;
+	tell("ask %d 0 activate", s->id);
+}
 static const struct xdg_activation_v1_interface activation_impl = { destroyreq, ac_token, ac_activate };
 
 /* ---- seat ---- */
@@ -3345,13 +3403,53 @@ static const struct wl_seat_interface seat_impl = { seat_ptr, seat_kbd, seat_tou
 
 static const char *textmime[] = { "text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT" };
 
+static char *image;		/* a png that is the selection, in place of the text */
+static size_t imagelen;
+
+static void
+noimage(void)
+{
+	free(image);
+	image = NULL;
+}
+
+/* It may be more than a pipe takes: a process of its own waits for the reader. */
+static void
+giveimage(int fd)
+{
+	size_t w;
+	ssize_t k;
+	pid_t pid;
+
+	if((pid = fork()) == 0){
+		if(fork() != 0)
+			_exit(0);
+		signal(SIGPIPE, SIG_DFL);
+		signal(SIGALRM, SIG_DFL);
+		alarm(60);
+		fcntl(fd, F_SETFL, 0);
+		for(w = 0; w < imagelen; w += k)
+			if((k = write(fd, image+w, imagelen-w)) <= 0)
+				break;
+		_exit(0);
+	}
+	if(pid > 0)
+		waitpid(pid, NULL, 0);
+}
+
 static void
 off_receive(struct wl_client *c, struct wl_resource *r, const char *mime, int32_t fd)
 {
 	size_t n, w;
 	ssize_t k;
 
-	(void)c; (void)r; (void)mime;
+	(void)c; (void)r;
+	if(strcmp(mime, "image/png") == 0){
+		if(image)
+			giveimage(fd);
+		close(fd);
+		return;
+	}
 	/* at most Maxsel bytes: that fits a pipe, so no need to wait */
 	fcntl(fd, F_SETFL, O_NONBLOCK);
 	n = snarf ? strlen(snarf) : 0;
@@ -3376,7 +3474,7 @@ sendselection(struct wl_client *c, struct wl_resource *dev)
 	wl_resource_for_each(d, &datadevs){
 		if(wl_resource_get_client(d) != c || dev && d != dev)
 			continue;
-		if(snarf == NULL || snarf[0] == 0){
+		if(image == NULL && (snarf == NULL || snarf[0] == 0)){
 			wl_data_device_send_selection(d, NULL);
 			continue;
 		}
@@ -3384,12 +3482,15 @@ sendselection(struct wl_client *c, struct wl_resource *dev)
 		if(o == NULL)
 			return;
 		wl_data_device_send_data_offer(d, o);
-		for(i = 0; i < nelem(textmime); i++)
+		if(image)
+			wl_data_offer_send_offer(o, "image/png");
+		else for(i = 0; i < nelem(textmime); i++)
 			wl_data_offer_send_offer(o, textmime[i]);
 		wl_data_device_send_selection(d, o);
 	}
 }
 
+static int secret;		/* what is read is a password manager's */
 static int selfd = -1;		/* selev's */
 
 static void
@@ -3425,6 +3526,9 @@ onsel(int fd, uint32_t mask, void *data)
 	selbuf[nsel] = 0;
 	free(snarf);
 	snarf = strdup(selbuf);
+	noimage();
+	if(secret)
+		tell("secret");
 	tell("snarf %s", snarf);
 	endsel();
 	if(kfocus)
@@ -3436,11 +3540,15 @@ onsel(int fd, uint32_t mask, void *data)
 static void
 readsel(Source *s)
 {
-	int p[2];
+	int i, p[2];
 
 	if(s->mime == NULL || pipe2(p, O_CLOEXEC|O_NONBLOCK) < 0)
 		return;
 	endsel();
+	secret = 0;
+	for(i = 0; i < s->nmime; i++)
+		if(strcmp(s->mimes[i], "x-kde-passwordManagerHint") == 0)
+			secret = 1;
 	wl_data_source_send_send(s->res, s->mime, p[1]);
 	close(p[1]);
 	selbuf = xcalloc(Maxsel+1);
@@ -4651,7 +4759,11 @@ run(char *m, int fd)
 			xdg_toplevel_send_close(s->top);
 	}else if(sscanf(m, "drop %d", &a) == 1)
 		drop(a);
-	else if(strcmp(m, "outside") == 0){
+	else if(strncmp(m, "token ", 6) == 0){
+		addtoken(m+6);
+		granted = 1;
+		grantms = msec();
+	}else if(strcmp(m, "outside") == 0){
 		wl_list_for_each_safe(s, t, &surfs, link)
 			if(s->pop && s->grab && s->mapped)
 				xdg_popup_send_popup_done(s->pop);
@@ -4678,8 +4790,28 @@ run(char *m, int fd)
 	}
 	else if(sscanf(m, "out %31s %d %d %d %d %d", name, &a, &b, &c, &d, &id) == 6 && id > 0)
 		addout(name, a, b, c, d, id);
-	else if(strncmp(m, "snarf ", 6) == 0){
-		if(snarf && strcmp(snarf, m+6) == 0)
+	else if(strncmp(m, "image ", 6) == 0){
+		if((a = open(m+6, O_RDONLY|O_CLOEXEC)) < 0 || fstat(a, &st) < 0 || !S_ISREG(st.st_mode)
+		|| st.st_size == 0 || st.st_size > 256<<20)
+			fprintf(stderr, "p9wl: image %.200s: can't read it\n", m+6);
+		else{
+			noimage();
+			image = xcalloc(st.st_size);
+			imagelen = read(a, image, st.st_size);
+			if(imagelen != (size_t)st.st_size)
+				noimage();
+			if(selsrc)
+				wl_data_source_send_cancelled(selsrc->res);
+			selsrc = NULL;
+			if(kfocus)
+				sendselection(clientof(kfocus), NULL);
+		}
+		if(a >= 0)
+			close(a);
+	}else if(strncmp(m, "snarf ", 6) == 0){
+		if(image)
+			noimage();
+		else if(snarf && strcmp(snarf, m+6) == 0)
 			return;		/* our own, coming back */
 		free(snarf);
 		snarf = strdup(m+6);

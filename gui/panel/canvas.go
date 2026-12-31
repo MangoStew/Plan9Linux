@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"strconv"
 	"strings"
 
@@ -274,6 +275,11 @@ func (c *Canvas) Cover(m image.Image, r image.Rectangle) {
 // Text writes s with its baseline at y, and gives the x after it.
 func (c *Canvas) Text(x, y float64, s string, f *Font, k color.Color) float64 {
 	return f.each(s, func(g glyph, at float64) {
+		if p := g.pic; p != nil {
+			at := image.Pt(int(math.Round(x+at))+p.x, int(math.Round(y))+p.y)
+			draw.Draw(c, p.m.Rect.Add(at), p.m, image.Point{}, draw.Over)
+			return
+		}
 		dot := fixed.Point26_6{X: fixed.Int26_6((x + at) * 64), Y: fixed.Int26_6(y * 64)}
 		r, m, mp, _, ok := g.face.Glyph(dot, g.r)
 		if a, is := m.(*image.Alpha); ok && is && !r.Empty() {

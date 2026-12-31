@@ -1616,3 +1616,89 @@ Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do w
   methods and tablets easier.
 - Against it: wlroots changes its interface with each release (0.19, 0.20), so its source must be pinned; and what p9wl learned
   from real programs (Firefox, SDL, Xwayland) must be kept.
+
+** p9session's D-Bus is godbus's (2026-12-31; headless only, tty2 untried)
+
+- godbus (v5.2.4, BSD, vendored) for our own client: 680 lines less, tests included, and p9session is 0.4 MB larger. It also does
+  what ours didn't: big-endian messages, sending file descriptors, addresses with escapes. =/wm/tray= and the lock before sleep are
+  as before.
+- It has no time limit of its own for connecting or for a call: =dialBus= (10 s) and =call= (5 s) set one. File descriptors that
+  come unasked are closed by us (=closeFDs=).
+- Tried: a dbus-daemon with a logind and an icon of ours (go test, with -race), a bus that never answers, steps 20, 22, 24 and 37.
+  Not with a real program's icon, nor a real suspend.
+
+** D-Bus's notifications come into /wm/notify (2026-12-31; headless only, tty2 untried)
+
+- p9session is =org.freedesktop.Notifications= on the session bus, in mako's place, and adds what D-Bus has and the files had not:
+  whose it is, a time of its own, one that replaces another, and choices (=choose ID N=). Lines of =event= without these are as before.
+- Only p9run's own p9session takes the name, as with the tray (else =-only notify,dbus=): one for a test would take the
+  notifications of the desktop it runs in. If mako has it already, ours waits in line and says so. A bus with mako's service file
+  starts mako when one is sent before p9session is there.
+- A program may replace or close only its own (by its connection). One that is gone doesn't come back with its old number, against
+  the specification: it gets a new one. notify-send -r from another process therefore makes a new one.
+- We say that we have no markup, but notify-send passes it on unasked: =b i u a img= and the entities are taken out.
+- A test bus's configuration needs =<allow eavesdrop="true"/>= in its policy: without a rule for receiving, no reply arrives.
+
+** A program's window comes to the front if the user wanted it (2026-12-31; headless only, tty2 untried)
+
+- xdg-activation in p9wl: a token counts, once and for 10 s, if its program had the keyboard or was clicked in the last 5 s, or if
+  it is p9wm's (=token T= in =/wm/ctl=). Others are given, as the protocol wants, but do nothing: no program takes the focus.
+- When a notification is chosen p9session makes such a token, and tells its program by =ActivationToken= before =ActionInvoked=.
+  Programs that don't know that signal ask with a token of their own, which is no good, so for 3 s after p9wm's the first that asks
+  may come. That could be another program that asks just then.
+- p9wl only says =ask S 0 activate=; the policy moves the window. One without =wm.on("ask")= does nothing, as before.
+
+** The screen goes off, and warren's panels (2026-12-31; headless only, tty2 untried)
+
+- Nothing turned the screen off before: p9wm only counted idle time. Now p9session decides (dim, lock, off, suspend) and p9wm's core
+  does it (=screen off=); on KMS that is the output's =ACTIVE= property. The first key or click only wakes.
+- The panels are p9ui scripts over files; what they needed of p9session is files too: =/wm/clip=, =/wm/media=, =notify/history=,
+  =notify/state=, =session/power=.
+- p9wm's Go side dropped every event of one word. So =touched= (the screen stayed dim), =snarf= (=/wm/clip= stayed empty) and
+  =released= never came out; found by step 39, not by the unit tests of each side.
+- alt-tab is warren's: it keeps the windows in the order they were current, the core says when the modifier is let go (=released=),
+  and =p9ui :switch= only shows. The panel comes after 120 ms, so a tap doesn't flash.
+- Emoji in p9ui: x/image knows such a font's widths but not its pictures; =gui/panel/emoji.go= reads CBDT (Noto Color Emoji). Those
+  made of several characters, flags for one, come apart. A character that the text's font has itself stays plain.
+- gopher-lua's =math.huge= isn't infinity: =1/0 == math.huge= is false there.
+- A test whose =XDG_RUNTIME_DIR= is its own and that shows the bar's volume makes pactl start a pulseaudio, which stays. Set
+  =PULSE_SERVER= to something that isn't there, as step 39 does.
+
+** The arrow of an Xcursor theme (2026-12-31; headless only, tty2 untried)
+
+- =xcursor.c= reads the theme itself (a table and plain pixels): no libXcursor. Animated ones show their first picture.
+- Pictures over 64 pixels are passed over, as KMS's cursor buffer is 64 by 64: on a monitor at 3 times, 24 becomes 64, not 72.
+- Many themes, "default" among them, are only an =Inherits= line; those are followed, at most 16.
+
+** Pictures over a network are compressed, by QOI (2026-12-31; headless only, tty2 untried)
+
+One picture of 1366x768 (4098 KB), of warren with its wallpaper alone, and with two terminals and a kitty over most of it; time on
+the desktop / on the slow machine (N4020):
+
+| | wallpaper | windows |
+|---+---+---|
+| zlib 6, what =ssh -C= does | 1253 KB, 125 / 261 ms | 141 KB, 23 / 58 ms |
+| zlib 1 | 1434 KB, 28 / 76 ms | 194 KB, 7 / 24 ms |
+| Plan 9's image(6), compressed | 2591 KB, 10 / 24 ms | 496 KB, 3 / 8 ms |
+| QOI | 1256 KB, 5 / 10 ms | 168 KB, 0.9 / 3 ms |
+| QOI, then zlib 1 | 955 KB, 26 / 62 ms | 93 KB, 3 / 8 ms |
+
+- So QOI: 50 lines, no library. It is never larger than the pixels. zlib after it isn't worth its time on a local network.
+- p9desk by a real sshd on this machine, what came through ssh: a terminal that scrolls for 3 s 6196 KB before, 157 KB now; four
+  whole pictures with the wallpaper 20.6 MB before, 6.4 MB now. Not measured by Wi-Fi: glados was off.
+- =window= takes pictures of the kind =qoi=; p9win.c sends them when p9wm can't have its memory, and plain ones to a p9wm that
+  refuses. Go's panels (=gui/panel=) from another machine still send plain ones, as theirs have alpha.
+- The 4th byte of an x8r8g8b8 pixel isn't kept, so tests compare the colours only.
+- =dev/screen= made and sent the same JPEG again for each frame of a still screen. Now only changes, and one a second.
+- A dead disk mounted on =/mnt= makes p9desk fail with "move_mount -> /mnt/term: input/output error"; step 30 passes with an empty /mnt.
+
+** What moves is sent as JPEGs (2026-12-31; headless only, tty2 untried)
+
+- A film of 640x360, 25 pictures a second for 5 s, by p9desk on one machine: 37.7 MB by QOI, 4.8 MB with JPEGs of quality 75, all
+  125 drawn. Of a processor's time that took 1.4 s there and 1 s here. Text and whole pictures are as before.
+- Go's image/jpeg does it, in strips of 192 rows at once: 1366x768 in 16 ms on one processor, 6 ms on four; read in 6 ms.
+- A square of 64 by 64 is a JPEG if it changed three times, each within 150 ms after the one before was sent (so a slow network
+  counts as well), and neighbouring pixels differ a little (a photograph) or nearly everywhere (noise). After 300 ms without a
+  change it goes once more, without loss. Text that scrolls stays QOI.
+- All squares go in one write: each write of its own costs several round trips.
+- Not tried: a slow or real network (glados was off), a real film's player.

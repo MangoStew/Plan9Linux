@@ -7,6 +7,10 @@
 //	p9ui :bar               a line of text as a bar, for scripts: see bar.lua
 //	p9ui :wall FILE         a picture as the wallpaper
 //	p9ui :osd               another: notifications, and the volume as it changes
+//	p9ui :notes             the notifications there were; and :quick, :calendar, :clip
+//	p9ui :switch ID...      the windows, small
+//	p9ui :shot              a picture of the screen, or of a part
+//	p9ui :settings          colours, wallpaper, monitors, mouse, idle times
 //	p9ui :login             the login screen, for p9greet
 //	p9ui :lock              the lock screen's looks; p9wm does the locking
 //	p9ui -lib               print the Lua library, to see what there is
@@ -105,6 +109,13 @@ Built in; p9ui :menu -h, and so on, says more about one:
   :wall FILE    a picture as the wallpaper
   :power        lock, log out, shut down
   :osd          notifications, and the volume as it changes
+  :notes        the notifications there were
+  :quick        volume, brightness, Wi-Fi, what plays, and so on
+  :calendar     the month
+  :clip         what was copied before
+  :switch ID... the windows, small, to choose one
+  :shot         a picture of the screen, a window or a part
+  :settings     colours, wallpaper, monitors, mouse, when it locks and goes off
   :login        the login screen, for p9greet
   :lock         the lock screen's looks; p9wm does the locking
 `

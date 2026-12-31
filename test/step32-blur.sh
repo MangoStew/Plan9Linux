@@ -182,6 +182,8 @@ S=${1:-1}
 # what is to be drawn again, by itself: random boxes against a map of pixels
 if $CC -O2 -w -o $T/damagetest test/damagetest.c gui/p9wm/wm/damage.c && out=$($T/damagetest); then echo "PASS damage: nothing left out"
 else echo "FAIL damage: $out"; fi >$T/0
+if $CC -g -w -fsanitize=address,undefined -fno-sanitize-recover=all -o $T/xcursortest test/xcursortest.c gui/p9wm/wm/xcursor.c && out=$(ASAN_OPTIONS=detect_leaks=0 $T/xcursortest $T/theme 2>&1); then echo "PASS arrow: themes, and broken ones"
+else echo "FAIL arrow: $out"; fi >>$T/0
 if bin/p9wm -probe >/dev/null 2>&1; then
 	$CC -shared -fPIC -O1 -w -o $T/kmsfake.so test/kmsfake.c $($PKG_CONFIG --cflags --libs libdrm gbm libseat) -ldl || exit 1
 	one still kms 'radius=12, blur=2, alpha=true, anim=0, shadow={26,"00000090",0,8}, opacity={1,0.9}' $S >$T/1 2>&1 &

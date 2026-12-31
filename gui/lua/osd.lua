@@ -1,5 +1,6 @@
 -- What shows by itself: p9ui :osd. The notifications of /wm/notify (p9session),
--- where a click dismisses one; and how loud or bright it is, after the policy's
+-- where a click dismisses one, or does what its program has for it (button 3
+-- only dismisses), and its choices are buttons; and how loud or bright it is, after the policy's
 --	wm.tell("level volume up")
 -- level volume up|down|mute, level mic mute, level brightness up|down: it
 -- makes the change, too. By wpctl or pactl, and brightnessctl.
@@ -9,30 +10,8 @@ local function output() return wm.read("status"):match('"monitor":"([^"]*)"') en
 -- Notifications: one panel, the newest on top.
 
 local width, pad, gap, most = 340, 14, 8, 5
+local ui = require "widgets"
 local notes, stack = {}, nil
-
--- s in lines no wider than w, n at most.
-local function wrap(s, w, size, n)
-	local lines = {}
-	for par in (s .. "\n"):gmatch("(.-)\n") do
-		local line = ""
-		for word in par:gmatch("%S+") do
-			local more = line == "" and word or line .. " " .. word
-			if line ~= "" and textwidth(more, { size = size }) > w then
-				lines[#lines + 1] = line	-- not both at once: gopher-lua mixes them up
-				line = word
-			else
-				line = more
-			end
-		end
-		if line ~= "" then lines[#lines + 1] = line end
-	end
-	if #lines > n then
-		lines[n] = table.concat(lines, " ", n)	-- text cuts it, with a …
-		for i = #lines, n + 1, -1 do lines[i] = nil end
-	end
-	return lines
-end
 
 local function show()
 	if #notes == 0 then
@@ -53,14 +32,38 @@ local function show()
 			local n = notes[i]
 			c:rect(0, y, width, n.h, { radius = 14, color = theme.bg, click = n.id })
 			c:rect(0, y, width, n.h, { radius = 14, color = n.urgent and theme.urgent or theme.border, border = 2 })
-			c:text(pad, y + pad + 9, n.title, { size = 15, width = width - 2 * pad })
+			local w = width - 2 * pad
+			if n.app and n.app ~= n.title then
+				local a = math.min(textwidth(n.app, { size = 11 }), w / 3)
+				c:text(width - pad - a, y + pad + 9, n.app, { size = 11, color = theme.dim, width = a + 1 })
+				w = w - a - 10
+			end
+			c:text(pad, y + pad + 9, n.title, { size = 15, width = w })
 			for j, l in ipairs(n.lines) do
 				c:text(pad, y + pad + 10 + 20 * j, l, { size = 13, color = theme.dim, width = width - 2 * pad })
+			end
+			local k = #(n.choices or {})
+			local bw = (width - 2 * pad - (k - 1) * gap) / k
+			for j = 1, k do
+				local x, by = pad + (j - 1) * (bw + gap), y + n.h - pad - 28
+				c:rect(x, by, bw, 28, { radius = 8, color = theme.border, click = n.id .. "." .. j })
+				local tw = math.min(textwidth(n.choices[j], { size = 13 }) + 1, bw - 12)
+				c:text(x + (bw - tw) / 2, by + 14, n.choices[j], { size = 13, width = tw })
 			end
 			y = y + n.h + gap
 		end
 	end
-	function stack.click(id) pcall(wm.write, "notify/ctl", "dismiss " .. id) end
+	function stack.click(name, _, _, button)
+		local id, choice = name:match("^(%d+)%.?(%d*)$")
+		local what = "dismiss " .. id
+		if button ~= 3 then
+			for _, n in ipairs(notes) do
+				if n.id == tonumber(id) and n.default then what = "choose " .. id .. " 0" end
+			end
+			if choice ~= "" then what = "choose " .. id .. " " .. choice end
+		end
+		pcall(wm.write, "notify/ctl", what)
+	end
 	function stack.closed() stack = nil end
 end
 
@@ -72,9 +75,12 @@ wm.follow("notify/event", function(l)
 	local what, rest = l:match("^(%S+) (.*)$")
 	if what == "new" then
 		local n = json(rest)
-		n.lines = wrap(n.body, width - 2 * pad, 13, 4)
+		n.lines = ui.wrap(n.body, width - 2 * pad, 13, 4)
 		n.h = 2 * pad + 18 + 20 * #n.lines
-		table.insert(notes, 1, n)
+		if n.choices then n.h = n.h + 28 + 10 end
+		local at
+		for i, o in ipairs(notes) do if o.id == n.id then at = i end end
+		if at then notes[at] = n else table.insert(notes, 1, n) end
 	elseif what == "gone" then
 		for i, n in ipairs(notes) do
 			if n.id == tonumber(rest) then table.remove(notes, i) break end

@@ -1,49 +1,23 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/godbus/dbus/v5"
 )
 
-func TestValues(t *testing.T) {
-	vals := []any{byte(7), true, int32(-3), "a", []any{"x", "yz"}, []any{[]any{"k", variant{"(is)", []any{int32(1), "b"}}}}, []any{}, "g"}
-	sig := "ybisasa{sv}a(ii)s"
-	b, err := put(nil, sig, vals...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := (&reader{b: b}).get(sig)
-	if err != nil || !reflect.DeepEqual(got, vals) {
-		t.Errorf("%v %v", got, err)
-	}
-	for n := range b { // cut short, or wrong anywhere: an error or a value, no panic
-		if _, err := (&reader{b: b[:n]}).get(sig); err == nil {
-			t.Error("taken, cut at", n)
-		}
-		for _, x := range []byte{0, 1, 0x7F, 0xFF} {
-			w := append([]byte(nil), b...)
-			w[n] = x
-			(&reader{b: w}).get(sig)
-		}
-	}
-	for _, s := range []string{"a", "(", "a{", "z", ")", strings.Repeat("a", 200) + "y"} {
-		if _, err := (&reader{b: make([]byte, 64)}).get(s); err == nil && s[0] != 'a' {
-			t.Error("taken:", s)
-		}
-	}
-	if _, err := (&reader{b: make([]byte, 1<<16)}).get("aaaaay"); err != nil {
-		t.Error(err)
-	}
-}
-
+// startBus gives the socket of a bus of our own.
 func startBus(t *testing.T) string {
 	prog, err := exec.LookPath("dbus-daemon")
 	if err != nil {
@@ -71,64 +45,92 @@ func startBus(t *testing.T) string {
 
 // fake is a program with an icon.
 type fake struct {
-	c      *conn
+	c      *dbus.Conn
+	mu     sync.Mutex
 	status string
 	heard  chan string
 }
 
-func newFake(addr string) (*fake, error) {
-	f := &fake{status: "Active", heard: make(chan string, 100)}
-	var err error
-	if f.c, err = dialConn(addr, f.told); err == nil {
-		go f.c.run()
-	}
-	return f, err
+type props = map[string]dbus.Variant
+
+// A menu's entry, (ia{sv}av).
+type node struct {
+	ID    int32
+	Props props
+	Kids  []dbus.Variant
 }
 
-func (f *fake) told(m *busMsg) {
-	if m.kind != msgCall {
-		return
+func newFake(addr string) (*fake, error) {
+	c, _, err := dialBus(addr)
+	if err != nil {
+		return nil, err
 	}
-	v, _ := m.values()
-	item := func(id int32, kids []any, props ...any) variant {
-		return variant{"(ia{sv}av)", []any{id, props, kids}}
+	f := &fake{c: c, status: "Active", heard: make(chan string, 100)}
+	hear := func(what string) func(x, y int32) *dbus.Error {
+		return func(x, y int32) *dbus.Error { f.heard <- fmt.Sprint(what, []any{x, y}); return nil }
 	}
-	p := func(k, sig string, v any) any { return []any{k, variant{sig, v}} }
-	switch m.name {
-	case "GetAll":
-		pix := []any{}
-		for range 32 * 32 {
-			pix = append(pix, byte(255), byte(0), byte(255), byte(0)) // green
+	v := dbus.MakeVariant
+	for _, e := range []struct {
+		path    dbus.ObjectPath
+		iface   string
+		methods map[string]any
+	}{
+		{"/StatusNotifierItem", propIface, map[string]any{"GetAll": func(string) (props, *dbus.Error) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			type pixmap struct {
+				W, H int32
+				Pix  []byte
+			}
+			return props{
+				"Id": v("fake"), "Title": v("A <fake>"), "Status": v(f.status), "Menu": v(dbus.ObjectPath("/menu")),
+				"IconName": v(""), "IconPixmap": v([]pixmap{{32, 32, bytes.Repeat([]byte{255, 0, 255, 0}, 32*32)}}), // green
+				"ToolTip": v(struct {
+					Icon string
+					Pix  []pixmap
+					A, B string
+				}{"", nil, "two", "lines"}),
+			}, nil
+		}}},
+		{"/StatusNotifierItem", itemIface, map[string]any{
+			"Activate": hear("Activate"), "ContextMenu": hear("ContextMenu"), "SecondaryActivate": hear("SecondaryActivate"),
+			"Scroll": func(n int32, way string) *dbus.Error { f.heard <- fmt.Sprint("Scroll", []any{n, way}); return nil },
+		}},
+		{"/menu", menuIface, map[string]any{
+			"AboutToShow": func(int32) (bool, *dbus.Error) { return false, nil },
+			"Event": func(id int32, what string, _ dbus.Variant, _ uint32) *dbus.Error {
+				f.heard <- fmt.Sprintf("%v %v", id, what)
+				return nil
+			},
+			"GetLayout": func(int32, int32, []string) (uint32, node, *dbus.Error) {
+				return 1, node{0, props{}, []dbus.Variant{
+					v(node{5, props{"label": v("_Open __x")}, nil}),
+					v(node{6, props{"type": v("separator")}, nil}),
+					v(node{7, props{"label": v("On"), "toggle-type": v("checkmark"), "toggle-state": v(int32(1)), "enabled": v(false)}, nil}),
+					v(node{8, props{"label": v("hidden"), "visible": v(false)}, nil}),
+					v(node{9, props{"label": v("More"), "children-display": v("submenu")}, []dbus.Variant{v(node{10, props{"label": v("Deep")}, nil})}}),
+				}}, nil
+			},
+		}},
+	} {
+		if err := c.ExportMethodTable(e.methods, e.path, e.iface); err != nil {
+			return nil, err
 		}
-		f.c.answer(m, "a{sv}", []any{
-			p("Id", "s", "fake"), p("Title", "s", "A <fake>"), p("Status", "s", f.status), p("Menu", "o", "/menu"),
-			p("IconName", "s", ""), p("IconPixmap", "a(iiay)", []any{[]any{int32(32), int32(32), pix}}),
-			p("ToolTip", "(sa(iiay)ss)", []any{"", []any{}, "two", "lines"}),
-		})
-	case "GetLayout":
-		f.c.answer(m, "u(ia{sv}av)", uint32(1), []any{int32(0), []any{}, []any{
-			item(5, []any{}, p("label", "s", "_Open __x")),
-			item(6, []any{}, p("type", "s", "separator")),
-			item(7, []any{}, p("label", "s", "On"), p("toggle-type", "s", "checkmark"), p("toggle-state", "i", int32(1)), p("enabled", "b", false)),
-			item(8, []any{}, p("label", "s", "hidden"), p("visible", "b", false)),
-			item(9, []any{item(10, []any{}, p("label", "s", "Deep"))}, p("label", "s", "More"), p("children-display", "s", "submenu")),
-		}})
-	case "Activate", "ContextMenu", "SecondaryActivate", "Scroll":
-		f.heard <- fmt.Sprint(m.name, v)
-		f.c.answer(m, "")
-	case "Event":
-		f.heard <- fmt.Sprintf("%v %v", v[0], v[1])
-		f.c.answer(m, "")
-	case "AboutToShow":
-		f.c.answer(m, "b", false)
-	default:
-		f.c.refuse(m, "UnknownMethod")
 	}
+	return f, nil
+}
+
+// become has the item say that it is something else now.
+func (f *fake) become(status string) {
+	f.mu.Lock()
+	f.status = status
+	f.mu.Unlock()
+	f.c.Emit("/StatusNotifierItem", itemIface+".NewStatus", status)
 }
 
 func (f *fake) register() error {
 	for range 100 { // until the watcher is there
-		if _, err := f.c.call(watcher, watcherObj, watcher, "RegisterStatusNotifierItem", "s", "/StatusNotifierItem"); err == nil {
+		if _, err := call(f.c, watcher, watcherObj, watcher+".RegisterStatusNotifierItem", "/StatusNotifierItem"); err == nil {
 			return nil
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -137,7 +139,7 @@ func (f *fake) register() error {
 }
 
 func TestTray(t *testing.T) {
-	addr := startBus(t)
+	addr := unixAddr(startBus(t))
 	tr := newTray()
 	tr.icons = t.TempDir()
 	go tr.watch(addr)
@@ -205,13 +207,15 @@ func TestTray(t *testing.T) {
 			t.Error("taken:", m)
 		}
 	}
-	f.status = "NeedsAttention"
-	f.c.signal("/StatusNotifierItem", itemIface, "NewStatus", "s", f.status)
+	v, err := call(f.c, watcher, watcherObj, propIface+".Get", watcher, "RegisteredStatusNotifierItems")
+	if want := f.c.Names()[0] + "/StatusNotifierItem"; err != nil || !slices.Equal(v[0].(dbus.Variant).Value().([]string), []string{want}) {
+		t.Error("the items it tells of:", v, err)
+	}
+	f.become("NeedsAttention")
 	until("not urgent", func() bool { return strings.Contains(shown(), `"urgent":true`) })
-	f.status = "Passive"
-	f.c.signal("/StatusNotifierItem", itemIface, "NewStatus", "s", f.status)
+	f.become("Passive")
 	until("still seen", func() bool { return shown() == "" })
-	f.c.b.c.Close()
+	f.c.Close()
 	until("still there", func() bool { tr.mu.Lock(); defer tr.mu.Unlock(); return len(tr.items) == 0 })
 	if l, _ := os.ReadDir(tr.icons); len(l) != 0 {
 		t.Error("its icon stays")

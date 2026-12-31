@@ -45,19 +45,26 @@ it doesn't move.
 - =gui/p9wm/wm/loop.c=: the core thread's poll loop; requests in by eventfd, event
   lines out; picks the backend; runs the policy between rounds.
 - =gui/p9wm/wm/damage.c=: what to draw again: up to four boxes, apart if they are far apart (=test/damagetest.c=).
+- =gui/qoi=: pictures compressed without loss, for =window= and =screen.qoi=; =squeeze= in =gui/ports/p9win.c= is the same in C.
+- =gui/photo=: JPEGs of what moves, for =p9wm -b win= over a network. =gui/p9wm/wm/win.c= says which squares of 64 by 64 those
+  are (=moving=, =isphoto=), and sends them without loss later (=still=); =$P9WM_JPEG= is the quality.
+- =gui/p9wm/wm/xcursor.c=: the desktop's arrow from an Xcursor theme (=test/xcursortest.c=).
 - =gui/p9wm/wm/core.c=: windows, compositing (pixman), menu, gestures, requests.
 - =gui/p9wm/wm/lua.c=, =policy.h=: Lua host; =prelude.lua=: =wm.*=, for policies.
 - =gui/lua/=: the desktop's own scripts, all in one folder; =lua.go= embeds them. For p9wm (Lua 5.4): =warren.lua=, and
   =greet.lua=, the login screen's policy. For p9ui (Lua 5.1), as =p9ui :NAME=: =menu= the launcher (awk and find look for
   programs), =bar= a bar for scripts and warren, =wall= the wallpaper, =power= the power menu, =osd= notifications and levels,
-  =lock=, =login=.
+  =lock=, =login=; warren's panels =notes=, =quick=, =calendar=, =clip=, =switch=, =shot=, =settings= (=popups= in =warren.lua=
+  opens and closes them); =emoji.lua= is only a list, for =menu=.
+- =gui/icon=: finds a program's icon by its name, for p9session's tray and =wm.icon= of p9ui.
+  =gui/panel/emoji.go=: pictures in a font (CBDT), so that p9ui's text has emoji.
 - =gui/p9wm/panel.go=, =core.c= "panels": bars and wallpapers, windows that aren't in =wins=;
   use =anywin= for what concerns both. =gui/panel/=: the Go client, with drawing (=raster.go= fills outlines) and fonts.
 - =gui/panel/p9ui=: =/wm/ui=. =serve.go= the files, =list.go= the drawing commands, =path.go= outlines and
   strokes, =script.go= and =ui.lua= the Lua side, a client of those files.
   A window is =panel.Desk.Window=: the same type as a panel, from =/wm/clone=.
 - Large programs for p9ui, to strain it: https://github.com/MangoStew/p9wm-showcase (was =gui/showcase/=).
-- =vendor/=: golang.org/x/image and x/crypto and what they need, gopher-lua (Lua 5.1 in Go, for p9ui) (=go mod vendor=).
+- =vendor/=: golang.org/x/image and x/crypto and what they need, gopher-lua (Lua 5.1 in Go, for p9ui), godbus (for p9session) (=go mod vendor=).
   guix-tools.scm takes only x/crypto and x/sys of it: what =9p/= imports must be named there.
 - =gui/p9wm/wm/ext.c=: the socket to p9wl (=$NAMESPACE/p9wm.wl=) and its messages;
   =core.c= "p9wl's surfaces" shows them (=Ext=: window or overlay).
@@ -76,9 +83,10 @@ it doesn't move.
 - =gui/wmsrv=: the connection to p9wm's files that all our Go programs use (=Dial=, =Read=, =Write=; =panel.Desk= is one).
 - =gui/panel/p9ui/carry.go=: drag and drop between canvases. =gui/lua/widgets.lua=: the widgets, in Lua.
   =gui/lua/modules.lua=: the bar's battery, Wi-Fi, volume and so on; it reads =/sys= and =/proc=, and asks the usual programs.
-- =gui/session/p9session/tray.go=, =dbus.go=: =/wm/tray=, and what D-Bus it takes.
+- =gui/session/p9session/idle.go=, =light.go=: dim, lock, screen off, suspend; =clip.go=, =media.go=: =/wm/clip=, =/wm/media=.
+- =gui/session/p9session/tray.go=, =dbus.go=: =/wm/tray=, and what D-Bus it takes, by godbus.
 - =gui/p9wm/services.go=, =gui/wmsrv=: other programs' trees in =/wm=: =gui/session/p9session=
-  (=notify.go=, =settings.go=, the rest is =/wm/session=). The lock: =gui/p9wm/lock.go=, =gui/session/p9auth=; its looks:
+  (=notify.go=, =notifybus.go=, =settings.go=, the rest is =/wm/session=). The lock: =gui/p9wm/lock.go=, =gui/session/p9auth=; its looks:
   =gui/lua/lock.lua=, by =/wm/lockstate= and the panel layer =lock= (=lockdraw= in =core.c=).
   =gui/session/p9run= starts it all on a VT.
 - =gui/session/p9greet=: the login screen's program, =/wm/login=; =greetd.go=: greetd, which does what needs root. The
@@ -100,7 +108,8 @@ it doesn't move.
 * Pitfalls
 
 - gopher-lua in =vendor/= is changed (=forget=, =table.go=: deleted keys were kept for ever). =go mod vendor= undoes it
-  (=git checkout vendor/github.com/yuin/gopher-lua= brings it back);
+  (=git checkout vendor/github.com/yuin/gopher-lua= brings it back), and adds 7.6 MB, =golang.org/x/sys/unix=, that godbus
+  needs only on FreeBSD: delete it, and its line in =modules.txt=;
   =TestForget= then fails. Its licence is MIT.
 - What changes the screen calls =damage=, or =damageover(who, r)= if only who's own picture did: a wrong who leaves an
   old blur in the windows over or under it (=test/step32-blur.sh=).

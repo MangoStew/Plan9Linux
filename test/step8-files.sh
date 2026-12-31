@@ -42,6 +42,21 @@ check "window: reads back"        t "[ \"\$($W read win/1/window | head -c 60)\"
 { hdr r8g8b8 -8 0 8 16; rep '\011\012\013' 8; hdr k8 40 0 56 16; rep '\100' 8; } | $W write win/1/window
 check "window: r8g8b8, clipped; two" waitfor "[ \$(px 104 104) = 090a0b ] && [ \$(px 144 104) = 404040 ]"
 check "window: bad headers refused" t "! { hdr x9 0 0 1 1; } | $W write win/1/window && ! { hdr k8 5 5 5 5; } | $W write win/1/window && ! { hdr k8 0 0 99999 1; } | $W write win/1/window"
+# 2x1 of 0a0b0c, then 510 more by runs of 62 and one of 14: 32x16; the writes cut it anywhere
+qoi() { hdr qoi $1 20 $(($1+32)) 36; printf '\376\014\013\012'; rep '\375' 3; printf '\316'; }
+qoi 60 | $W write win/1/window
+check "window: compressed"        waitfor "[ \$(px 164 124) = 0a0b0c ] && [ \$(px 195 139) = 0a0b0c ] && [ \$(px 196 139) = ffffff ]"
+{ qoi 60; qoi 100; } | $W write win/1/window
+check "window: two of them"       waitfor "[ \$(px 235 139) = 0a0b0c ]"
+check "window: one too long"      t "! { hdr qoi 60 60 61 61; printf '\375'; } | $W write win/1/window"
+check "window: a bad jpeg"        t "! { hdr jpeg 0 0 8 8; printf '%11s nojpeg' 6; } | $W write win/1/window && ! { hdr jpeg 0 0 8 8; printf '%11s ' -1; } | $W write win/1/window"
+$W read screen >$T/s.was; $W read screen.qoi >$T/s.qoi
+check "screen.qoi: smaller"       t "[ \"\$(head -c 4 $T/s.qoi)\" = qoif ] && [ \$(wc -c <$T/s.qoi) -lt 40000 ]"
+c new -r 0 0 808 608; { hdr qoi 0 0 800 600; tail -c +15 $T/s.qoi | head -c -8; } | $W write win/3/window
+rgb() { tail -c +61 $1 | od -An -v -tx4 -w4 | cut -c 4-; }	# without the 4th byte, which says nothing
+$W read win/3/window >$T/s3
+check "screen.qoi: the same picture" t "[ \$(wc -c <$T/s3) -gt 1000000 ] && [ \"\$(rgb $T/s3 | cksum)\" = \"\$(rgb $T/s.was | cksum)\" ]"
+echo delete | $W write win/3/ctl
 $W read win/1/window >$T/img; $W write win/2/window <$T/img
 check "window: copied to another" waitfor "[ \$(px 414 114) = 010203 ]"
 

@@ -59,7 +59,7 @@ func menuState(t *testing.T, apps map[string]string, commands ...string) *lua.LS
 	-- the texts of the row that is chosen, and of the others
 	function look()
 		local c, rows, y = {}, {}, nil
-		function c:rect() end function c:circle() end function c:click() end
+		function c:rect() end function c:image() end function c:circle() end function c:click() end
 		function c:text(x, at, s, o)
 			if at > 60 then
 				if at ~= y then rows[#rows + 1], y = {}, at end
@@ -154,4 +154,34 @@ func TestMenuUsage(t *testing.T) {
 	}
 	do(t, L, `open() look() is(look()[1][1][1], "profile")`)
 	do(t, L, `is(try("file"), "exec 'files'")`) // used often, but it only has it inside
+}
+
+// Sums, emoji and files.
+func TestMenuMore(t *testing.T) {
+	L := menuState(t, map[string]string{
+		"data/applications/a.desktop": app("Name=Sums 2+2\nExec=sums\nIcon=x"),
+	}, "ls", "7z")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	L.SetField(L.GetField(L.GetGlobal("package"), "preload"), "emoji", L.NewFunction(func(L *lua.LState) int {
+		if err := L.DoString(scripts.Emoji); err != nil {
+			L.RaiseError("%s", err)
+		}
+		return 1
+	}))
+	do(t, L, `copied = nil
+		wm.write = function(f, s) is(f, "snarf") copied = s end
+		function copy(q) copied = nil try(q) return copied end`)
+	do(t, L, `for q, want in pairs{ ["2*(3+4)"] = "14", ["1/4"] = "0.25", ["2^10 ="] = "1024", ["=5"] = false, ["sqrt(2)*sqrt(2)"] = "2",
+		["10 % 4"] = "2", ["1e3+1"] = "1001", ["max(1,7)-1"] = "6", ["2*pi"] = "6.28318530718", ["log(1000)"] = "3", ["round(2.5)"] = "3",
+		["1/0"] = false, ["2+"] = false, ["7z"] = false, ["os.exit(1)"] = false, ["print(1)"] = false, ["1+x"] = false, ["2--3"] = false } do
+		local got = copy(q)
+		if (got or false) ~= want then error(q .. ": " .. tostring(got)) end
+	end`)
+	do(t, L, `open() look() typ("2+2") local l = look() is(l[1][1][1], "= 4") is(#l, 2) p.key("down") is(key("return"), "exec 'sums'")`)
+	do(t, L, `is(copy(":penguin"), "🐧") is(copy(":heart blue"), "💙") is(copy(":lambda"), "λ")`)
+	do(t, L, `spawn = function(c) if c:find("find .", 1, true) then os.execute(c) else ran = c end end
+		os.execute("cd && mkdir -p 'My docs' .hidden && : >'My docs/The report.pdf' && : >.hidden/report && : >\"My docs/it's\"")
+		is(try("/report"), "cd && exec xdg-open './My docs/The report.pdf'") is(try("/docs it's"), [[cd && exec xdg-open './My docs/it'\''s']])
+		open() look() typ("/hidden") is(#look(), 0)`)
 }

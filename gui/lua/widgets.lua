@@ -39,6 +39,10 @@
 --	ui.window{ title, size, draw, key = fn(name, mods), enter = fn, escape = fn, closed = fn, color }
 --		key: true if that was all; enter and escape: those keys
 --	ui.panel{ the same, and what panel{} takes }
+--	ui.popup{ name = "NAME", size, anchor, margin, draw, key }
+--		a panel that goes at escape, at a click elsewhere, and when the window
+--		manager says "tell NAME quit". p.goaway() ends it
+--	ui.wrap(text, w, size, n)	its lines, no wider than w; n at most
 --	ui.menu{ p, x, y, items }	or out, x, y in place of p: a monitor's name
 --		items: "-", or { words, fn, sub = items, icon = file, check = bool,
 --		radio = bool, key = "Ctrl+S", off = true }. items and sub can be functions
@@ -783,6 +787,48 @@ function ui.panel(t)
 	local s = {}
 	for _, k in ipairs{ "size", "anchor", "margin", "reserve", "layer", "keyboard", "output", "input", "window" } do s[k] = t[k] end
 	return app(panel(s), t)
+end
+
+function ui.popup(t)
+	local function say(what) pcall(wm.write, "ctl", "do popup " .. t.name .. " " .. what) end
+	local draw = t.draw
+	local p = panel{ size = t.size, anchor = t.anchor or "top right", margin = t.margin or 8, keyboard = t.keyboard == nil and true or t.keyboard,
+		output = t.output, reserve = t.reserve }
+	function p.goaway()
+		say("closed")
+		quit()
+	end
+	app(p, { color = false, key = t.key, enter = t.enter, escape = p.goaway, draw = function(u)
+		u.c:rect(0, 0, u.w, u.h, { radius = 14, color = look.bg:sub(1, 6) .. "fa" })
+		u.c:rect(0, 0, u.w, u.h, { radius = 14, color = look.border, border = 2 })
+		draw(u)
+	end })
+	function p.away() if not openmenu then p.goaway() end end
+	wm.on(function(l) if l == "tell " .. t.name .. " quit" then p.goaway() end end)
+	say("open")
+	return p
+end
+
+function ui.wrap(s, w, size, n)
+	local lines = {}
+	for par in (s .. "\n"):gmatch("(.-)\n") do
+		local line = ""
+		for word in par:gmatch("%S+") do
+			local more = line == "" and word or line .. " " .. word
+			if line ~= "" and width(more, size) > w then
+				lines[#lines + 1] = line	-- not both at once: gopher-lua mixes them up
+				line = word
+			else
+				line = more
+			end
+		end
+		if line ~= "" then lines[#lines + 1] = line end
+	end
+	if #lines > n then
+		lines[n] = table.concat(lines, " ", n)	-- text cuts it, with a …
+		for i = #lines, n + 1, -1 do lines[i] = nil end
+	end
+	return lines
 end
 
 function ui.ask(t)

@@ -21,6 +21,8 @@ import (
 	"plan9linux/9p/proto"
 	"plan9linux/9p/srv9p"
 	"plan9linux/gui/p9wm/wm"
+	"plan9linux/gui/photo"
+	"plan9linux/gui/qoi"
 )
 
 // Each window's own devices, as rio gives a Plan 9 program in /dev:
@@ -46,7 +48,10 @@ import (
 //	winname  the window's image, for draw(3)'s 'n' message
 //	window   read: the window as an image(6), uncompressed;
 //	         write: such images, one after another; each is shown, whole,
-//	         where its rectangle says
+//	         where its rectangle says. "qoi" for the kind of pixels: they
+//	         are x8r8g8b8, compressed as qoiformat.org says, without its
+//	         header and end (gui/qoi). "jpeg": 12 bytes follow, how long
+//	         it is, and then the file
 //
 //	shm      the fast way to show pictures, for programs on this machine: they
 //	         stay in memory the program shares, and p9wm copies them once.
@@ -1292,6 +1297,24 @@ func readImage(id int) (string, error) {
 	return string(b), err
 }
 
+// screenQOI is the whole screen as a .qoi file.
+func screenQOI() (string, error) {
+	img, err := readImage(0)
+	if err != nil {
+		return "", err
+	}
+	var kind string
+	var r [4]int
+	if _, err := fmt.Sscan(img[:min(len(img), imgHeader)], &kind, &r[0], &r[1], &r[2], &r[3]); err != nil {
+		return "", err
+	}
+	w, h := r[2]-r[0], r[3]-r[1]
+	if kind != "x8r8g8b8" || w <= 0 || h <= 0 || len(img) < imgHeader+4*w*h {
+		return "", errors.New("no picture of the screen")
+	}
+	return string(qoi.File([]byte(img[imgHeader:]), w, h)), nil
+}
+
 func openWindow(id int, mode uint8) (srv9p.Handle, error) {
 	h := &devHandle{}
 	if mode != proto.OWRITE {
@@ -1325,8 +1348,11 @@ type imageWriter struct {
 	buf  []byte
 	id   uint32 // the image being loaded; 0: a header comes next
 	r    [4]int
-	y    int // next row
-	line int // bytes in one
+	y    int          // next row
+	line int          // bytes in one
+	qoi  *qoi.Decoder // for that kind
+	jpeg bool         // it is one, not yet decoded
+	pix  []byte       // what these made of buf, not yet loaded; nil: buf is the pixels
 }
 
 func le32(b []byte, v ...int) []byte {
@@ -1371,18 +1397,57 @@ func (w *imageWriter) write(p []byte) error {
 			}
 			w.buf = w.buf[imgHeader:]
 		}
-		rows := min(len(w.buf)/w.line, w.r[3]-w.y, max(1, 1<<20/w.line))
+		if w.jpeg {
+			n := 12
+			if len(w.buf) >= n {
+				l, err := strconv.Atoi(strings.TrimSpace(string(w.buf[:n])))
+				if err != nil || l <= 0 || l > 64<<20 {
+					w.buf = nil
+					return errors.New("bad length of a jpeg")
+				}
+				n += l
+			}
+			if len(w.buf) < n || n == 12 {
+				return nil
+			}
+			var err error
+			if w.pix, err = photo.Decode(w.buf[12:n], w.r[2]-w.r[0], w.r[3]-w.r[1]); err != nil {
+				w.buf = nil
+				return err
+			}
+			w.buf = w.buf[n:]
+			w.jpeg = false
+		}
+		from := &w.buf
+		if w.pix != nil {
+			from = &w.pix
+		}
+		if w.qoi != nil {
+			var n int
+			w.pix, n = w.qoi.Decode(w.pix, w.buf, min(w.r[3]-w.y, max(1, 1<<20/w.line))*w.line)
+			w.buf = w.buf[n:]
+			from = &w.pix
+		}
+		rows := min(len(*from)/w.line, w.r[3]-w.y, max(1, 1<<20/w.line))
 		if rows == 0 {
 			return nil
 		}
 		m := le32(append(make([]byte, 0, 21+rows*w.line), 'y'), int(w.id), w.r[0], w.y, w.r[2], w.y+rows)
-		if err := w.s.dev.draw(append(m, w.buf[:rows*w.line]...)); err != nil {
+		if err := w.s.dev.draw(append(m, (*from)[:rows*w.line]...)); err != nil {
 			w.buf = nil
 			return err
 		}
-		w.buf = w.buf[rows*w.line:]
+		if w.pix != nil {
+			w.pix = append(w.pix[:0], w.pix[rows*w.line:]...)
+		} else {
+			w.buf = w.buf[rows*w.line:]
+		}
 		if w.y += rows; w.y == w.r[3] {
-			if err := w.show(); err != nil {
+			err := w.show()
+			if err == nil && w.qoi != nil {
+				err = w.qoi.End()
+			}
+			if err != nil {
 				w.buf = nil
 				return err
 			}
@@ -1395,6 +1460,15 @@ func (w *imageWriter) header(h string) error {
 	f := strings.Fields(h)
 	if len(f) != 5 {
 		return bad
+	}
+	w.qoi, w.jpeg, w.pix = nil, false, nil
+	switch f[0] {
+	case "qoi":
+		w.qoi = qoi.NewDecoder()
+		f[0] = "x8r8g8b8"
+	case "jpeg":
+		w.jpeg = true
+		f[0] = "x8r8g8b8"
 	}
 	ch, depth := strtochan(f[0])
 	if depth == 0 {

@@ -18,6 +18,11 @@
 --	mod-minus, mod-equal	gaps smaller/larger
 --	mod-comma, mod-period	focus the monitor left/right (shift: send)
 --	volume and brightness keys; three fingers left/right: next/previous workspace
+--	alt-tab	the window before this one, and so on while alt is held (shift: back)
+--	mod-o	all windows, small	mod-v	what was copied before
+--	mod-a	volume, Wi-Fi...	mod-n	notifications	mod-d	the month
+--	mod-i	settings	print, mod-shift-s	a picture of the screen
+--	play, next and previous song keys
 --	mod-shift-l	lock	mod-shift-r	reload	mod-shift-q	quit
 -- mod-button1 moves, mod-button3 resizes (they float it), mod-button2 tiles.
 --
@@ -54,7 +59,7 @@ local warren = {
 	lock = ":lock",		-- the lock screen's looks, a script for p9ui; false: p9wm's own plain one
 	notify = true,		-- /wm/notify, by p9session, if nobody has it
 	-- in the bar, in this order, those that the machine has: gui/lua/modules.lua; or false
-	modules = { "cpu", "mem", "temp", "wired", "wifi", "bt", "light", "vol", "mic", "bat" },
+	modules = { "media", "cpu", "mem", "temp", "wired", "wifi", "bt", "light", "vol", "mic", "bat", "bell", "quick" },
 	clock = "%d %b  %H:%M  %A",	-- in the middle of the bar, as strftime has it; or false
 	tray = true,		-- icons of programs in the bar (/wm/tray, by p9session)
 	autostart = {},		-- commands or functions, run once: not again in a reload
@@ -183,8 +188,16 @@ local function quote(s)
 	return '"' .. s:gsub('[%c"\\]', function(c) return string.format("\\u%04x", c:byte()) end) .. '"'
 end
 
+local recent = {}	-- windows, the last one that was current first
+local function used(id)
+	if recent[1] == id then return end
+	for i, x in ipairs(recent) do if x == id then table.remove(recent, i) break end end
+	table.insert(recent, 1, id)
+end
+
 local laststatus, bar
 local function status()
+	if sel then used(sel) end
 	local ms = {}
 	for _, o in ipairs(outs) do
 		local m = mon(o.name)
@@ -228,6 +241,7 @@ end
 local onmodule = {
 	vol = "%{A:volume mute}%{A4:volume up}%{A5:volume down}", mic = "%{A:mic mute}",
 	light = "%{A4:brightness up}%{A5:brightness down}",
+	bell = "%{A:notes}%{A3:quiet}", quick = "%{A:quick}", media = "%{A:media toggle}%{A3:media next}%{A4:media previous}%{A5:media next}",
 }
 local function module(name)
 	local on = onmodule[name] or ""
@@ -264,7 +278,7 @@ function items.title(name)
 	local w = sel and name == selmon and wm.window(sel)
 	return w and w.label ~= "" and "%{E}" .. plaintext(w.label) or ""
 end
-function items.clock() return warren.clock and "%{D:" .. warren.clock .. "}" or "" end
+function items.clock() return warren.clock and "%{A:calendar}%{D:" .. warren.clock .. "}%{A}" or "" end
 function items.modules()
 	local t = {}
 	for _, name in ipairs(warren.modules or {}) do t[#t+1] = module(name) end
@@ -608,6 +622,43 @@ function warren.powermenu()
 	wm.spawn("p9ui :power " .. theme())
 end
 
+-- Panels that come and go: p9ui's scripts of these names. They say when they are
+-- there: do popup NAME open|closed.
+local clicked	-- it is a click on the bar that is being done
+local popups = {}	-- name -> { open, wanted, gone = when it closed }
+local function popup(name)
+	popups[name] = popups[name] or {}
+	return popups[name]
+end
+local function closepopup(name)
+	local s = popup(name)
+	s.open, s.wanted = false, false
+	wm.tell(name .. " quit")
+end
+function warren.popup(name, args)
+	local s = popup(name)
+	if s.open or s.wanted then return closepopup(name) end
+	-- the click on the bar that closed it isn't one to open it
+	if clicked and s.gone and wm.msec() - s.gone < 300 then return end
+	for other, o in pairs(popups) do
+		if o.open or o.wanted then closepopup(other) end
+	end
+	s.wanted = true
+	wm.spawn("p9ui :" .. name .. " " .. (args or "") .. " " .. theme())
+	wm.after(3000, function() if not s.open then s.wanted = nil end end)	-- it didn't start
+end
+local function atbar(where) return "-anchor " .. quoted(where) .. " -output " .. quoted(selmon) .. " -margin " .. math.max(4, math.floor(warren.gap)) end
+
+function warren.notes() warren.popup("notes", atbar("top right")) end
+function warren.quick() warren.popup("quick", atbar("top right")) end
+function warren.calendar() warren.popup("calendar", atbar("top")) end
+function warren.clipboard() warren.popup("clip") end
+function warren.settings(tab) wm.spawn("p9ui :settings " .. (tab and quoted(tab) .. " " or "") .. theme()) end
+-- screen, window, or nil: it asks
+function warren.shot(what) wm.spawn("p9ui :shot " .. (what and quoted(what) .. " " or "") .. theme()) end
+-- toggle, play, pause, stop, next, previous
+function warren.media(what) wm.spawn("p9msg -w media/ctl " .. quoted(what or "toggle")) end
+
 function warren.scratchpad()
 	if not scratch then
 		wantscratch = true
@@ -625,6 +676,64 @@ function warren.scratchpad()
 	warren.arrange()
 	wm.slide(0, 0)
 end
+
+-- A window comes to the front, wherever it is.
+function warren.show(id)
+	local w = win[id]
+	if not w then return end
+	if id == scratch and not visible(id) then return warren.scratchpad() end
+	selmon = monof(id)
+	local m = mon(selmon)
+	if w.ws == m.ws then return focus(id) end
+	m.sel[w.ws] = id
+	warren.view(w.ws)
+end
+
+-- The windows, those that were current last first, then the others.
+local function byuse()
+	local t, seen = {}, {}
+	for _, l in ipairs{ recent, order } do
+		for _, id in ipairs(l) do
+			if win[id] and not seen[id] then
+				seen[id] = true
+				t[#t+1] = id
+			end
+		end
+	end
+	return t
+end
+
+-- All of them, small: p9ui :switch.
+function warren.overview()
+	local ids = byuse()
+	if #ids > 0 then warren.popup("switch", "-output " .. quoted(selmon) .. " " .. table.concat(ids, " ")) end
+end
+
+-- alt-tab: the same, but it is over when alt is let go. d: 1, or -1 for back
+local tabbing	-- { ids, at }
+function warren.switch(d)
+	if not tabbing then
+		local ids = byuse()
+		if #ids == 0 then return end
+		local t = { ids = ids, at = ids[1] == sel and 1 or 0 }
+		tabbing = t
+		wm.after(120, function()	-- who only taps it needn't see them
+			if tabbing ~= t then return end
+			if popup("switch").open then closepopup("switch") end
+			warren.popup("switch", "-hold " .. t.ids[t.at] .. " -output " .. quoted(selmon) .. " " .. table.concat(t.ids, " "))
+		end)
+	end
+	local t = tabbing
+	t.at = (t.at - 1 + d) % #t.ids + 1
+	wm.tell("switch at " .. t.ids[t.at])
+end
+local function switched(id)
+	if not tabbing then return end
+	tabbing = nil
+	if popup("switch").open or popup("switch").wanted then closepopup("switch") end
+	if id then warren.show(id) end
+end
+wm.on("released", function() if tabbing then switched(tabbing.ids[tabbing.at]) end end)
 
 -- volume or brightness, up or down; volume or mic, mute. warren.osd does it, and
 -- shows it.
@@ -644,6 +753,34 @@ local commands = {
 	brightness = function(way) warren.level("brightness", way) end,
 	reload = function() wm.reload() end, quit = function() wm.quit() end,
 	bar = function() bar(true) end,
+	focus = function(id)
+		id = math.tointeger(tonumber(id))
+		switched()
+		if id then warren.show(id) end
+	end,
+	notes = warren.notes, quick = warren.quick, calendar = warren.calendar, clipboard = warren.clipboard,
+	overview = warren.overview, shot = warren.shot, media = warren.media, preferences = warren.settings,
+	lock = function() wm.lock() end, power = warren.powermenu,
+	quiet = function()
+		wm.spawn([[sh -c 'case $(p9msg -r notify/state) in *true*) q=0;; *) q=1;; esac; exec p9msg -w notify/ctl quiet $q']])
+	end,
+	arrange = function(text)	-- NAME X Y ...
+		local t = {}
+		for name, x, y in (text or ""):gmatch("(%S+) (%-?%d+) (%-?%d+)") do t[name] = { tonumber(x), tonumber(y) } end
+		if next(t) then wm.arrange(t) end
+	end,
+	popup = function(text)	-- from the panels themselves
+		local name, what = (text or ""):match("^(%S+) (%a+)$")
+		if not name then return end
+		local s = popup(name)
+		if what == "open" then
+			if s.wanted == false then return closepopup(name) end	-- it was called off before it came
+			s.open = true
+			if name == "switch" and tabbing then wm.tell("switch at " .. tabbing.ids[tabbing.at]) end
+		else
+			s.open, s.wanted, s.gone = false, nil, wm.msec()
+		end
+	end,
 	wallpaper = function(f)
 		if f then warren.wallpaper = f end
 		if not warren.wallpaper then return end
@@ -658,7 +795,10 @@ function commands.on(text)	-- on MONITOR COMMAND [ARG]
 	local name, cmd, arg = (text or ""):match("^(%S+)%s+(%S+)%s*(.*)$")
 	if not commands[cmd] then return wm.log("do: on what?") end
 	commands.monitor(name)
-	commands[cmd](arg ~= "" and arg or nil)
+	clicked = true
+	local ok, err = pcall(commands[cmd], arg ~= "" and arg or nil)
+	clicked = false
+	if not ok then error(err, 0) end
 end
 
 wm.on("do", function(text)
@@ -700,6 +840,17 @@ wm.on("close", function(id)
 	win[id] = nil
 	if id == scratch then scratch = nil end
 	if id == sel then sel = nil end
+	for i, x in ipairs(recent) do if x == id then table.remove(recent, i) break end end
+	if tabbing then
+		for i, x in ipairs(tabbing.ids) do
+			if x == id then
+				table.remove(tabbing.ids, i)
+				if i < tabbing.at or tabbing.at > #tabbing.ids then tabbing.at = tabbing.at - 1 end
+				break
+			end
+		end
+		if #tabbing.ids == 0 then switched() end
+	end
 	warren.arrange()
 end)
 
@@ -709,6 +860,12 @@ wm.on("focus", function(id)
 		raisefloating()
 		status()
 	end
+end)
+
+-- a program's window is to come to the front, wherever it is: after a click on its
+-- notification, say (p9wl sees to it that the user wanted it)
+wm.on("ask", function(id, what)
+	if what == "activate" then warren.show(id) end
 end)
 
 wm.on("label", function() status() end)
@@ -852,6 +1009,21 @@ function warren.keys()
 	end
 	wm.bind("swipe3-left", function() warren.viewby(1) end)
 	wm.bind("swipe3-right", function() warren.viewby(-1) end)
+	wm.bind("play", function() warren.media("toggle") end)
+	wm.bind("next", function() warren.media("next") end)
+	wm.bind("prev", function() warren.media("previous") end)
+	if warren.mod ~= "alt" then
+		wm.bind("alt-tab", function() warren.switch(1) end)
+		wm.bind("alt-shift-tab", function() warren.switch(-1) end)
+	end
+	bind("o", warren.overview)
+	bind("v", warren.clipboard)
+	bind("a", warren.quick)
+	bind("n", warren.notes)
+	bind("d", warren.calendar)
+	bind("i", function() warren.settings() end)
+	bind("shift-s", function() warren.shot() end)
+	wm.bind("print", function() warren.shot() end)
 	bind("shift-r", wm.reload)
 	bind("shift-l", wm.lock)
 	bind("shift-q", wm.quit)
@@ -919,6 +1091,23 @@ local function wallpaper()
 		or own or exists(conf .. "/theme/wallpaper") or warren.wallpaper
 end
 
+-- What p9ui :settings keeps of the monitors and the mouse; it goes before init.lua.
+local function devices()
+	local scale, places, input = {}, {}, {}
+	for name, k in readfile("/p9wm/settings/scale"):gmatch("(%S+) ([%d.]+)") do scale[name] = tonumber(k) end
+	for name, x, y in readfile("/p9wm/settings/arrange"):gmatch("(%S+) (%-?%d+) (%-?%d+)") do places[name] = { tonumber(x), tonumber(y) } end
+	for kind, k, v in readfile("/p9wm/settings/input"):gmatch("(%a+) (%a+) (%-?[%d.]+)") do
+		input[kind] = input[kind] or {}
+		input[kind][k] = v
+	end
+	if next(scale) then
+		local ok, err = wm.scale(scale)
+		if not ok then wm.log("settings/scale: " .. tostring(err)) end
+	end
+	if next(places) then wm.arrange(places) end
+	if next(input) then wm.input(input) end
+end
+
 function commands.settings()	-- p9session, after it wrote the file
 	colours()
 	warren.restyle()
@@ -931,6 +1120,7 @@ function warren.start()
 	colours()
 	wallpaper()
 	look()
+	devices()
 	outs = wm.outputs()
 	selmon = outs[1].name
 	local old = wm.req("status") or ""
@@ -965,7 +1155,7 @@ function warren.start()
 		wm.spawn("sh -c 'p9msg -r " .. is .. " >/dev/null 2>&1 || exec p9session" .. args .. "'")
 	end
 	if warren.session and srv and os.getenv("P9WM_SESSION") == srv then
-		services("session/state", warren.notify and "" or " -only session,settings,tray")
+		services("session/state", warren.notify and "" or " -only session,settings,tray,dbus,media,clip")
 	elseif warren.notify then
 		services("notify/log", " -only notify")
 	end

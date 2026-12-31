@@ -46,6 +46,16 @@ These are warren's, the default window manager; an init.lua can have others.
   volume up|down|mute
   mic mute
   brightness up|down
+  notes, quick, calendar, clipboard, overview
+                           a panel; again: it goes
+  shot [screen|window]     a picture of the screen; without: it asks of what
+  preferences [TAB]        the settings' window
+  media toggle|next|previous
+  quiet                    do not disturb, or do
+  focus N                  window N comes to the front
+  arrange NAME X Y ...     where monitors are
+  lock, power              the lock; the menu to shut down
+  popup NAME open|closed   what p9ui's panels say of themselves
   wallpaper FILE
   bar                      start it again
   monitor NAME             go to that monitor
@@ -66,8 +76,14 @@ Print a file of p9wm's tree:
                            a window's place, name, directory and text
   settings/colors, settings/wallpaper
   notify/log               the last notifications
+  notify/history, notify/state
+                           the same as JSON; how many are new, and "quiet"
+  clip/list                what was copied before
+  media/state, media/players, media/position
+                           what plays
   session/programs, session/state, session/idle
-settings, notify and session need p9session, which warren starts.
+  session/power            when it locks, goes off and suspends
+settings, notify, clip, media and session need p9session, which warren starts.
 `,
 	"-fh": `usage: p9msg -f FILE
 
@@ -76,8 +92,9 @@ Print a file's lines as they come, until it is interrupted:
   lockstate                for a lock screen
   settings/event           what was changed
   notify/event             notifications, as JSON
+  clip/event, media/event  a change
   session/event            locked, unlocked
-settings, notify and session need p9session, which warren starts.
+settings, notify, clip, media and session need p9session, which warren starts.
 `,
 	"-wh": `usage: p9msg -w FILE TEXT...
 
@@ -94,8 +111,13 @@ Write to a file of p9wm's tree:
   settings/wallpaper       a file name; reset
   notify/send, notify/urgent
                            a notification
-  notify/ctl               dismiss ID, dismiss all
-  session/ctl              lock, logout, idle MINUTES, restart|stop|start NAME
-settings, notify and session need p9session, which warren starts.
+  notify/ctl               dismiss ID, dismiss all, choose ID N; quiet 0|1;
+                           seen; forget ID, forget all
+  clip/ctl                 use ID, forget ID, forget all
+  media/ctl                toggle, play, pause, stop, next, previous,
+                           seek SECONDS, player NAME
+  session/ctl              lock, logout, restart|stop|start NAME; idle, off or
+                           suspend MINUTES (0: never); awake 0|1
+settings, notify, clip, media and session need p9session, which warren starts.
 `,
 }
