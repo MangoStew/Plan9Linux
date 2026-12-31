@@ -80,8 +80,9 @@ fsrv() { ls -d "$T"/far/run/p9desk.*/srv 2>/dev/null | head -n 1; }
 V() { 9p -a "unix!$(fsrv)/wsys" "$@"; }
 fc() { echo "$*" | V write ctl; }
 size() { V read ctl | head -n 1 | awk '{print $3-$1 "x" $4-$2}'; }
-# are the pictures the same: the window's here, the screen's there?
-same() { $W read "win/$(win)/window" | tail -c +61 | cksum >"$T/a"; V read screen | tail -c +61 | cksum >"$T/b"; [ "$(cut -d" " -f2 "$T/a")" -gt 0 ] && cmp "$T/a" "$T/b"; }
+# are the pictures the same: the window's here, the screen's there? The 4th byte of a pixel says nothing
+rgb() { tail -c +61 | od -An -v -tx4 -w4 | cut -c 4- | cksum; }
+same() { $W read "win/$(win)/window" | rgb >"$T/a"; V read screen | rgb >"$T/b"; [ "$(cut -d" " -f2 "$T/a")" -gt 0 ] && cmp "$T/a" "$T/b"; }
 
 cat >"$T/far.lua" <<'X'
 wm.bind("super-x", function() wm.log("far-has-super-x") end)

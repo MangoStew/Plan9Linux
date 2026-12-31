@@ -57,7 +57,7 @@ normal Linux device, so unmodified apps can use it.
   snapshot), `stream` (blocking reads, length-prefixed frames, length 0).
 - MJPEG first, H.264 later (raw 1080p30 is ~186 MB/s). For real-time A/V a
   ctl command may start an RTP/PipeWire stream; 9P stays for control.
-- Screen capture: `/wm/screen` under p9wm; otherwise the xdg-desktop-portal.
+- Screen capture: `/wm/screen` under p9wm (`/wm/screen.qoi`: compressed, for a network); otherwise the xdg-desktop-portal.
 
 Built so far: see "Devices as files" below.
 
@@ -147,7 +147,7 @@ and gives them again. Closing the window ends the session.
   none of your files.
 - Sound is for programs that speak PulseAudio's protocol (`-sound=false`,
   `-mic=false`). The microphone is on only while one records.
-- Pictures aren't compressed: fine for text, poor for films.
+- Pictures are compressed without loss: text some 40 times smaller, photographs 3 times. Films still want a fast network.
 - By hand: `p9wm -b win` in a `p9wm -ns` window is a p9wm in that window.
 
 ### Devices as files
@@ -171,6 +171,7 @@ import box /dev /n/box; mpv /n/box/cam/mjpeg
   The camera is on only while someone reads.
 - `/dev`, `/proc` and `/sd` too need lines of their own in `exports`: `/` does not
   include them. `/dev` means microphone, camera and screen.
+- `dev/screen` sends a picture when something changed, else one a second. ffmpeg, to record it: `-use_wallclock_as_timestamps 1`.
 - As a webcam for other programs: `ffmpeg -f mjpeg -i /n/box/cam/mjpeg -f v4l2 /dev/video9`
   (v4l2loopback; untried).
 
@@ -245,7 +246,7 @@ focus. For the full tree in a `-ns` terminal: `p9 mount /srv/wsys /wm $winid`.
 This is no sandbox yet: a program that can open `/srv/wsys`, or devdraw's
 socket, still has it all.
 
-`/wm/screen` is the whole screen. `gui/examples/paint.sh` uses only these.
+`/wm/screen` is the whole screen, `/wm/screen.qoi` the same as a [.qoi file](https://qoiformat.org). `gui/examples/paint.sh` uses only these.
 
 ### Mechanism vs policy
 

@@ -56,7 +56,8 @@ struct P9win {
 	int memfd;
 	uint32_t *pix;
 	int w, h, stride;
-	int remote;		/* p9wm can't see our memory: write images */
+	int remote;		/* p9wm can't see our memory: write images, */
+	int plain;		/* not compressed: it is an old one */
 	int full, before[4];
 	int focused, tellfocus;
 	/* by files: */
@@ -1154,6 +1155,68 @@ p9win_pixels(P9win *w, int wid, int hgt, int *stride)
 	return w->pix;
 }
 
+/*
+ * A part of the pixels, compressed without loss as qoiformat.org says (p9wm's
+ * end is gui/qoi). At most 4 bytes for each. Returns where it ends.
+ */
+static char*
+squeeze(P9win *w, int x0, int y0, int x1, int y1, char *to)
+{
+	uint32_t seen[64], p, last;
+	unsigned char *q;
+	const uint32_t *s;
+	int x, y, k, run, r, g, b;
+
+	memset(seen, 0, sizeof seen);
+	q = (unsigned char*)to;
+	last = 0xFF000000;
+	run = 0;
+	for(y = y0; y < y1; y++){
+		s = (const uint32_t*)((char*)w->pix + (size_t)y*w->stride);
+		for(x = x0; x < x1; x++){
+			p = s[x] | 0xFF000000;
+			if(p == last){
+				if(++run == 62){
+					*q++ = 0xC0 | 61;
+					run = 0;
+				}
+				continue;
+			}
+			if(run > 0)
+				*q++ = 0xC0 | (run-1);
+			run = 0;
+			k = ((p>>16&255)*3 + (p>>8&255)*5 + (p&255)*7 + 255*11) % 64;
+			if(seen[k] == p)	/* one of the last colours */
+				*q++ = k;
+			else{
+				seen[k] = p;
+				g = (int8_t)((p>>8) - (last>>8));
+				r = (int8_t)((p>>16) - (last>>16));
+				b = (int8_t)(p - last);
+				if(r >= -2 && r < 2 && g >= -2 && g < 2 && b >= -2 && b < 2)
+					*q++ = 0x40 | (r+2)<<4 | (g+2)<<2 | (b+2);
+				else{
+					r = (int8_t)(r-g);
+					b = (int8_t)(b-g);
+					if(g >= -32 && g < 32 && r >= -8 && r < 8 && b >= -8 && b < 8){
+						*q++ = 0x80 | (g+32);
+						*q++ = (r+8)<<4 | (b+8);
+					}else{
+						*q++ = 0xFE;
+						*q++ = p>>16;
+						*q++ = p>>8;
+						*q++ = p;
+					}
+				}
+			}
+			last = p;
+		}
+	}
+	if(run > 0)
+		*q++ = 0xC0 | (run-1);
+	return (char*)q;
+}
+
 int
 p9win_show(P9win *w, int x0, int y0, int x1, int y1)
 {
@@ -1181,11 +1244,21 @@ p9win_show(P9win *w, int x0, int y0, int x1, int y1)
 	n = (size_t)4*(x1-x0);
 	if((m = malloc(61 + n*(y1-y0))) == NULL)
 		return -1;
-	snprintf(m, 61, "%11s %11d %11d %11d %11d ", "x8r8g8b8", x0, y0, x1, y1);
-	q = m+60;
-	for(y = y0; y < y1; y++, q += n)
-		memcpy(q, (char*)w->pix + (size_t)y*w->stride + 4*x0, n);
-	r = put(w->dir, "window", m, q-m);
+	r = -1;
+	if(!w->plain){
+		snprintf(m, 61, "%11s %11d %11d %11d %11d ", "qoi", x0, y0, x1, y1);
+		q = squeeze(w, x0, y0, x1, y1, m+60);
+		r = put(w->dir, "window", m, q-m);
+	}
+	if(r < 0){
+		snprintf(m, 61, "%11s %11d %11d %11d %11d ", "x8r8g8b8", x0, y0, x1, y1);
+		q = m+60;
+		for(y = y0; y < y1; y++, q += n)
+			memcpy(q, (char*)w->pix + (size_t)y*w->stride + 4*x0, n);
+		r = put(w->dir, "window", m, q-m);
+		if(r == 0)
+			w->plain = 1;
+	}
 	free(m);
 	if(r == 0 && w->sock >= 0)
 		sendshow(w, "sync", 4);		/* a P9frame is due */

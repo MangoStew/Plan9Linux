@@ -1669,3 +1669,25 @@ Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do w
 - =xcursor.c= reads the theme itself (a table and plain pixels): no libXcursor. Animated ones show their first picture.
 - Pictures over 64 pixels are passed over, as KMS's cursor buffer is 64 by 64: on a monitor at 3 times, 24 becomes 64, not 72.
 - Many themes, "default" among them, are only an =Inherits= line; those are followed, at most 16.
+
+** Pictures over a network are compressed, by QOI (2026-12-31; headless only, tty2 untried)
+
+One picture of 1366x768 (4098 KB), of warren with its wallpaper alone, and with two terminals and a kitty over most of it; time on
+the desktop / on the slow machine (N4020):
+
+| | wallpaper | windows |
+|---+---+---|
+| zlib 6, what =ssh -C= does | 1253 KB, 125 / 261 ms | 141 KB, 23 / 58 ms |
+| zlib 1 | 1434 KB, 28 / 76 ms | 194 KB, 7 / 24 ms |
+| Plan 9's image(6), compressed | 2591 KB, 10 / 24 ms | 496 KB, 3 / 8 ms |
+| QOI | 1256 KB, 5 / 10 ms | 168 KB, 0.9 / 3 ms |
+| QOI, then zlib 1 | 955 KB, 26 / 62 ms | 93 KB, 3 / 8 ms |
+
+- So QOI: 50 lines, no library. It is never larger than the pixels. zlib after it isn't worth its time on a local network.
+- p9desk by a real sshd on this machine, what came through ssh: a terminal that scrolls for 3 s 6196 KB before, 157 KB now; four
+  whole pictures with the wallpaper 20.6 MB before, 6.4 MB now. Not measured by Wi-Fi: glados was off.
+- =window= takes pictures of the kind =qoi=; p9win.c sends them when p9wm can't have its memory, and plain ones to a p9wm that
+  refuses. Go's panels (=gui/panel=) from another machine still send plain ones, as theirs have alpha.
+- The 4th byte of an x8r8g8b8 pixel isn't kept, so tests compare the colours only.
+- =dev/screen= made and sent the same JPEG again for each frame of a still screen. Now only changes, and one a second.
+- A dead disk mounted on =/mnt= makes p9desk fail with "move_mount -> /mnt/term: input/output error"; step 30 passes with an empty /mnt.

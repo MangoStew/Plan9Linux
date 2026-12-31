@@ -358,12 +358,18 @@ func screen(ctx context.Context, srv string, c conf, emit func([]byte)) error {
 	defer done()
 	tick := time.NewTicker(time.Second / time.Duration(c.fps))
 	defer tick.Stop()
+	var last []byte
+	var sent time.Time
 	for {
 		b, err := grab(ctx)
 		if err != nil {
 			return err
 		}
-		emit(b)
+		// nothing new: once a second does, for who has just come
+		if !bytes.Equal(b, last) || time.Since(sent) >= time.Second {
+			emit(b)
+			last, sent = b, time.Now()
+		}
 		select {
 		case <-tick.C:
 		case <-ctx.Done():
@@ -391,6 +397,7 @@ func p9wmScreen(srv string, c conf) (grabber, func(), error) {
 		return nil, nil, err
 	}
 	nc.SetDeadline(time.Time{})
+	var last, pic []byte // the screen as it was, and the JPEG of that
 	return func(ctx context.Context) ([]byte, error) {
 		f, err := root.OpenPath(ctx, "screen", proto.OREAD)
 		if err != nil {
@@ -409,13 +416,19 @@ func p9wmScreen(srv string, c conf) (grabber, func(), error) {
 			}
 			raw = append(raw, b[:n]...)
 		}
+		if pic != nil && bytes.Equal(raw, last) {
+			return pic, nil
+		}
 		m, err := plan9Image(raw)
 		if err != nil {
 			return nil, err
 		}
 		var out bytes.Buffer
-		err = jpeg.Encode(&out, m, &jpeg.Options{Quality: c.quality})
-		return out.Bytes(), err
+		if err := jpeg.Encode(&out, m, &jpeg.Options{Quality: c.quality}); err != nil {
+			return nil, err
+		}
+		last, pic = raw, out.Bytes()
+		return pic, nil
 	}, func() { conn.Close() }, nil
 }
 

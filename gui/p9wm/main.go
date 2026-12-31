@@ -59,6 +59,7 @@
 //	win/N/{mouse,cons,text,consctl,kbd,cursor,winname,window,shm,draw}
 //	               the window's devices, see files.go
 //	screen         the whole screen as a Plan 9 image(6)
+//	screen.qoi     the same, compressed: a file of qoiformat.org, for a network
 //	NAME/          the tree of another program, that serves it on the
 //	               socket wm/NAME in the srv directory: services.go;
 //	               settings/, notify/ and session/ are p9session
@@ -445,6 +446,7 @@ func serve(path string) {
 			Get: func() (string, error) { return wm.Request("status") }},
 		&srv9p.TextFile{Name: "screen", Perm: 0400,
 			Get: func() (string, error) { return readImage(0) }},
+		&srv9p.TextFile{Name: "screen.qoi", Perm: 0400, Get: screenQOI},
 		&winsDir{path: srv9p.NewPath()},
 		&wsysDir{winsDir{path: srv9p.NewPath()}},
 		newPanelsDir(),

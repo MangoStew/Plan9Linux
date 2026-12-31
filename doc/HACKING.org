@@ -45,6 +45,7 @@ it doesn't move.
 - =gui/p9wm/wm/loop.c=: the core thread's poll loop; requests in by eventfd, event
   lines out; picks the backend; runs the policy between rounds.
 - =gui/p9wm/wm/damage.c=: what to draw again: up to four boxes, apart if they are far apart (=test/damagetest.c=).
+- =gui/qoi=: pictures compressed without loss, for =window= and =screen.qoi=; =squeeze= in =gui/ports/p9win.c= is the same in C.
 - =gui/p9wm/wm/xcursor.c=: the desktop's arrow from an Xcursor theme (=test/xcursortest.c=).
 - =gui/p9wm/wm/core.c=: windows, compositing (pixman), menu, gestures, requests.
 - =gui/p9wm/wm/lua.c=, =policy.h=: Lua host; =prelude.lua=: =wm.*=, for policies.
