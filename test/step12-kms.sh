@@ -52,6 +52,15 @@ one() {
 	c key 'ls /dev
 '
 	check "and it goes on"     same
+	c screen off
+	check "the monitors go off" waitfor "grep -q '^kmsfake: dark' $D/log"
+	echo "move 300 200" | $W write win/$w/ctl; sleep 0.3
+	check "nothing is drawn there" sh -c "! grep -q '^kmsfake: light' $D/log"
+	c mouse 40 40 0
+	check "the mouse turns them on" waitfor "grep -q '^kmsfake: light' $D/log"
+	check "with all that changed" same
+	c screen off; sleep 0.2; kill -USR2 $P; sleep 0.4
+	check "another VT while they are off" same
 	[ -e $D/nogpu ] && want=dumb
 	check "the buffer is: $want" sh -c "tail -1 $D/log | grep -q '^kmsfake: $want'"
 	[ $n = gpu -o $n = noclient ] && full

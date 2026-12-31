@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"plan9linux/9p/srv9p"
+	"plan9linux/gui/wmsrv"
 )
 
 // D-Bus, by godbus: what other programs only say there, p9session puts into
@@ -89,6 +91,17 @@ func onBus(name string, watch func(addr string) error) {
 		}
 		time.Sleep(3 * time.Second)
 	}
+}
+
+// eventFile is what is told by e, after what first gives.
+func eventFile(e *wmsrv.Events, first ...func() []string) srv9p.Node {
+	return &srv9p.OpenFile{Name: "event", Perm: 0400, New: func(context.Context, uint8) (srv9p.Handle, error) {
+		var l []string
+		for _, f := range first {
+			l = f()
+		}
+		return e.Open(l...), nil
+	}}
 }
 
 func unixAddr(path string) string { return "unix:path=" + dbus.EscapeBusAddressValue(path) }

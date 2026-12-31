@@ -289,7 +289,8 @@ drmModeAddFB2(int fd, uint32_t w, uint32_t h, uint32_t fmt, const uint32_t ha[4]
 
 /* The commit being put together: its buffer, CRTC and fence. */
 static uint32_t cfb, ccrtc;
-static int cfence;
+static int cfence, coff;	/* coff: CRTCs that it turns off */
+static int lights = 1;
 
 drmModeAtomicReqPtr
 drmModeAtomicAlloc(void)
@@ -299,6 +300,7 @@ drmModeAtomicAlloc(void)
 	if(real == NULL)
 		real = dlsym(RTLD_NEXT, "drmModeAtomicAlloc");
 	cfb = ccrtc = 0;
+	coff = 0;
 	cfence = -1;
 	return real();
 }
@@ -316,6 +318,8 @@ drmModeAtomicAddProperty(drmModeAtomicReqPtr r, uint32_t obj, uint32_t prop, uin
 		ccrtc = v;
 	else if(strcmp(p->name, "IN_FENCE_FD") == 0)
 		cfence = v;
+	else if(strcmp(p->name, "ACTIVE") == 0 && v == 0)
+		coff++;
 	drmModeFreeProperty(p);
 	return 0;
 }
@@ -338,6 +342,19 @@ drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr r, uint32_t flags, void *d
 	if(hidden){
 		errno = EACCES;
 		return -1;
+	}
+	if(cfb == 0 && coff > 0){
+		lights = 0;
+		fprintf(stderr, "kmsfake: dark\n");
+		return 0;
+	}
+	if(!lights){
+		if(!(flags & (DRM_MODE_ATOMIC_ALLOW_MODESET|DRM_MODE_ATOMIC_TEST_ONLY)))
+			fprintf(stderr, "kmsfake: BAD flip in the dark\n");
+		else if(flags & DRM_MODE_ATOMIC_ALLOW_MODESET){
+			lights = 1;
+			fprintf(stderr, "kmsfake: light\n");
+		}
 	}
 	if(f == NULL || no && f->gpu && (strcmp(no, "gpu") == 0 || strcmp(no, "client") == 0 && f->client
 	|| strcmp(no, "mod") == 0 && f->mod != DRM_FORMAT_MOD_INVALID)){

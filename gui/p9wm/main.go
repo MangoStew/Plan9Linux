@@ -14,7 +14,10 @@
 //	                      press RUNE [mods] | release RUNE
 //	                      outputs NAME WxH ... (headless: fake monitors) |
 //	                      unfocus | dump file.ppm | redraw | reload | quit |
-//	                      token T (a Wayland program with this activation token
+//	                      screen off | screen on (the monitors; any input
+//	                      turns them on, and is for no program) |
+//	                      touch (the event touched follows, once, at the next
+//	                      input) | image FILE (a png, for Wayland programs to paste) | token T (a Wayland program with this activation token
 //	                      may bring its window to the front) |
 //	                      lock (then only the user's password unlocks: lock.go)
 //	event          read: one line per event, from the open on: new N,
@@ -22,7 +25,9 @@
 //	               drag at most ten times a second, and at its end), dragend N
 //	               move|size x y (the pointer), enter N (it went into that
 //	               window; 0: none),
-//	               panel new N, panel close N, hide N, unhide N, locked 0|1, nolock WHY, lid 1|0 (closed, open), output add|change|del NAME WxH x y
+//	               panel new N, panel close N, hide N, unhide N, locked 0|1, nolock WHY, snarf (the buffer is new) or snarf secret,
+//	               screen on|off, touched, released (a modifier, after a
+//	               key that was bound with it), lid 1|0 (closed, open), output add|change|del NAME WxH x y
 //	outputs        one line per monitor: name minx miny maxx maxy, then 1
 //	               if the pointer is on it, else 0
 //	scale          one line per monitor: name and how large things are to be,
@@ -30,6 +35,7 @@
 //	               here stays in pixels
 //	idle           milliseconds since the last input; then the window whose
 //	               program is watched (a film: that counts as input), or 0
+//	backend        kms (it has the display), win or headless
 //	pointer        what is under it: the id of a window or panel, or 0, and
 //	               where in that it is; then where on the screen
 //	locked         1 if the screen is, else 0
@@ -139,6 +145,8 @@ which starts p9d too. Its keys, menus and layouts are Lua:
 ~/.config/p9wm/init.lua, else the built-in warren.
 `
 
+var backendName string
+
 func main() {
 	backend := flag.String("b", "headless", "backend: kms (own a VT), win (the p9wm window on /wm; implies -ns) or headless")
 	size := flag.String("size", "1024x768", "screen size (headless)")
@@ -229,6 +237,7 @@ func main() {
 		}
 	}
 	done := make(chan error, 1)
+	backendName = *backend
 	go func() { done <- wm.Run(*backend, w, h, *drawname, *out) }()
 
 	if d, err := filepath.Abs(*srvDir); err == nil {
@@ -424,6 +433,8 @@ func serve(path string) {
 			Get: func() (string, error) { return wm.Request("lock") }},
 		&srv9p.OpenFile{Name: "lockstate", Perm: 0400, // lock.go
 			New: func(context.Context, uint8) (srv9p.Handle, error) { return &lockReader{}, nil }},
+		&srv9p.TextFile{Name: "backend", Perm: 0444, // kms, win or headless
+			Get: func() (string, error) { return backendName + "\n", nil }},
 		&srv9p.TextFile{Name: "idle", Perm: 0444, // milliseconds since the last input; the window that is watched
 			Get: func() (string, error) { return wm.Request("idle") }},
 		&srv9p.TextFile{Name: "pointer", Perm: 0444, // what is under it: a window's or a panel's id (0: neither), where in that, where on the screen

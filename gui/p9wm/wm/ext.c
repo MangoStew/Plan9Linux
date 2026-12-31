@@ -48,6 +48,7 @@
  *					S 0: it is free
  *	warp S x y			the pointer goes there, in S's window
  *	relative on			a program wants "moved"
+ *	secret				the next snarf is a password manager's
  *	snarf text
  *	ask S N WHAT			after "desk", or if WHAT is activate, for the
  *					policy: a program with
@@ -89,6 +90,7 @@
  *					mouse's buttons 8 and 16 too
  *	drop ok				a drag's buttons are up; ok 0: it is called off
  *	outside				a press outside all overlays
+ *	image FILE			it is the selection, a png
  *	token T				the user wants a program to come to the front:
  *					one that shows this xdg-activation token may
  *	close S
@@ -362,6 +364,8 @@ run(char *m, int *fds, int nfd)
 		core_extrelative(a);
 	else if(strcmp(m, "cursor") == 0)
 		core_extcursor(NULL, -1, 0, 0, 0);
+	else if(strcmp(m, "secret") == 0)
+		core_extsecret();
 	else if(strncmp(m, "snarf ", 6) == 0)
 		core_extsnarf(m+6);
 	else if(sscanf(m, "ask %d %d %n", &s, &a, &n) == 2 && n > 0)

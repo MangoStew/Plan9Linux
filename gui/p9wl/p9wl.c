@@ -39,6 +39,7 @@
 #include <math.h>
 #include <sys/eventfd.h>
 #include <sys/file.h>
+#include <sys/wait.h>
 #include <sys/mman.h>
 #include <sys/random.h>
 #include <sys/socket.h>
@@ -3402,13 +3403,53 @@ static const struct wl_seat_interface seat_impl = { seat_ptr, seat_kbd, seat_tou
 
 static const char *textmime[] = { "text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT" };
 
+static char *image;		/* a png that is the selection, in place of the text */
+static size_t imagelen;
+
+static void
+noimage(void)
+{
+	free(image);
+	image = NULL;
+}
+
+/* It may be more than a pipe takes: a process of its own waits for the reader. */
+static void
+giveimage(int fd)
+{
+	size_t w;
+	ssize_t k;
+	pid_t pid;
+
+	if((pid = fork()) == 0){
+		if(fork() != 0)
+			_exit(0);
+		signal(SIGPIPE, SIG_DFL);
+		signal(SIGALRM, SIG_DFL);
+		alarm(60);
+		fcntl(fd, F_SETFL, 0);
+		for(w = 0; w < imagelen; w += k)
+			if((k = write(fd, image+w, imagelen-w)) <= 0)
+				break;
+		_exit(0);
+	}
+	if(pid > 0)
+		waitpid(pid, NULL, 0);
+}
+
 static void
 off_receive(struct wl_client *c, struct wl_resource *r, const char *mime, int32_t fd)
 {
 	size_t n, w;
 	ssize_t k;
 
-	(void)c; (void)r; (void)mime;
+	(void)c; (void)r;
+	if(strcmp(mime, "image/png") == 0){
+		if(image)
+			giveimage(fd);
+		close(fd);
+		return;
+	}
 	/* at most Maxsel bytes: that fits a pipe, so no need to wait */
 	fcntl(fd, F_SETFL, O_NONBLOCK);
 	n = snarf ? strlen(snarf) : 0;
@@ -3433,7 +3474,7 @@ sendselection(struct wl_client *c, struct wl_resource *dev)
 	wl_resource_for_each(d, &datadevs){
 		if(wl_resource_get_client(d) != c || dev && d != dev)
 			continue;
-		if(snarf == NULL || snarf[0] == 0){
+		if(image == NULL && (snarf == NULL || snarf[0] == 0)){
 			wl_data_device_send_selection(d, NULL);
 			continue;
 		}
@@ -3441,12 +3482,15 @@ sendselection(struct wl_client *c, struct wl_resource *dev)
 		if(o == NULL)
 			return;
 		wl_data_device_send_data_offer(d, o);
-		for(i = 0; i < nelem(textmime); i++)
+		if(image)
+			wl_data_offer_send_offer(o, "image/png");
+		else for(i = 0; i < nelem(textmime); i++)
 			wl_data_offer_send_offer(o, textmime[i]);
 		wl_data_device_send_selection(d, o);
 	}
 }
 
+static int secret;		/* what is read is a password manager's */
 static int selfd = -1;		/* selev's */
 
 static void
@@ -3482,6 +3526,9 @@ onsel(int fd, uint32_t mask, void *data)
 	selbuf[nsel] = 0;
 	free(snarf);
 	snarf = strdup(selbuf);
+	noimage();
+	if(secret)
+		tell("secret");
 	tell("snarf %s", snarf);
 	endsel();
 	if(kfocus)
@@ -3493,11 +3540,15 @@ onsel(int fd, uint32_t mask, void *data)
 static void
 readsel(Source *s)
 {
-	int p[2];
+	int i, p[2];
 
 	if(s->mime == NULL || pipe2(p, O_CLOEXEC|O_NONBLOCK) < 0)
 		return;
 	endsel();
+	secret = 0;
+	for(i = 0; i < s->nmime; i++)
+		if(strcmp(s->mimes[i], "x-kde-passwordManagerHint") == 0)
+			secret = 1;
 	wl_data_source_send_send(s->res, s->mime, p[1]);
 	close(p[1]);
 	selbuf = xcalloc(Maxsel+1);
@@ -4739,8 +4790,28 @@ run(char *m, int fd)
 	}
 	else if(sscanf(m, "out %31s %d %d %d %d %d", name, &a, &b, &c, &d, &id) == 6 && id > 0)
 		addout(name, a, b, c, d, id);
-	else if(strncmp(m, "snarf ", 6) == 0){
-		if(snarf && strcmp(snarf, m+6) == 0)
+	else if(strncmp(m, "image ", 6) == 0){
+		if((a = open(m+6, O_RDONLY|O_CLOEXEC)) < 0 || fstat(a, &st) < 0 || !S_ISREG(st.st_mode)
+		|| st.st_size == 0 || st.st_size > 256<<20)
+			fprintf(stderr, "p9wl: image %.200s: can't read it\n", m+6);
+		else{
+			noimage();
+			image = xcalloc(st.st_size);
+			imagelen = read(a, image, st.st_size);
+			if(imagelen != (size_t)st.st_size)
+				noimage();
+			if(selsrc)
+				wl_data_source_send_cancelled(selsrc->res);
+			selsrc = NULL;
+			if(kfocus)
+				sendselection(clientof(kfocus), NULL);
+		}
+		if(a >= 0)
+			close(a);
+	}else if(strncmp(m, "snarf ", 6) == 0){
+		if(image)
+			noimage();
+		else if(snarf && strcmp(snarf, m+6) == 0)
 			return;		/* our own, coming back */
 		free(snarf);
 		snarf = strdup(m+6);

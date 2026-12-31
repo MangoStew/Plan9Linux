@@ -16,6 +16,7 @@
 #include <pixman.h>
 #include <math.h>
 #include <errno.h>
+#include <linux/input-event-codes.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include "p9wm.h"
@@ -3273,11 +3274,48 @@ extfree(Ext *e)
 /* ---- idle: how long nobody has touched anything (/wm/idle) ---- */
 
 static uint lastinput;
+static int unlit;		/* the monitors are off ("screen off") */
+static int telltouch;		/* somebody waits for the next input ("touch") */
+static int eatcode, eatbutton;	/* what turned them on is for no program: until it is up */
+
+void
+core_lit(void)
+{
+	if(!unlit)
+		return;
+	unlit = 0;
+	event("screen on");
+}
+
+static char*
+setdark(int on)
+{
+	if(on == unlit)
+		return reply("");
+	if(on){
+		if(backend->power && backend->power(0) < 0)
+			return reply("!the monitors can't be turned off");
+		unlit = 1;
+		event("screen off");
+		return reply("");
+	}
+	if(backend->power)
+		backend->power(1);
+	core_lit();
+	core_damageall();
+	return reply("");
+}
 
 static void
 active(void)
 {
 	lastinput = wm_msec();
+	if(telltouch){
+		telltouch = 0;
+		event("touched");
+	}
+	if(unlit)
+		setdark(0);
 }
 
 /* w is watched, a film say: nobody has to touch anything. */
@@ -4870,6 +4908,21 @@ core_extcursor(const uint32_t *pix, int w, int h, int hx, int hy)
 	updatecursor();
 }
 
+static int secret;		/* what comes next is a password, say */
+
+void
+core_extsecret(void)
+{
+	secret = 1;
+}
+
+void
+core_snarfed(void)
+{
+	event(secret ? "snarf secret" : "snarf");
+	secret = 0;
+}
+
 void
 core_extsnarf(const char *text)
 {
@@ -5296,7 +5349,14 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 
 	if(back == nil)
 		return;
+	if(unlit && (b & 7))
+		eatbutton = 1;
 	active();
+	if(eatbutton){
+		if((b & 7) == 0)
+			eatbutton = 0;
+		b &= ~7;
+	}
 	p = Pt(x, y);
 	ob = ui.b;
 	went = !eqpt(p, ui.xy);
@@ -5680,26 +5740,53 @@ bindkey(int r, int base, int mods)
 void
 core_key(int r, int base, int mods)
 {
+	int was;
+
+	was = unlit;
 	active();
+	if(was || eatcode)	/* or its repeats */
+		return;
 	if(lk.on)
 		lockkey(r, mods);
 	else if(!escapekey(base, mods) && !bindkey(r, base, mods))
 		typerune(r, base, mods);	/* Wayland clients repeat keys themselves */
 }
 
+static int
+ismod(int code)
+{
+	return code == KEY_LEFTALT || code == KEY_RIGHTALT || code == KEY_LEFTMETA || code == KEY_RIGHTMETA
+		|| code == KEY_LEFTCTRL || code == KEY_RIGHTCTRL;
+}
+
 void
 core_keycode(int code, int down, int r, int base, int mods)
 {
+	static int withmod;
 	int bound;
 
+	if(unlit && down)
+		eatcode = code;
 	active();
+	if(eatcode && eatcode == code){
+		if(!down)
+			eatcode = 0;
+		return;
+	}
 	if(lk.on){
+		withmod = 0;
 		lockcode(code, down, r);
 		if(down)
 			lockkey(r, mods);
 		return;
 	}
 	bound = down && r >= 0 && bindkey(r, base, mods);
+	if(bound && mods)
+		withmod = 1;
+	if(!down && withmod && ismod(code)){	/* alt-tab's end */
+		withmod = 0;
+		event("released");
+	}
 	extfocus();
 	/* p9wl follows the modifiers, so it gets the others' keys as well */
 	ext_send("key %d %d %d", code, down, bound || kbdext() == nil);
@@ -5715,9 +5802,12 @@ enum { Kdn = 1, Kupw = 2 };
 static void
 injectkey(int r, int mods, int how)
 {
-	int code;
+	int code, was;
 
+	was = unlit;
 	active();
+	if(was)
+		return;
 	code = -1 - r;		/* no evdev code is negative */
 	if(lk.on){
 		if(how & Kdn)
@@ -5744,7 +5834,12 @@ injectkey(int r, int mods, int how)
 void
 core_rune(int r, int base, int mods)
 {
+	int was;
+
+	was = unlit;
 	active();
+	if(was)
+		return;
 	if(lk.on)
 		lockkey(r, mods);
 	else if(!bindkey(r, base, mods)){
@@ -6362,6 +6457,22 @@ ctl(int nf, char **f, char *rest)
 	if(strcmp(f[0], "dump") == 0 && nf == 2){
 		if(dump(f[1]) < 0)
 			return reply("!dump: %r");
+		return reply("");
+	}
+	if(strcmp(f[0], "screen") == 0 && nf == 2 && (strcmp(f[1], "off") == 0 || strcmp(f[1], "on") == 0))
+		return setdark(f[1][1] == 'f');
+	if(strcmp(f[0], "touch") == 0 && nf == 1){	/* "touched" follows, once, at the next input */
+		telltouch = 1;
+		return reply("");
+	}
+	if(strcmp(f[0], "modup") == 0 && nf == 1){	/* for tests */
+		event("released");
+		return reply("");
+	}
+	if(strcmp(f[0], "image") == 0 && rest){	/* a png file, for Wayland programs to paste */
+		if(!ext_up())
+			return reply("!no Wayland programs here");
+		ext_send("image %s", rest);
 		return reply("");
 	}
 	if(strcmp(f[0], "token") == 0 && nf == 2 && strlen(f[1]) < 40){	/* who shows it may come to the front */

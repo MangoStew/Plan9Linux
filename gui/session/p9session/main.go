@@ -1,7 +1,8 @@
 // P9session is what a p9wm desktop has beside its window manager, as files in
 // p9wm's /wm (gui/p9wm/services.go): /wm/notify, the notifications (notify.go);
 // /wm/tray, other programs' icons for the bar (tray.go);
-// /wm/settings, colours and wallpaper (settings.go); and /wm/session, which keeps
+// /wm/media, what plays (media.go); /wm/clip, what was in the snarf buffer
+// (clip.go); /wm/settings, colours and wallpaper (settings.go); and /wm/session, which keeps
 // the desktop's programs running, and locks and ends it:
 //
 //	ctl        lock | logout | idle MINUTES | restart NAME | stop NAME | start NAME
@@ -9,6 +10,11 @@
 //	event      read: the state, then each change of it
 //	programs   what it runs, a line each: NAME running|stopped|ended PID
 //	idle       after how many minutes without input it locks; 0: never
+//	power      the same and the others, a line each: idle, off, suspend, awake
+//
+// ctl also takes off MINUTES, when the monitors go off (a minute if it is
+// locked), suspend MINUTES [battery], when the machine sleeps, and awake 1:
+// none of these, for now. A little before the first of them it is dimmed.
 //
 //	p9msg -w session/ctl lock
 //
@@ -17,8 +23,8 @@
 //
 //	p9session [-only NAME,...] [COMMAND...]
 //
-// -only: these of session, settings, notify, tray and dbus, which is D-Bus's
-// notifications in notify. tray and dbus are without it only for p9run's own
+// -only: these of session, settings, notify, clip, tray, media and dbus, which
+// is D-Bus's notifications in notify. tray, media and dbus are without it only for p9run's own
 // p9wm: another mustn't take the icons and notifications of the desktop it is
 // in. Without session nothing locks,
 // and no COMMAND is run: for a p9wm in a window, say.
@@ -30,7 +36,7 @@
 // It locks when nobody has touched anything for a while, unless a window
 // shows what is watched, like a film (/wm/idle), before the machine sleeps
 // (sleep.go), and when the lid closes or the machine wakes up (wake.go). The minutes are in ~/.config/p9wm/session/idle; 10
-// without it.
+// without it. off, beside it, is 11, and suspend 0.
 //
 // It is p9wm that locks the screen (gui/p9wm/lock.go), so nothing that
 // happens to p9session, or to what it runs, unlocks it.
@@ -69,13 +75,17 @@ type session struct {
 	wm     *wmsrv.WM
 	events wmsrv.Events
 
-	mu     sync.Mutex
-	locked bool
-	ending bool
-	idle   time.Duration // before it locks; 0: never
-	reidle chan struct{} // idle changed, or it was unlocked
-	progs  []*program
-	left   sync.WaitGroup
+	mu      sync.Mutex
+	locked  bool
+	ending  bool
+	after   times
+	awake   bool
+	touched bool // since the last look
+	real    bool // p9wm has the display: not in a window, nor a test
+	light   light
+	reidle  chan struct{} // idle changed, or it was unlocked
+	progs   []*program
+	left    sync.WaitGroup
 }
 
 func (s *session) state() string { // with mu held
@@ -93,6 +103,11 @@ func (s *session) told(line string) {
 		defer s.mu.Unlock()
 		s.locked = line == "locked 1"
 		s.events.Send(s.state())
+		s.poke()
+	case line == "touched", line == "screen on":
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.touched = true
 		s.poke()
 	case line == "lid 1":
 		go s.lidClosed()
@@ -113,14 +128,18 @@ func (s *session) ctl(m string) error {
 	switch {
 	case len(f) == 1 && f[0] == "lock":
 		return s.wm.Ctl("lock")
-	case len(f) == 2 && f[0] == "idle":
-		d, err := minutes(f[1])
-		if err != nil {
-			return err
-		}
+	case len(f) >= 2 && (f[0] == "idle" || f[0] == "off" || f[0] == "suspend"):
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.idle = d
+		if err := s.after.set(f); err != nil {
+			return err
+		}
+		s.poke()
+		return nil
+	case m == "awake 1", m == "awake 0":
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.awake = m == "awake 1"
 		s.poke()
 		return nil
 	case len(f) == 1 && f[0] == "logout":
@@ -145,7 +164,7 @@ func (s *session) ctl(m string) error {
 		}
 		return nil
 	}
-	return errors.New("want lock, logout, idle and minutes, or start, stop or restart and a program")
+	return errors.New("want lock, logout, idle, off or suspend and minutes, awake 0 or 1, or start, stop or restart and a program")
 }
 
 func (s *session) programs() (string, error) {
@@ -269,7 +288,7 @@ func (s *session) own() {
 const help = `usage: p9session [-only NAME,...] [COMMAND...]
 
 What a p9wm desktop has beside its window manager, as files in /wm: notify,
-settings, tray and session, which locks, logs out and keeps programs running. warren
+settings, tray, media, clip and session, which locks, logs out and keeps programs running. warren
 starts it.
 
 Each COMMAND, and each line of ~/.config/p9wm/session/run, is a shell command
@@ -279,7 +298,7 @@ to keep running. p9msg -w session/ctl lock, logout or idle MINUTES tells it what
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("p9session: ")
-	names := []string{"notify", "settings", "session", "tray", "dbus"}
+	names := []string{"notify", "settings", "session", "tray", "dbus", "media", "clip"}
 	only := flag.String("only", strings.Join(names, ","), "which of these to be")
 	usage.Parse(help)
 	want := map[string]bool{}
@@ -292,15 +311,29 @@ func main() {
 	explicit := false
 	flag.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "only" })
 	if srv := os.Getenv("P9SRV"); !explicit && (srv == "" || os.Getenv("P9WM_SESSION") != srv) {
-		want["tray"], want["dbus"] = false, false
+		want["tray"], want["dbus"], want["media"] = false, false, false
 	}
 	if explicit && want["dbus"] && !want["notify"] {
 		log.Fatal("dbus needs notify")
 	}
-	s := &session{idle: defaultIdle, reidle: make(chan struct{}, 1)}
-	told := s.told
+	s := &session{after: times{lock: defaultIdle, off: defaultOff}, reidle: make(chan struct{}, 1)}
+	var clips clips
+	snarfed := make(chan struct{}, 1)
+	told := func(l string) {
+		if want["session"] {
+			s.told(l)
+		}
+		if l == "snarf" && want["clip"] {
+			select {
+			case snarfed <- struct{}{}:
+			default:
+			}
+		}
+	}
 	if !want["session"] {
-		told = nil
+		if !want["clip"] {
+			told = nil
+		}
 		if flag.NArg() > 0 {
 			log.Fatal("only session runs commands")
 		}
@@ -334,6 +367,20 @@ func main() {
 		defer func() { os.RemoveAll(t.icons) }()
 		serve("tray", t, nil)
 	}
+	if want["media"] {
+		m := &media{}
+		go onBus("media", m.watch)
+		serve("media", m.tree(), nil)
+	}
+	if want["clip"] {
+		clips.wm = w
+		go func() {
+			for range snarfed {
+				clips.told()
+			}
+		}()
+		serve("clip", clips.tree(), nil)
+	}
 	if want["session"] {
 		s.run(flag.Args())
 	}
@@ -350,9 +397,10 @@ func (s *session) run(cmds []string) {
 		s.add(c)
 	}
 	s.own()
-	if err := s.ownIdle(); err != nil {
-		log.Printf("idle: %v; it stays %v", err, s.idle)
-	}
+	s.ownIdle()
+	b, _ := w.Read("backend")
+	s.real = strings.TrimSpace(b) == "kms"
+	s.light.on = s.real
 	go s.watchIdle()
 	go beforeSleep(s.lockForSleep)
 	go afterSleep(func() {
@@ -380,7 +428,19 @@ func (s *session) run(cmds []string) {
 		&srv9p.TextFile{Name: "idle", Perm: 0400, Get: func() (string, error) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			return fmt.Sprintln(s.idle.Minutes()), nil
+			return fmt.Sprintln(s.after.lock.Minutes()), nil
+		}},
+		&srv9p.TextFile{Name: "power", Perm: 0400, Get: func() (string, error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			battery, awake := "", 0
+			if s.after.battery {
+				battery = " battery"
+			}
+			if s.awake {
+				awake = 1
+			}
+			return fmt.Sprintf("idle %v\noff %v\nsuspend %v%s\nawake %d\n", s.after.lock.Minutes(), s.after.off.Minutes(), s.after.suspend.Minutes(), battery, awake), nil
 		}},
 		&srv9p.TextFile{Name: "programs", Perm: 0400, Get: s.programs})...)
 	s.left.Add(len(s.progs))
@@ -389,6 +449,7 @@ func (s *session) run(cmds []string) {
 	}
 	err := wmsrv.Serve(w, "session", full, srv9p.NewDir("/", 0555, files()...))
 	s.end()
+	s.light.restore()
 	if err != nil {
 		log.Fatal(err)
 	}

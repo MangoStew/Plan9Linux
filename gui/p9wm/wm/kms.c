@@ -78,6 +78,7 @@ enum { Gpunone, Gpuplain, Gpumod };	/* dumb; the driver's choice; with modifiers
 static struct {
 	struct libseat *seat;
 	int active;
+	int dark;		/* the monitors are off; as if not active, but for input */
 	int epfd;
 	char path[64];
 	int drmfd, drmdev;
@@ -1439,6 +1440,33 @@ inputevents(void)
 	}
 }
 
+/* The monitors' light: off is all CRTCs inactive, on is a modeset. */
+static int
+k_power(int on)
+{
+	drmModeAtomicReq *r;
+	int i, ret;
+
+	if(on){
+		k.dark = 0;
+		k.needmodeset = 1;
+		return 0;
+	}
+	if(!k.active || k.nout == 0)
+		return -1;
+	r = drmModeAtomicAlloc();
+	for(i = 0; i < k.nout; i++)
+		drmModeAtomicAddProperty(r, k.out[i].crtc, k.out[i].prop.crtc_active, 0);
+	ret = drmModeAtomicCommit(k.drmfd, r, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
+	if(ret < 0)
+		fprintf(stderr, "p9wm: turning the monitors off: %s\n", strerror(errno));
+	drmModeAtomicFree(r);
+	if(ret < 0)
+		return -1;
+	k.dark = 1;
+	return 0;
+}
+
 /* ---- seat ---- */
 
 static void
@@ -1449,6 +1477,8 @@ seat_enable(struct libseat *s, void *data)
 	(void)s; (void)data;
 	k.active = 1;
 	k.needmodeset = 1;
+	k.dark = 0;
+	core_lit();
 	for(i = 0; i < k.nout; i++)
 		k.out[i].flipping = 0;
 	if(k.li)
@@ -1565,7 +1595,7 @@ k_timeout(void)
 {
 	int32_t d, e;
 
-	if(k.active && k.nout > 0 && k.pix == NULL)
+	if(k.active && !k.dark && k.nout > 0 && k.pix == NULL)
 		return 0;	/* new layout: the core has a frame to draw */
 	d = -1;
 	if(k.repkey){
@@ -1573,7 +1603,7 @@ k_timeout(void)
 		if(d < 0)
 			d = 0;
 	}
-	if(k.retry && k.active && k.nout > 0){	/* else k_flush never clears it: poll would spin */
+	if(k.retry && k.active && !k.dark && k.nout > 0){	/* else k_flush never clears it: poll would spin */
 		e = (int32_t)(k.retry - wm_msec());
 		if(e < 0)
 			e = 0;
@@ -1589,7 +1619,7 @@ k_flush(void)
 {
 	int i, n;
 
-	if(!k.active || k.pix == NULL || k.nout == 0)
+	if(!k.active || k.dark || k.pix == NULL || k.nout == 0)
 		return;
 	if(k.needmodeset){
 		k.retry = 0;	/* or k_timeout says 0 as long as modeset fails */
@@ -1670,7 +1700,7 @@ k_ready(void)
 {
 	int i;
 
-	if(!k.active || k.nout == 0)
+	if(!k.active || k.dark || k.nout == 0)
 		return 0;
 	if(k.needmodeset)
 		return 1;
@@ -1754,4 +1784,5 @@ Backend kms_backend = {
 	k_scanfree,
 	k_scanmods,
 	k_inputset,
+	k_power,
 };

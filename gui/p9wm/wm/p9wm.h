@@ -87,6 +87,7 @@ struct Backend {
 	/* with scanfree: the modifiers clients' buffers may be shown with */
 	int (*scanmods)(uint32_t format, uint64_t *mods, int max);
 	void (*inputset)(void);		/* optional: inputs[] changed */
+	int (*power)(int on);		/* optional: the monitors' light; < 0: it can't */
 };
 
 /* What the policy says of mice and touchpads ("input KIND NAME VALUE"). */
@@ -233,6 +234,9 @@ void core_lid(int closed);
 void core_setkeymap(char *xkbtext);	/* malloc'd; the core keeps it */
 void core_focusout(void);
 void core_quit(void);
+void core_snarfed(void);
+void core_extsecret(void);
+void core_lit(void);		/* the backend turned the monitors on by itself */
 int core_locked(void);			/* then no key may end p9wm */
 
 /* core.c, called by loop.c */
