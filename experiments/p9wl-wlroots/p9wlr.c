@@ -17,7 +17,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <poll.h>
+#include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -34,7 +36,10 @@
 #include <wlr/render/drm_syncobj.h>
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_ext_workspace_v1.h>
+#include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
@@ -55,6 +60,9 @@
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/edges.h>
 #include <wlr/util/log.h>
+#include <wlr/xcursor.h>
+#include "linux-dmabuf-v1-protocol.h"
+#include "xdg-activation-v1-protocol.h"
 
 #define nelem(a) ((int)(sizeof(a)/sizeof(a)[0]))
 #define LISTEN(sig, l, f) ((l)->notify = (f), wl_signal_add((sig), (l)))
@@ -117,6 +125,9 @@ struct Surf {
 	int	mapped;		/* and shows it */
 	int	awake;		/* p9wm was told that it is watched: see tellawake */
 	int	cw, ch;		/* the size p9wm gave */
+	int	aw, ah;		/* the size it chose itself, as p9wm was told */
+	int	full, max;
+	uint32_t conf;		/* the last configure */
 	int	k;		/* toplevel: its window's scale */
 	int	lout;		/* its monitor's number; -1: the current one */
 	Out	*on;		/* the monitor it was told it is on */
@@ -129,12 +140,14 @@ struct Surf {
 	int	pid, pw, ph;
 	Part	*tree;		/* what p9wm shows of it */
 	int	ntree, tw, th;
-	struct wl_listener commit, destroy, unmap, title, full, topgone, popgone, laygone;
+	struct wl_listener commit, destroy, unmap, title, fulls, maxim, minim, move, resize, topgone, popgone, laygone;
 };
 
 static int sock, nextid = 1, nextdb = 1, gotouts, wantouts, drmfd = -1;
 static Out *outs[Maxout];
 static int nout, curout;
+static int desks;			/* workspaces; 0: the policy isn't a desktop's */
+static int desk;			/* the one shown, from 1 */
 static struct wl_display *dpy;
 static struct wl_event_loop *loop;
 static struct wl_event_source *frametimer;
@@ -155,7 +168,11 @@ static int ndown;
 static unsigned char pressed[768];	/* as kbd knows */
 static struct xkb_context *xkb;
 static char *basemap;			/* the keymap's text, before addkey */
-static struct { uint32_t format, pad; uint64_t mod; } *formats;
+static struct { uint32_t format, pad; uint64_t mod; } *formats;	/* what p9wm's GPU reads */
+static uint16_t *scans;			/* those the display can show itself */
+static int nformats, nscans;
+static dev_t gpudev;
+static struct wlr_linux_drm_syncobj_manager_v1 *syncobj;
 
 static uint32_t
 msec(void)
@@ -615,14 +632,36 @@ show(Surf *r, Surf *s)
 static void
 conftop(Surf *s)
 {
+	int v;
+
 	if(s->top == NULL || !s->top->base->initialized || s->cw == 0)
 		return;
 	wlr_xdg_toplevel_set_activated(s->top, s == kfocus);
-	if(wl_resource_get_version(s->top->resource) >= XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION)
-		wlr_xdg_toplevel_set_tiled(s->top, WLR_EDGE_TOP|WLR_EDGE_BOTTOM|WLR_EDGE_LEFT|WLR_EDGE_RIGHT);	/* fill it exactly */
-	else
-		wlr_xdg_toplevel_set_maximized(s->top, true);
-	wlr_xdg_toplevel_set_size(s->top, s->cw, s->ch);
+	v = wl_resource_get_version(s->top->resource);
+	wlr_xdg_toplevel_set_fullscreen(s->top, s->full);
+	wlr_xdg_toplevel_set_maximized(s->top, s->max || v < XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION);
+	wlr_xdg_toplevel_set_tiled(s->top, WLR_EDGE_TOP|WLR_EDGE_BOTTOM|WLR_EDGE_LEFT|WLR_EDGE_RIGHT);	/* fill it exactly */
+	/* on a desktop a new window has the size it likes: see ownsize */
+	v = desks && !s->mapped && !s->max && !s->full;
+	s->conf = wlr_xdg_toplevel_set_size(s->top, v ? 0 : s->cw, v ? 0 : s->ch);
+}
+
+/* On a desktop: the client knows what size we want, and yet has another. */
+static void
+ownsize(Surf *s)
+{
+	struct wlr_box g;
+	int w, h;
+
+	g = geomof(s);
+	w = g.width;
+	h = g.height;
+	if(!desks || s->top->base->current.configure_serial != s->conf
+	|| w == s->cw && h == s->ch || w == s->aw && h == s->ah)
+		return;
+	s->aw = w;
+	s->ah = h;
+	tell("ask %d 0 size %d %d", s->id, px(w, kof(s)), px(h, kof(s)));
 }
 
 #define L ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
@@ -1074,8 +1113,12 @@ rolecommit(Surf *s)
 			tellawake(s, NULL);
 			if(s->top->requested.fullscreen)
 				tell("full %d 1", s->id);
+			if(s->top->requested.maximized && desks)
+				tell("ask %d 0 max 1", s->id);
 		}
 		s->mapped = s->sent && s->s->mapped;
+		if(s->mapped)
+			ownsize(s);
 		return;
 	}
 	if(s->lay)
@@ -1213,12 +1256,35 @@ ontitle(struct wl_listener *l, void *data)
 static void
 onfull(struct wl_listener *l, void *data)
 {
-	Surf *s = OF(l, Surf, full);
+	Surf *s = OF(l, Surf, fulls);
 
 	(void)data;
 	if(s->sent)		/* the window's size and state come back with "full" and "size" */
 		tell("full %d %d", s->id, s->top->requested.fullscreen);
 }
+
+/* What only a desktop's policy does; the others hear nothing of it. */
+static void
+ask(Surf *s, const char *what)
+{
+	if(s->sent && desks)
+		tell("ask %d 0 %s", s->id, what);
+}
+
+/* A configure must follow; p9wm's, with the size, comes later if it agrees. */
+static void
+onmax(struct wl_listener *l, void *data)
+{
+	Surf *s = OF(l, Surf, maxim);
+
+	(void)data;
+	ask(s, s->top->requested.maximized ? "max 1" : "max 0");
+	conftop(s);
+}
+
+static void onmin(struct wl_listener *l, void *data) { (void)data; ask(OF(l, Surf, minim), "min 1"); }
+static void onmove(struct wl_listener *l, void *data) { (void)data; ask(OF(l, Surf, move), "move"); }
+static void onresize(struct wl_listener *l, void *data) { (void)data; ask(OF(l, Surf, resize), "resize"); }
 
 static void
 ontopgone(struct wl_listener *l, void *data)
@@ -1228,7 +1294,11 @@ ontopgone(struct wl_listener *l, void *data)
 	(void)data;
 	hide(s);
 	wl_list_remove(&s->title.link);
-	wl_list_remove(&s->full.link);
+	wl_list_remove(&s->fulls.link);
+	wl_list_remove(&s->maxim.link);
+	wl_list_remove(&s->minim.link);
+	wl_list_remove(&s->move.link);
+	wl_list_remove(&s->resize.link);
 	wl_list_remove(&s->topgone.link);
 	s->top = NULL;
 }
@@ -1242,7 +1312,11 @@ ontoplevel(struct wl_listener *l, void *data)
 	(void)l;
 	s->top = t;
 	LISTEN(&t->events.set_title, &s->title, ontitle);
-	LISTEN(&t->events.request_fullscreen, &s->full, onfull);
+	LISTEN(&t->events.request_fullscreen, &s->fulls, onfull);
+	LISTEN(&t->events.request_maximize, &s->maxim, onmax);
+	LISTEN(&t->events.request_minimize, &s->minim, onmin);
+	LISTEN(&t->events.request_move, &s->move, onmove);
+	LISTEN(&t->events.request_resize, &s->resize, onresize);
 	LISTEN(&t->events.destroy, &s->topgone, ontopgone);
 }
 
@@ -1297,14 +1371,147 @@ onlayer(struct wl_listener *l, void *data)
 	LISTEN(&y->events.destroy, &s->laygone, onlaygone);
 }
 
+/* ---- xdg-decoration: p9wm draws the borders, but no title bars: on a
+ * desktop, where those are wanted, programs draw them ---- */
+
+typedef struct Deco Deco;
+struct Deco {
+	struct wlr_xdg_toplevel_decoration_v1 *d;
+	struct wl_listener mode, gone;
+};
+
+static void
+ondecomode(struct wl_listener *l, void *data)
+{
+	Deco *d = OF(l, Deco, mode);
+
+	(void)data;
+	d->d->scheduled_mode = desks ? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE :
+		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+	if(d->d->toplevel->base->initialized)
+		wlr_xdg_surface_schedule_configure(d->d->toplevel->base);
+}
+
+static void
+ondecogone(struct wl_listener *l, void *data)
+{
+	Deco *d = OF(l, Deco, gone);
+
+	(void)data;
+	wl_list_remove(&d->mode.link);
+	wl_list_remove(&d->gone.link);
+	free(d);
+}
+
 static void
 ondeco(struct wl_listener *l, void *data)
 {
-	struct wlr_xdg_toplevel_decoration_v1 *d = data;
+	Deco *d;
 
 	(void)l;
-	d->scheduled_mode = WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+	d = xcalloc(sizeof *d);
+	d->d = data;
+	LISTEN(&d->d->events.request_mode, &d->mode, ondecomode);
+	LISTEN(&d->d->events.destroy, &d->gone, ondecogone);
+	ondecomode(&d->mode, NULL);
 }
+
+/* ---- xdg-activation: a program wants its window in front ----
+ * Not wlroots': it knows only tokens that itself gave, or was told of, and
+ * drops a request with another before we hear of it.
+ * Not whenever it likes, only if the user did something for it: the token is of
+ * the program that had the keyboard or was just clicked, or of p9wm ("token",
+ * for a click on a notification). After one of p9wm's the first who asks may,
+ * too: not all programs know that they got a token. The policy does it. */
+
+enum { Tokenlife = 10000, Clicklife = 5000, Grantlife = 3000 };	/* ms */
+
+static struct { char t[40]; uint32_t ms; } tokens[16];
+static int granted;		/* p9wm gave one, */
+static uint32_t grantms;	/* then */
+
+static void
+addtoken(const char *t)
+{
+	static int n;
+
+	if(strlen(t) >= sizeof tokens[n].t)
+		return;
+	strcpy(tokens[n].t, t);
+	tokens[n].ms = msec();
+	n = (n+1) % nelem(tokens);
+}
+
+static int
+usetoken(const char *t)
+{
+	int i;
+
+	for(i = 0; i < nelem(tokens); i++)
+		if(tokens[i].t[0] && strcmp(tokens[i].t, t) == 0){
+			tokens[i].t[0] = 0;
+			return msec() - tokens[i].ms < Tokenlife;
+		}
+	return 0;
+}
+
+static struct wl_client *clicked;	/* the last one a button went down in; only to compare */
+static uint32_t clickms;
+
+static void ac_destroy(struct wl_client *c, struct wl_resource *r) { (void)c; wl_resource_destroy(r); }
+static void ac_string(struct wl_client *c, struct wl_resource *r, const char *s) { (void)c; (void)r; (void)s; }
+static void ac_surface(struct wl_client *c, struct wl_resource *r, struct wl_resource *s) { (void)c; (void)r; (void)s; }
+static void ac_serial(struct wl_client *c, struct wl_resource *r, uint32_t n, struct wl_resource *s) { (void)c; (void)r; (void)n; (void)s; }
+static void
+ac_commit(struct wl_client *c, struct wl_resource *r)
+{
+	uint64_t n[2] = {0, 0};
+	char t[40];
+
+	getrandom(n, sizeof n, 0);
+	snprintf(t, sizeof t, "%016llx%016llx", (unsigned long long)n[0], (unsigned long long)n[1]);
+	if(kfocus && wl_resource_get_client(kfocus->s->resource) == c || clicked == c && msec() - clickms < Clicklife)
+		addtoken(t);
+	xdg_activation_token_v1_send_done(r, t);
+}
+static const struct xdg_activation_token_v1_interface token_impl = {
+	.set_serial = ac_serial, .set_app_id = ac_string, .set_surface = ac_surface, .commit = ac_commit, .destroy = ac_destroy,
+};
+static void
+ac_token(struct wl_client *c, struct wl_resource *r, uint32_t id)
+{
+	if((r = wl_resource_create(c, &xdg_activation_token_v1_interface, wl_resource_get_version(r), id)) == NULL)
+		wl_client_post_no_memory(c);
+	else
+		wl_resource_set_implementation(r, &token_impl, NULL, NULL);
+}
+static void
+ac_activate(struct wl_client *c, struct wl_resource *r, const char *t, struct wl_resource *sr)
+{
+	Surf *s = wlr_surface_from_resource(sr)->data;
+
+	(void)c; (void)r;
+	if(s == NULL || s->top == NULL || !s->sent)
+		return;
+	if(!usetoken(t) && !(granted && msec() - grantms < Grantlife))
+		return;
+	granted = 0;
+	tell("ask %d 0 activate", s->id);
+}
+static const struct xdg_activation_v1_interface activation_impl = { ac_destroy, ac_token, ac_activate };
+
+static void
+bindactivation(struct wl_client *c, void *data, uint32_t v, uint32_t id)
+{
+	struct wl_resource *r;
+
+	(void)data;
+	if((r = wl_resource_create(c, &xdg_activation_v1_interface, v, id)) == NULL)
+		wl_client_post_no_memory(c);
+	else
+		wl_resource_set_implementation(r, &activation_impl, NULL, NULL);
+}
+
 
 /* ---- input ---- */
 
@@ -1322,6 +1529,48 @@ onsetcursor(struct wl_listener *l, void *data)
 	if(cursor)
 		tellscale(cursor->data);
 	showcursor();
+}
+
+/* The program wants one of the usual shapes: the arrow is p9wm's, the others
+ * are the Xcursor theme's, as it is ($XCURSOR_THEME, $XCURSOR_SIZE). */
+static void
+onshape(struct wl_listener *l, void *data)
+{
+	static struct wlr_xcursor_theme *theme;
+	struct wlr_cursor_shape_manager_v1_request_set_shape_event *e = data;
+	struct wlr_surface *m = seat->pointer_state.focused_surface;
+	struct wlr_xcursor_image *i;
+	struct wlr_xcursor *c;
+	const char *s;
+	void *p;
+	int fd, size;
+
+	(void)l;
+	if(m == NULL || m->data == NULL || e->seat_client != seat->pointer_state.focused_client
+	|| e->device_type != WLR_CURSOR_SHAPE_MANAGER_V1_DEVICE_TYPE_POINTER)
+		return;
+	cursor = NULL;
+	c = NULL;
+	if(e->shape != WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT){
+		size = (s = getenv("XCURSOR_SIZE")) != NULL ? atoi(s) : 0;
+		size = clamp(px(size > 0 && size < 256 ? size : 24, kof(m->data)), 8, 64);
+		if(theme == NULL || theme->size != size){
+			if(theme)
+				wlr_xcursor_theme_destroy(theme);
+			theme = wlr_xcursor_theme_load(getenv("XCURSOR_THEME"), size);
+		}
+		if(theme)
+			c = wlr_xcursor_theme_get_cursor(theme, wlr_cursor_shape_v1_name(e->shape));
+	}
+	if(c == NULL || (i = c->images[0])->width > 64 || i->height > 64){
+		tell("cursor");
+		return;
+	}
+	fd = mkmem((size_t)4*i->width*i->height, &p);
+	memcpy(p, i->buffer, (size_t)4*i->width*i->height);
+	munmap(p, (size_t)4*i->width*i->height);
+	sendfds(&fd, 1, "cursor %d %d %d %d", i->width, i->height, i->hotspot_x, i->hotspot_y);
+	close(fd);
 }
 
 /* ---- the selection: text, shared with p9wm's snarf ----
@@ -1969,6 +2218,10 @@ onmouse(Surf *s, int mx, int my, int b, uint32_t ms)
 	/* straight, not by notify_: a menu's grab is p9wm's business */
 	wlr_seat_pointer_enter(seat, t, sx, sy);
 	checkcon();
+	if((b & ~buttons) & 7){
+		clicked = wl_resource_get_client(t->resource);
+		clickms = msec();
+	}
 	/* Not without need: for Xwayland a motion that no relative one goes with is
 	 * another device's, and SDL then takes how far for where. wlroots sees to it. */
 	if(con == NULL || con->c->type == WLR_POINTER_CONSTRAINT_V1_CONFINED)
@@ -2159,15 +2412,161 @@ again:
 	fprintf(stderr, "p9wl: no key types U+%04X\n", r);
 }
 
+/* ---- for desktops such as XFCE: a list of all windows for taskbars, and one
+ * of the workspaces for pagers, once p9wm's policy says that it is a desktop's
+ * ("desk"). Plan 9 windows are in them too. What a taskbar wants done goes to
+ * p9wm as "ask"; the policy decides. ---- */
+
+typedef struct Task Task;
+struct Task {
+	struct wl_list link;
+	int	id;			/* p9wm's window */
+	Out	*out;
+	struct wlr_foreign_toplevel_handle_v1 *h;
+	struct wl_listener max, min, act, full, close;
+};
+static struct wl_list tasks = { &tasks, &tasks };
+static struct wlr_foreign_toplevel_manager_v1 *taskmgr;
+static struct wlr_ext_workspace_manager_v1 *deskmgr;
+static struct wlr_ext_workspace_group_handle_v1 *group;	/* one, on all monitors */
+static struct wlr_ext_workspace_handle_v1 *spaces[32];
+
+static void
+taskmax(struct wl_listener *l, void *data)
+{ struct wlr_foreign_toplevel_handle_v1_maximized_event *e = data; tell("ask 0 %d max %d", OF(l, Task, max)->id, e->maximized); }
+static void
+taskmin(struct wl_listener *l, void *data)
+{ struct wlr_foreign_toplevel_handle_v1_minimized_event *e = data; tell("ask 0 %d min %d", OF(l, Task, min)->id, e->minimized); }
+static void
+taskfull(struct wl_listener *l, void *data)
+{ struct wlr_foreign_toplevel_handle_v1_fullscreen_event *e = data; tell("ask 0 %d full %d", OF(l, Task, full)->id, e->fullscreen); }
+static void
+taskact(struct wl_listener *l, void *data)
+{ (void)data; tell("ask 0 %d activate", OF(l, Task, act)->id); }
+static void
+taskclose(struct wl_listener *l, void *data)
+{ (void)data; tell("ask 0 %d close", OF(l, Task, close)->id); }
+
+static Task*
+taskof(int id)
+{
+	Task *t;
+
+	wl_list_for_each(t, &tasks, link)
+		if(t->id == id)
+			return t;
+	return NULL;
+}
+
+/* state has the bits of wlroots, which are the protocol's: maximized,
+ * minimized, activated, fullscreen. */
+static void
+settask(int id, unsigned state, Out *out, const char *title, const char *app)
+{
+	struct wlr_foreign_toplevel_handle_v1 *h;
+	Task *t;
+
+	if((t = taskof(id)) == NULL){
+		t = xcalloc(sizeof *t);
+		t->id = id;
+		t->h = wlr_foreign_toplevel_handle_v1_create(taskmgr);
+		LISTEN(&t->h->events.request_maximize, &t->max, taskmax);
+		LISTEN(&t->h->events.request_minimize, &t->min, taskmin);
+		LISTEN(&t->h->events.request_activate, &t->act, taskact);
+		LISTEN(&t->h->events.request_fullscreen, &t->full, taskfull);
+		LISTEN(&t->h->events.request_close, &t->close, taskclose);
+		wl_list_insert(tasks.prev, &t->link);
+	}
+	h = t->h;
+	if(t->out != out){
+		if(t->out)
+			wlr_foreign_toplevel_handle_v1_output_leave(h, t->out->o);
+		if(out)
+			wlr_foreign_toplevel_handle_v1_output_enter(h, out->o);
+		t->out = out;
+	}
+	if(h->title == NULL || strcmp(h->title, title) != 0)
+		wlr_foreign_toplevel_handle_v1_set_title(h, title);
+	if(h->app_id == NULL || strcmp(h->app_id, app) != 0)
+		wlr_foreign_toplevel_handle_v1_set_app_id(h, app);
+	if(h->state != state){
+		wlr_foreign_toplevel_handle_v1_set_maximized(h, state & WLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MAXIMIZED);
+		wlr_foreign_toplevel_handle_v1_set_minimized(h, state & WLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MINIMIZED);
+		wlr_foreign_toplevel_handle_v1_set_activated(h, state & WLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_ACTIVATED);
+		wlr_foreign_toplevel_handle_v1_set_fullscreen(h, state & WLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_FULLSCREEN);
+	}
+}
+
+static void
+deltask(Task *t)
+{
+	wl_list_remove(&t->max.link);
+	wl_list_remove(&t->min.link);
+	wl_list_remove(&t->act.link);
+	wl_list_remove(&t->full.link);
+	wl_list_remove(&t->close.link);
+	wlr_foreign_toplevel_handle_v1_destroy(t->h);
+	wl_list_remove(&t->link);
+	free(t);
+}
+
+static void
+ondeskask(struct wl_listener *l, void *data)
+{
+	struct wlr_ext_workspace_v1_commit_event *e = data;
+	struct wlr_ext_workspace_v1_request *r;
+
+	(void)l;
+	wl_list_for_each(r, e->requests, link)
+		if(r->type == WLR_EXT_WORKSPACE_V1_REQUEST_ACTIVATE && r->activate.workspace)
+			tell("ask 0 0 workspace %s", r->activate.workspace->id);
+}
+
+static void
+setdesk(int n, int now)
+{
+	static struct wl_listener want;
+	char name[16];
+	uint32_t at[2] = { 0, 0 };
+	int i;
+
+	if(desks == 0){
+		desks = n;	/* and so it stays: clients have their list */
+		taskmgr = wlr_foreign_toplevel_manager_v1_create(dpy);
+		deskmgr = wlr_ext_workspace_manager_v1_create(dpy, 1);
+		LISTEN(&deskmgr->events.commit, &want, ondeskask);
+		group = wlr_ext_workspace_group_handle_v1_create(deskmgr, 0);
+		for(i = 0; i < nout; i++)
+			if(outs[i]->o)
+				wlr_ext_workspace_group_handle_v1_output_enter(group, outs[i]->o);
+		for(i = 0; i < desks; i++){
+			snprintf(name, sizeof name, "%d", i+1);
+			spaces[i] = wlr_ext_workspace_handle_v1_create(deskmgr, name, EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_ACTIVATE);
+			wlr_ext_workspace_handle_v1_set_name(spaces[i], name);
+			at[0] = i;
+			wlr_ext_workspace_handle_v1_set_coordinates(spaces[i], at, 2);
+			wlr_ext_workspace_handle_v1_set_group(spaces[i], group);
+		}
+	}
+	if(now == desk)
+		return;
+	desk = now;
+	for(i = 0; i < desks; i++)
+		wlr_ext_workspace_handle_v1_set_active(spaces[i], i+1 == desk);
+}
+
 /* ---- outputs ---- */
 
 static void
 clearouts(void)
 {
 	Surf *s;
+	Task *t;
 
 	wl_list_for_each(s, &surfs, link)
 		s->on = NULL;
+	wl_list_for_each(t, &tasks, link)
+		t->out = NULL;		/* wlroots has told the others */
 	while(nout > 0){
 		wlr_output_destroy(outs[--nout]->o);
 		free(outs[nout]);
@@ -2229,6 +2628,8 @@ addout(char *name, int x, int y, int w, int h, int k)
 		o->o->scale = (float)o->k/One;	/* wl_output's is the next whole one */
 		o->o->refresh = 60000;
 		wlr_output_layout_add(layout, o->o, o->lx, o->ly);
+		if(group)
+			wlr_ext_workspace_group_handle_v1_output_enter(group, o->o);
 	}
 	wl_list_for_each(s, &surfs, link)
 		if(s->lay){
@@ -2248,35 +2649,85 @@ taken(struct wlr_dmabuf_attributes *a, void *data)
 	return true;		/* p9wm's import says; p9wl asks no more either */
 }
 
+/* What buffers to make. For a fullscreen window best those that the display
+ * can show itself: others may be faster to draw in, but need composing. */
+static struct wlr_linux_dmabuf_feedback_v1
+feedback(int full)
+{
+	struct wlr_linux_dmabuf_feedback_v1 f = { .main_device = gpudev };
+	struct wlr_linux_dmabuf_feedback_v1_tranche *t;
+	int i;
+
+	if(full && nscans > 0){
+		t = wlr_linux_dmabuf_feedback_add_tranche(&f);
+		t->target_device = gpudev;
+		t->flags = ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS_SCANOUT;
+		for(i = 0; i < nscans; i++)
+			if(scans[i] < nformats)
+				wlr_drm_format_set_add(&t->formats, formats[scans[i]].format, formats[scans[i]].mod);
+	}
+	t = wlr_linux_dmabuf_feedback_add_tranche(&f);
+	t->target_device = gpudev;
+	for(i = 0; i < nformats; i++)
+		wlr_drm_format_set_add(&t->formats, formats[i].format, formats[i].mod);
+	return f;
+}
+
+/* p9wm has a GPU: its table of n formats is in fd. */
 static void
 setformats(int n, unsigned maj, unsigned min, int fd)
 {
-	struct wlr_linux_dmabuf_feedback_v1 f = { .main_device = makedev(maj, min) };
-	struct wlr_linux_dmabuf_feedback_v1_tranche *t;
+	struct wlr_linux_dmabuf_feedback_v1 f;
 	uint64_t cap;
 	drmDevice *dev;
-	int i;
+	struct stat st;
+	void *p;
 
-	if(dmabuf || n <= 0)
+	if(dmabuf || n <= 0 || n > 65535 || fstat(fd, &st) < 0 || st.st_size < (off_t)(n*sizeof *formats))
 		return;
-	formats = mmap(NULL, n*sizeof *formats, PROT_READ, MAP_PRIVATE, fd, 0);
-	if(formats == MAP_FAILED)
+	p = mmap(NULL, n*sizeof *formats, PROT_READ, MAP_PRIVATE, fd, 0);
+	if(p == MAP_FAILED)
 		return;
-	t = wlr_linux_dmabuf_feedback_add_tranche(&f);
-	t->target_device = f.main_device;
-	for(i = 0; i < n; i++)
-		wlr_drm_format_set_add(&t->formats, formats[i].format, formats[i].mod);
+	formats = p;
+	nformats = n;
+	gpudev = makedev(maj, min);
+	f = feedback(0);
 	dmabuf = wlr_linux_dmabuf_v1_create(dpy, 4, &f);
 	wlr_linux_dmabuf_feedback_v1_finish(&f);
 	if(dmabuf == NULL)
 		return;
 	wlr_linux_dmabuf_v1_set_check_dmabuf_callback(dmabuf, taken, NULL);
-	if(drmGetDeviceFromDevId(makedev(maj, min), 0, &dev) == 0){
-		drmfd = open(dev->nodes[DRM_NODE_RENDER], O_RDWR|O_CLOEXEC);
+	if(drmfd < 0 && drmGetDeviceFromDevId(gpudev, 0, &dev) == 0){
+		if(dev->available_nodes & 1<<DRM_NODE_RENDER)
+			drmfd = open(dev->nodes[DRM_NODE_RENDER], O_RDWR|O_CLOEXEC);
 		drmFreeDevice(&dev);
 	}
 	if(drmfd >= 0 && drmGetCap(drmfd, DRM_CAP_SYNCOBJ_TIMELINE, &cap) == 0 && cap)
-		wlr_linux_drm_syncobj_manager_v1_create(dpy, 1, drmfd);
+		syncobj = wlr_linux_drm_syncobj_manager_v1_create(dpy, 1, drmfd);
+}
+
+static void
+setscans(int n, int fd)
+{
+	free(scans);
+	nscans = 0;
+	scans = xcalloc(n*sizeof *scans);
+	if(pread(fd, scans, n*sizeof *scans, 0) == (ssize_t)(n*sizeof *scans))
+		nscans = n;
+}
+
+static void
+setfull(Surf *s, int on)
+{
+	struct wlr_linux_dmabuf_feedback_v1 f;
+
+	if(s->full != on && dmabuf && nscans > 0){
+		f = feedback(on);
+		wlr_linux_dmabuf_v1_set_surface_feedback(dmabuf, s->s, &f);
+		wlr_linux_dmabuf_feedback_v1_finish(&f);
+	}
+	s->full = on;
+	conftop(s);	/* a size may follow, or not */
 }
 
 static Surf*
@@ -2291,6 +2742,43 @@ surfid(int id)
 }
 
 static void
+setmax(Surf *s, int on)
+{
+	if(s->max == on)
+		return;
+	s->max = on;
+	conftop(s);
+}
+
+static int
+deskrun(char *m)
+{
+	Surf *w;
+	Task *t;
+	int id, s, state, out, n;
+
+	n = 0;
+	if(sscanf(m, "desk %d %d", &s, &n) == 2 && s > 0 && s <= nelem(spaces))
+		setdesk(s, n);
+	else if(sscanf(m, "task %d %d %d %d %n", &id, &s, &state, &out, &n) == 4 && n > 0){
+		if(taskmgr == NULL)
+			return 1;
+		if(s && strncmp(m+n, "p9wl ", 5) == 0)	/* title() put it there */
+			n += 5;
+		w = s ? surfid(s) : NULL;
+		settask(id, state, out >= 0 && out < nout && outs[out]->o ? outs[out] : NULL, m+n,
+			s == 0 ? m+n : w && w->top && w->top->app_id ? w->top->app_id : "");
+		if(w && w->top)
+			setmax(w, (state & WLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MAXIMIZED) != 0);
+	}else if(sscanf(m, "untask %d", &id) == 1){
+		if((t = taskof(id)) != NULL)
+			deltask(t);
+	}else
+		return 0;
+	return 1;
+}
+
+static void
 run(char *m, int fd)
 {
 	char name[32];
@@ -2300,6 +2788,8 @@ run(char *m, int fd)
 	unsigned ms, min;
 	char *p;
 
+	if(deskrun(m))
+		return;
 	if(sscanf(m, "mouse %d %d %d %d %u", &id, &a, &b, &c, &ms) == 5)
 		onmouse(id ? surfid(id) : NULL, a, b, c, ms);
 	else if(sscanf(m, "scroll %d %d %d %d %u", &id, &a, &b, &c, &ms) == 5 && c >= 0 && c <= 2)
@@ -2323,6 +2813,7 @@ run(char *m, int fd)
 		if((s = surfid(id)) != NULL && s->top){
 			s->cw = unpx(a, c);
 			s->ch = unpx(b, c);
+			s->aw = s->ah = 0;
 			if(s->k != c || s->lout != d){
 				s->k = c;
 				s->lout = d;
@@ -2331,25 +2822,36 @@ run(char *m, int fd)
 			conftop(s);
 		}
 	}else if(sscanf(m, "full %d %d", &id, &a) == 2){
-		if((s = surfid(id)) != NULL && s->top && s->top->base->initialized){
-			wlr_xdg_toplevel_set_fullscreen(s->top, a);
-			conftop(s);	/* a size may follow, or not */
-		}
+		if((s = surfid(id)) != NULL && s->top)
+			setfull(s, a != 0);
 	}else if(sscanf(m, "close %d", &id) == 1){
 		if((s = surfid(id)) != NULL && s->top)
 			wlr_xdg_toplevel_send_close(s->top);
 	}else if(strcmp(m, "outside") == 0){
+	again:
 		wl_list_for_each(s, &surfs, link)
-			if(s->pop && s->pop->seat){
-				wlr_seat_pointer_end_grab(seat);
-				wlr_xdg_popup_destroy(s->pop);
-				break;
+			if(s->pop && s->pop->seat && s->mapped){
+				wlr_xdg_popup_destroy(s->pop);	/* those on it too: the list is another */
+				goto again;
 			}
 	}else if(sscanf(m, "rel %d", &id) == 1)
 		released(id, fd);
 	else if(sscanf(m, "dmabuf %d %u %u", &a, &ms, &min) == 3 && fd >= 0)
 		setformats(a, ms, min, fd);
-	else if(sscanf(m, "outs %d", &a) == 1){
+	else if(sscanf(m, "scan %d", &a) == 1 && fd >= 0 && a >= 0 && a <= 65535)
+		setscans(a, fd);
+	else if(strcmp(m, "nodmabuf") == 0){	/* kept: programs may have them */
+		if(dmabuf)
+			wl_global_remove(dmabuf->global);
+		if(syncobj)
+			wl_global_remove(syncobj->global);
+		dmabuf = NULL;
+		syncobj = NULL;
+	}else if(strncmp(m, "token ", 6) == 0){
+		addtoken(m+6);
+		granted = 1;
+		grantms = msec();
+	}else if(sscanf(m, "outs %d", &a) == 1){
 		clearouts();
 		gotouts = 1;
 		wantouts = a < Maxout ? a : Maxout;
@@ -2366,7 +2868,8 @@ run(char *m, int fd)
 			setkeymap(p);
 			munmap(p, st.st_size);
 		}
-	}
+	}else
+		fprintf(stderr, "p9wl: from p9wm: %.60s?\n", m);
 }
 
 static int
@@ -2399,27 +2902,109 @@ onp9wm(int fd, uint32_t mask, void *data)
 	}
 }
 
+/* ---- our socket ----
+ * wl_display_add_socket_auto's would do, but out of fds its accept fails
+ * for ever, with the socket still ready: 100% CPU. Ours waits. */
+
+static int lsock = -1;
+static struct wl_event_source *lsockev, *lsocktimer;
+
+static int
+oncall(int s, uint32_t mask, void *data)
+{
+	int fd;
+
+	(void)mask; (void)data;
+	fd = accept4(s, NULL, NULL, SOCK_CLOEXEC);
+	if(fd >= 0){
+		if(wl_client_create(dpy, fd) == NULL)
+			close(fd);
+	}else if(errno != EAGAIN && errno != EINTR && errno != ECONNABORTED){
+		fprintf(stderr, "p9wl: accept: %s\n", strerror(errno));
+		wl_event_source_fd_update(lsockev, 0);
+		wl_event_source_timer_update(lsocktimer, 1000);
+	}
+	return 0;
+}
+
+static int
+callagain(void *data)
+{
+	(void)data;
+	wl_event_source_fd_update(lsockev, WL_EVENT_READABLE);
+	return 0;
+}
+
+/* Listen on the first free wayland-N, locked as libwayland does. */
+static const char*
+listenauto(void)
+{
+	static char name[16];
+	struct sockaddr_un sa;
+	char lock[sizeof sa.sun_path + 8];
+	const char *dir;
+	int i, fd;
+
+	dir = getenv("XDG_RUNTIME_DIR");
+	if(dir == NULL || dir[0] != '/'){
+		errno = ENOENT;
+		return NULL;
+	}
+	for(i = 0; i <= 32; i++){
+		snprintf(name, sizeof name, "wayland-%d", i);
+		memset(&sa, 0, sizeof sa);
+		sa.sun_family = AF_UNIX;
+		if(snprintf(sa.sun_path, sizeof sa.sun_path, "%s/%s", dir, name) >= (int)sizeof sa.sun_path){
+			errno = ENAMETOOLONG;
+			return NULL;
+		}
+		snprintf(lock, sizeof lock, "%s.lock", sa.sun_path);
+		fd = open(lock, O_CREAT|O_CLOEXEC|O_RDWR, 0660);
+		if(fd < 0)
+			return NULL;
+		if(flock(fd, LOCK_EX|LOCK_NB) < 0){	/* another compositor's */
+			close(fd);
+			continue;
+		}
+		unlink(sa.sun_path);		/* left by a dead one */
+		lsock = socket(AF_UNIX, SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK, 0);
+		if(lsock < 0 || bind(lsock, (struct sockaddr*)&sa, sizeof sa) < 0 || listen(lsock, 128) < 0)
+			return NULL;
+		lsocktimer = wl_event_loop_add_timer(loop, callagain, NULL);
+		lsockev = wl_event_loop_add_fd(loop, lsock, WL_EVENT_READABLE, oncall, NULL);
+		return lsockev && lsocktimer ? name : NULL;	/* fd stays open: the lock */
+	}
+	errno = EADDRINUSE;
+	return NULL;
+}
+
 int
 main(int argc, char **argv)
 {
 	static const struct wlr_keyboard_impl kbdimpl = { "p9wm" };
 	static const uint32_t shmformats[] = { DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888 };
-	static struct wl_listener surface, toplevel, popup, layer, deco, setcursor, sel, selset, prim, startdrag, ptrfocus, inhibit, constraint, relative, mods;
+	static struct wl_listener surface, toplevel, popup, layer, deco, setcursor, sel, selset, prim, startdrag, ptrfocus, inhibit, constraint, relative, shape, mods;
 	struct wlr_compositor *comp;
 	struct wlr_xdg_shell *xdg;
 	struct sockaddr_un sa = { AF_UNIX };
 	const char *name;
 	int i;
 
+	if(argc == 2 && (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0)){
+		printf("usage: p9wl socket\n\n"
+			"Wayland programs in p9wm, which starts this for p9wm -wl. It connects to\n"
+			"p9wm at socket and prints the display's name, for WAYLAND_DISPLAY.\n");
+		return 0;
+	}
 	if(argc != 2 || strlen(argv[1]) >= sizeof sa.sun_path){
-		fprintf(stderr, "usage: p9wlr socket (p9wm starts it)\n");
+		fprintf(stderr, "usage: p9wl socket (p9wm starts it)\n");
 		return 2;
 	}
 	signal(SIGPIPE, SIG_IGN);
 	strcpy(sa.sun_path, argv[1]);
 	sock = socket(AF_UNIX, SOCK_SEQPACKET|SOCK_CLOEXEC, 0);
 	if(sock < 0 || connect(sock, (struct sockaddr*)&sa, sizeof sa) < 0){
-		fprintf(stderr, "p9wlr: %s: %s\n", argv[1], strerror(errno));
+		fprintf(stderr, "p9wl: %s: %s\n", argv[1], strerror(errno));
 		return 1;
 	}
 	wlr_log_init(WLR_ERROR, NULL);
@@ -2455,6 +3040,8 @@ main(int argc, char **argv)
 	LISTEN(&seat->events.request_set_primary_selection, &prim, onprimary);
 	LISTEN(&seat->events.request_start_drag, &startdrag, ondrag);
 	LISTEN(&seat->pointer_state.events.focus_change, &ptrfocus, onptrfocus);
+	LISTEN(&wlr_cursor_shape_manager_v1_create(dpy, 2)->events.request_set_shape, &shape, onshape);
+	wl_global_create(dpy, &xdg_activation_v1_interface, 1, NULL, bindactivation);
 	idle = wlr_idle_inhibit_v1_create(dpy);
 	LISTEN(&idle->events.new_inhibitor, &inhibit, oninhibit);
 	cons = wlr_pointer_constraints_v1_create(dpy);
@@ -2474,8 +3061,10 @@ main(int argc, char **argv)
 			onp9wm(sock, 0, NULL);
 	}
 	wl_event_loop_add_fd(loop, sock, WL_EVENT_READABLE, onp9wm, NULL);
-	if((name = wl_display_add_socket_auto(dpy)) == NULL)
+	if((name = listenauto()) == NULL){
+		fprintf(stderr, "p9wl: no Wayland socket: %s\n", strerror(errno));
 		return 1;
+	}
 	printf("%s\n", name);
 	fflush(stdout);
 	wl_display_run(dpy);
