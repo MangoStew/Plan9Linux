@@ -1,11 +1,11 @@
 /*
- * p9wlr: p9wl's work done with wlroots, to see how far that goes.
+ * p9wlr: p9wl's work done with wlroots.
  * It speaks p9wl's messages (gui/p9wm/wm/ext.c), so p9wm runs it as p9wl.
  *
  * wlroots has the protocols: surfaces, subsurfaces, buffers, xdg-shell, the
  * seat, explicit sync. It gets no renderer and no display: p9wm draws. Here
- * is only what goes between the two: a surface's tree becomes a "tree"
- * message, p9wm's input goes to the seat.
+ * is what goes between the two: a surface's tree becomes a "tree" message,
+ * p9wm's input goes to the seat, and where things go is as in p9wl.
  */
 #define _GNU_SOURCE
 #include <errno.h>

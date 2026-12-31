@@ -9,7 +9,7 @@ promised to stay. The rest of Plan9Linux doesn't need them.
 | =res/= | posts =/srv/res=: cores, load, memory, GPUs, disks, as files | step 26 too |
 | =vnet/= | runs any program with its network made by =/net=, which may be another machine's | TCP and names over IPv4 (=test/step36-vnet.sh=) |
 | =p9invite= | makes a Linux user for a guest, whose key opens a =p9desk= and nothing else | in a VM (=test/step34-view.sh guest guestbb=); no real guest yet |
-| =p9wl-wlroots/= | p9wl's work done with wlroots, a sketch | kitty and OpenGL programs run (doc/RESULTS.org, "p9wl on wlroots") |
+| =p9wl-wlroots/= | p9wl's work done with wlroots, all of it | headless: p9wl's steps but two checks (doc/RESULTS.org, "p9wl on wlroots"); =desktest.sh= compares the two |
 
 =rcpu-any= and =p9invite= are scripts: run them from here. The others, for example:
 

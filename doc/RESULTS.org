@@ -1594,28 +1594,54 @@ Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do w
   came in; the test is changed. Steps 16, 26 and 30 fail if =/mnt/term= can't be read (here: the disk at =/mnt= is gone);
   with another =/mnt= (=unshare -c -m --keep-caps=) all pass.
 
-** p9wl on wlroots: it can be done (2026-12-31; headless only, an experiment)
+** p9wl on wlroots: it can be done (2026-12-31; headless only, tty2 untried, an experiment)
 
-- =experiments/p9wl-wlroots=, on the branch =p9wl-wlroots=, does p9wl's main work with wlroots 0.20.2 and the same messages to p9wm, which doesn't notice.
-  1000 lines; p9wl has 5200, but does more.
+- =experiments/p9wl-wlroots=, on the branch =p9wl-wlroots=, does all of p9wl's work with wlroots 0.20.2 and the same messages to
+  p9wm, where nothing was changed. 3073 lines (2648 without comments); p9wl has 5404 (4643).
 - wlroots needs no display and no renderer: =wlr_compositor_create(dpy, 6, NULL)=. p9wm's formats go in as the dmabuf
   feedback, a buffer stays locked until p9wm's =rel=, and rel's fence goes to the client's release point. wlroots itself holds
   a commit back until its picture is drawn, as p9wl does by hand.
 - Guix's wlroots is 758 MB with all it needs. Built from source without backends, renderers and Xwayland it takes 5 s and is a
-  static library; the program is 0.5 MB and needs only libwayland-client more than p9wl. The build needs meson, ninja, hwdata,
-  and wayland 1.24, libdrm 2.4.129, xkbcommon 1.8 or later.
-- Tests with it in p9wl's place:
-  - step 11 (GPU, explicit sync): 49 of 50. "as the CPU scales it": one pixel differs by 4 of 255; why isn't known.
-  - step 25 (rude programs): 10 of 11. wlroots refuses a buffer with rows shorter than its width, and p9wl puts up with it.
-  - step 7: kitty runs, and is typed in. What fails needs what isn't written: layer-shell, the snarf, letters on no key.
-    Step 24 (19 of 49) needs scales, layer-shell and idle-inhibit.
-- Not written yet, but wlroots has the protocol: layer-shell, scales, primary selection, drag and drop, pointer lock,
-  idle-inhibit, activation, taskbars and workspaces (=desktop.c=). Ours in any case: where things go, pixels and scales, the snarf,
-  letters on no key. As a guess, 2000 to 2500 lines in all.
-- It would bring synchronized subsurfaces and popups moved again (both missing in p9wl), and makes cursor shapes, input
-  methods and tablets easier.
-- Against it: wlroots changes its interface with each release (0.19, 0.20), so its source must be pinned; and what p9wl learned
-  from real programs (Firefox, SDL, Xwayland) must be kept.
+  static library; the program is 0.75 MB (p9wl 0.3) and needs only libwayland-client more than p9wl. The build needs meson,
+  ninja, hwdata, and wayland 1.24, libdrm 2.4.129, xkbcommon 1.8 or later.
+- The steps with each in its place, on one machine:
+
+  | step | p9wl | on wlroots | |
+  |------+------+------------+---|
+  |    7 |   48 |         48 | |
+  |   10 |   33 |         33 | |
+  |   11 |   50 |   49 of 50 | "as the CPU scales it": one pixel by 4 of 255 |
+  |   17 |   19 |         19 | |
+  |   24 |   49 |         49 | |
+  |   25 |   11 |   10 of 11 | "rows shorter than the width": wlroots ends such a program |
+  |   31 |   77 |         77 | |
+  |   37 |   93 |         93 | doesn't use p9wl |
+  |   38 |   13 |         13 | |
+
+  Again with the address and undefined sanitizers in our part (not in wlroots): the same, and they say nothing. Steps 32 and 39 pass too.
+  Step 12 fails now and then with either, 2 runs of 3 with six at once: it waits a fixed 0.3 s.
+- The pixel: p9wl puts shared memory together itself, so p9wm gets one picture; here p9wm gets the parts, and its GPU and its
+  CPU round a scaled one differently.
+- What no step tests, =desktest.sh= does (taskbars, workspaces, a picture as the selection, a drag without a source, monitors that
+  change): it is p9wm itself, and compares what each program says to it. The same. icecat (at 1.5), foot, fuzzel, swaybg and mpv
+  look the same with both; mpv's Vulkan output aborts with both.
+- Where wlroots' own way didn't do:
+  - xdg-activation is p9wl's: wlroots drops a request with a token it doesn't know before we hear of it, so "the first that asks
+    after p9wm's token" can't be told.
+  - Focus and motion go to the client past wlroots' grabs (=wlr_seat_pointer_enter=, not =_notify_enter=), since p9wm decides; but
+    buttons by =_notify_button=, as its drags count them.
+  - A new selection of ours is set with the old serial: with a new one wlroots takes a program's next copy for a late one.
+  - =wlr_seat_pointer_send_axis= with 0 means "stopped". Half notches never reach a program that only counts whole ones; so we do that sum.
+  - It asserts, so that a mistake ends the program: configure before the first commit, listeners left when an object goes. As its display
+    can't be taken down with ours still there, we just exit.
+- wlroots is stricter: it ends programs that p9wl puts up with. Rows shorter than the width (step 25), a decoration destroyed after its
+  window (our own test did), and, by its source, untried: a size its buffer scale doesn't divide, titles that aren't UTF-8. p9wl's
+  comments say that older programs do the first of these two.
+- New: cursors by name (cursor-shape), popups moved again, synchronized subsurfaces, scrolling by parts of a notch, and a program's
+  selection in all its forms, not only text. Not the same: xdg-output's size is cut, not rounded up, so for some (1366 at 1.25) it is
+  one less than wp_fractional_scale's.
+- Missing: tty2; a real taskbar or pager; games that hold the pointer; days of use.
+- Against it: wlroots changes its interface with each release (0.19, 0.20), so its source must be pinned.
 
 ** p9session's D-Bus is godbus's (2026-12-31; headless only, tty2 untried)
 
