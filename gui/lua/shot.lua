@@ -45,9 +45,16 @@ local function take(t)
 	if not file then
 		local dir = pictures()
 		os.execute("mkdir -p " .. quoted(dir))
-		file = dir .. "/" .. os.date("%Y-%m-%d %H.%M.%S") .. ".png"
+		local name, n = dir .. "/" .. os.date("%Y-%m-%d %H.%M.%S"), 1
+		file = name .. ".png"
+		-- mkdir: of two at the same moment only one can make it
+		while n < 100 and os.execute(("p=%s; f=%s; mkdir $p 2>/dev/null && { [ ! -e $f ] || { rmdir $p; false; }; }"):format(quoted(file .. ".part"), quoted(file)):gsub("%$(%l)", '"$%1"')) ~= 0 do
+			n = n + 1
+			file = name .. "-" .. n .. ".png"
+		end
 	end
 	local w, h = wm.shot(file, t)
+	if not opt.file then os.remove(file .. ".part") end
 	if not w then
 		pcall(wm.write, "notify/send", "No screenshot\n" .. tostring(h))
 		io.stderr:write("p9ui :shot: ", tostring(h), "\n")
@@ -101,6 +108,7 @@ local ps, was = {}, window()
 local function done(t)
 	for _, p in ipairs(ps) do p.closed = nil p:close() end
 	if not t then quit() end
+	ps = {}
 	soon(t)
 end
 for _, m in ipairs(monitors()) do
@@ -151,4 +159,4 @@ for _, m in ipairs(monitors()) do
 	end
 	p.closed = quit
 end
-wm.on(function(l) if l == "tell shot quit" then done() end end)
+wm.on(function(l) if l == "tell shot quit" and #ps > 0 then done() end end)

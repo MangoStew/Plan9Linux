@@ -515,7 +515,9 @@ function U:rows(x, y, w, h, s, o)
 			click = function(_, _, mods) pick(i, mods) end,
 			double = o.open and function() o.open(i) end,
 			right = o.menu and function(px, py)
-				if not (o.many and s.marked and s.marked[i]) then pick(i) end
+				-- without o.pick, which may do what a click does
+				s.sel = i
+				if o.many and not (s.marked and s.marked[i]) then pick(i) end
 				o.menu(i, px, py)
 			end,
 			carry = o.carry and function()
@@ -796,6 +798,7 @@ function ui.popup(t)
 		output = t.output, reserve = t.reserve }
 	function p.goaway()
 		say("closed")
+		if p.closed then p.closed() end
 		quit()
 	end
 	app(p, { color = false, key = t.key, enter = t.enter, escape = p.goaway, draw = function(u)

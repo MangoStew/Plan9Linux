@@ -79,12 +79,15 @@ end
 -- pictures: files of our own, which go when we do
 local dir = os.tmpname()
 os.remove(dir)
-os.execute("mkdir -m 700 " .. dir)
-local function clear() os.execute("rm -rf " .. dir) end
+local function quoted(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
+if os.execute("mkdir -m 700 " .. quoted(dir)) ~= 0 then dir = nil end	-- then without them
+local function clear()
+	if dir then os.execute("rm -rf " .. quoted(dir)) end
+	dir = nil
+end
 
 local p
 local function go(w)
-	clear()
 	if w then pcall(wm.write, "ctl", "do focus " .. w.id) end
 	p.goaway()
 end
@@ -139,11 +142,10 @@ wm.on(function(l)
 		for i, w in ipairs(shown) do if w.id == id then sel = i end end
 		return p:redraw()
 	end
-	if l == "tell switch quit" then clear() end
 	id = tonumber(l:match("^close (%d+)$") or "")
 	if id then
 		for i, w in ipairs(wins) do if w.id == id then table.remove(wins, i) break end end
-		if #wins == 0 then clear() p.goaway() end
+		if #wins == 0 then return p.goaway() end
 		search()
 		p:redraw()
 	end
@@ -152,7 +154,7 @@ end)
 -- one picture at a time, so that keys are heard in between
 local function picture(i)
 	local w = wins[i]
-	if not w then return end
+	if not w or not dir then return end
 	local file = dir .. "/" .. w.id .. ".png"
 	local x, y = wm.shot(file, { window = w.id, most = math.floor(tw * o.scale) })
 	if x and x > 0 then

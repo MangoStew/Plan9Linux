@@ -35,6 +35,7 @@ local names = { { "accent", "Where you are" }, { "bg", "Background" }, { "raised
 local given = { accent = "336b78", bg = "1b1916", raised = "292520", border = "3d372f", fg = "e8e4d0", dim = "948a7b", urgent = "d9705f" }
 local accents = { "336b78", "5891d5", "6a5acd", "a05a8c", "c0504d", "c77b30", "8a8a3a", "4f8f5b", "5f6b73" }
 local colours, entries = {}, {}
+local win
 local function loadcolours()
 	local s = read("settings/colors")
 	for _, n in ipairs(names) do
@@ -70,7 +71,7 @@ local function drawlook(u, y)
 	end
 	y = y + 4 * 36 + 4
 	u:button(20, y, 150, 28, "As they were", function()
-		if try(wm.write, "settings/colors", "reset") then after(300, function() loadcolours() end) end
+		if try(wm.write, "settings/colors", "reset") then after(300, function() loadcolours() win:redraw() end) end
 	end)
 end
 
@@ -178,7 +179,7 @@ end
 local function setinput(k, v)
 	if type(v) == "boolean" then v = v and 1 or 0 end
 	if try(wm.write, "input", k .. " " .. v) then
-		input[k] = v
+		input[k] = tonumber(v)
 		local t, f = {}, io.open(conf .. "settings/input")
 		if f then
 			local s = f:read("*a") or ""
@@ -265,7 +266,7 @@ for i, n in ipairs(tabs) do if arg[1] and n:lower() == arg[1]:lower() then now =
 loadcolours()
 loadinput()
 loadpower()
-local w = ui.window{ title = "Settings", size = { 560, 420 },
+win = ui.window{ title = "Settings", size = { 560, 420 },
 	draw = function(u)
 		local y = u:tabs(0, 6, u.w, tabs, now, function(i) now, problem = i, nil end)
 		pages[now](u, y + 18)
@@ -275,4 +276,4 @@ local w = ui.window{ title = "Settings", size = { 560, 420 },
 		if k == "ctrl-tab" or k == "ctrl-pagedown" then now = now % #tabs + 1 return true end
 	end,
 	escape = function() quit() end }
-wm.on(function(l) if l:match("^output ") then w:redraw() end end)
+wm.on(function(l) if l:match("^output ") then win:redraw() end end)

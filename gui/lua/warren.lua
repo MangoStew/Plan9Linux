@@ -326,7 +326,7 @@ end
 local function quoted(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
 
 -- Those of before a reload go; the new ones ask for what to show (commands).
-local haswall
+local haswall, choosewall
 local function startwall()
 	wm.tell("wallpaper quit")
 	haswall = warren.wallpaper and true or false
@@ -655,7 +655,10 @@ function warren.calendar() warren.popup("calendar", atbar("top")) end
 function warren.clipboard() warren.popup("clip") end
 function warren.settings(tab) wm.spawn("p9ui :settings " .. (tab and quoted(tab) .. " " or "") .. theme()) end
 -- screen, window, or nil: it asks
-function warren.shot(what) wm.spawn("p9ui :shot " .. (what and quoted(what) .. " " or "") .. theme()) end
+function warren.shot(what)
+	wm.tell("shot quit")	-- one that still asks which part
+	wm.spawn("p9ui :shot " .. (what and quoted(what) .. " " or "") .. theme())
+end
 -- toggle, play, pause, stop, next, previous
 function warren.media(what) wm.spawn("p9msg -w media/ctl " .. quoted(what or "toggle")) end
 
@@ -706,6 +709,7 @@ end
 -- All of them, small: p9ui :switch.
 function warren.overview()
 	local ids = byuse()
+	popup("switch").held = false
 	if #ids > 0 then warren.popup("switch", "-output " .. quoted(selmon) .. " " .. table.concat(ids, " ")) end
 end
 
@@ -720,6 +724,7 @@ function warren.switch(d)
 		wm.after(120, function()	-- who only taps it needn't see them
 			if tabbing ~= t then return end
 			if popup("switch").open then closepopup("switch") end
+			popup("switch").held = true
 			warren.popup("switch", "-hold " .. t.ids[t.at] .. " -output " .. quoted(selmon) .. " " .. table.concat(t.ids, " "))
 		end)
 	end
@@ -734,6 +739,7 @@ local function switched(id)
 	if id then warren.show(id) end
 end
 wm.on("released", function() if tabbing then switched(tabbing.ids[tabbing.at]) end end)
+wm.on("locked", function(on) if on == 1 then switched() end end)	-- nobody hears alt go up then
 
 -- volume or brightness, up or down; volume or mic, mute. warren.osd does it, and
 -- shows it.
@@ -774,17 +780,17 @@ local commands = {
 		if not name then return end
 		local s = popup(name)
 		if what == "open" then
-			if s.wanted == false then return closepopup(name) end	-- it was called off before it came
+			-- it was called off before it came, or alt is up already
+			if s.wanted == false or name == "switch" and s.held and not tabbing then return closepopup(name) end
 			s.open = true
 			if name == "switch" and tabbing then wm.tell("switch at " .. tabbing.ids[tabbing.at]) end
 		else
 			s.open, s.wanted, s.gone = false, nil, wm.msec()
 		end
 	end,
-	wallpaper = function(f)
-		if f then warren.wallpaper = f end
-		if not warren.wallpaper then return end
-		if haswall then wm.tell("wallpaper " .. warren.wallpaper) else startwall() end
+	wallpaper = function(f)	-- none: as it is without what was chosen before
+		if f then warren.wallpaper = f else choosewall() end
+		if haswall and warren.wallpaper then wm.tell("wallpaper " .. warren.wallpaper) else startwall() end
 	end,
 	monitor = function(name)
 		if out(name) and name ~= selmon then selmon, sel = name, nil; warren.arrange() end
@@ -1084,11 +1090,13 @@ local function colours()
 	for k, v in pairs(mine) do warren.colors[k] = set[k] or v end
 end
 
-local function wallpaper()
-	if not warren.wallpaper then return end
-	local own = warren.wallpaper ~= ":pines" and warren.wallpaper
+local ownwall	-- init.lua's
+function choosewall()
+	if ownwall == nil then ownwall = warren.wallpaper or false end
+	if not ownwall then warren.wallpaper = false return end
+	local own = ownwall ~= ":pines" and ownwall
 	warren.wallpaper = exists(readfile("/p9wm/settings/wallpaper"):match("[^\n]+"))
-		or own or exists(conf .. "/theme/wallpaper") or warren.wallpaper
+		or own or exists(conf .. "/theme/wallpaper") or ownwall
 end
 
 -- What p9ui :settings keeps of the monitors and the mouse; it goes before init.lua.
@@ -1104,8 +1112,10 @@ local function devices()
 		local ok, err = wm.scale(scale)
 		if not ok then wm.log("settings/scale: " .. tostring(err)) end
 	end
+	for kind, set in pairs(input) do	-- one by one: a bad one is refused with all that came with it
+		for k, v in pairs(set) do wm.input{ [kind] = { [k] = v } } end
+	end
 	if next(places) then wm.arrange(places) end
-	if next(input) then wm.input(input) end
 end
 
 function commands.settings()	-- p9session, after it wrote the file
@@ -1118,9 +1128,11 @@ function warren.start()
 	if started then return end
 	started = true
 	colours()
-	wallpaper()
+	choosewall()
 	look()
-	devices()
+	-- a file that nobody can read must not leave us without a window manager
+	local ok, err = pcall(devices)
+	if not ok then wm.log("settings: " .. tostring(err)) end
 	outs = wm.outputs()
 	selmon = outs[1].name
 	local old = wm.req("status") or ""
@@ -1131,9 +1143,11 @@ function warren.start()
 		if w.current then select(w.id) end
 	end
 	local was = {}
-	for id, ws, float in old:gmatch('"(%d+) (%d)( ?%a*)"') do
+	local seen = {}
+	for id, ws, float in (old:match('"where":(%b[])') or ""):gmatch('"(%d+) (%d)( ?%a*)"') do	-- not in a title
 		id = tonumber(id)
-		if win[id] then
+		if win[id] and not seen[id] then
+			seen[id] = true
 			win[id].ws, win[id].float = tonumber(ws), float ~= ""
 			if ws == "0" then scratch = id end
 			was[#was+1] = id

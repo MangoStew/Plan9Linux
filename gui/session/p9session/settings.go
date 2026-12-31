@@ -14,7 +14,8 @@ package main
 //
 // What was written is kept in ~/.config/p9wm/settings; the rest comes from
 // the theme: ~/.config/theme/{current.sh,wallpaper}. The window manager is told of new colours by "do settings
-// KEY=RRGGBB ...", all of them, and of a wallpaper by "do wallpaper FILE".
+// KEY=RRGGBB ...", all of them, and of a wallpaper by "do wallpaper FILE", or
+// "do wallpaper" after a reset.
 
 import (
 	"bufio"
@@ -207,10 +208,9 @@ func (s *settings) putWallpaper(m string) error {
 	if err := keep(filepath.Join(s.dir, "wallpaper"), m); err != nil {
 		return err
 	}
-	if f := strings.TrimSpace(s.wall()); f != "" {
-		if err := s.wm.Ctl("do wallpaper " + f); err != nil {
-			log.Printf("p9wm: %v", err)
-		}
+	// without a name it looks itself: it may have one of its own
+	if err := s.wm.Ctl(strings.TrimSpace("do wallpaper " + m)); err != nil {
+		log.Printf("p9wm: %v", err)
 	}
 	s.events.Send("wallpaper")
 	return nil

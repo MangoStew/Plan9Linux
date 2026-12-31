@@ -31,6 +31,7 @@ gone() { waitfor "! drawn '$1'" || { echo "$1 is still there"; return 1; }; }
 cur() { waitfor "[ \"\$(p9msg -r ctl | awk '{ print \$5 }')\" = $1 ]" || { c -r ctl; return 1; }; }
 png() { od -An -tu1 -j16 -N8 "$1" | awk '{ print $3 * 256 + $4, $7 * 256 + $8 }'; }
 
+printf '#!/bin/sh\nread -r p; [ "$p" = pw ]\n' >$T/auth; chmod +x $T/auth
 cat >"$T/init.lua" <<'X'
 warren = require "warren"
 warren.wallpaper, warren.lock = false, false
@@ -38,14 +39,17 @@ warren.keys() warren.start()
 X
 printf 'mouse natural 1\n' >$T/cfg/p9wm/settings/input
 printf 'screen 1.25\n' >$T/cfg/p9wm/settings/scale
+printf 'screen 99999999999999999999 0\n' >$T/cfg/p9wm/settings/arrange	# nobody can read that
+export TMPDIR="$T/a b"; mkdir -p "$T/a b" $T/a; echo mine >$T/a/file
 echo "<busconfig><type>session</type><listen>$DBUS_SESSION_BUS_ADDRESS</listen><auth>EXTERNAL</auth><policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>" >"$T/bus.conf"
 dbus-daemon --config-file="$T/bus.conf" --nofork 2>"$T/bus.log" & PIDS="$PIDS $!"
-p9wm -b headless -gpu off -size 1200x800 -wl -init "$T/init.lua" -term 'sleep 600' 2>"$T/log" & P=$!
+p9wm -b headless -gpu off -size 1200x800 -wl -auth $T/auth -init "$T/init.lua" -term 'sleep 600' 2>"$T/log" & P=$!
 waitfor 'p9msg -r clip/list && p9msg -r notify/state && p9msg -r media/state' || { cat $T/log; exit 1; }
 c -f event >$T/ev & PIDS="$PIDS $!"
 P9_FAKE_PLAYER=1 "$T/player" -test.run TestBePlayer >$T/heard 2>&1 & PIDS="$PIDS $!"
 
 check "what :settings kept holds from the start" t "has input 'mouse natural 1' && has scale 'screen 1.25'"
+check "nonsense there: a window manager all the same" t "waitfor 'grep -q \"settings: \" $T/log' && has status workspace"
 c -w scale "screen 1"
 cat >$T/w.lua <<'X'
 local w = window{ title = arg[1], size = { 300, 200 }, color = arg[2] }
@@ -65,10 +69,13 @@ check "without the picture, if it is short" t "sleep 0.4; ! drawn ' green'"
 check "held: the windows are shown" t "c rune 9 4 && there '\"green\"' && there '\"red\"' && cur $blue"
 check "small pictures of them" waitfor "p9msg -r ui/\$(drawn '\"green\"')/draw | grep -c '^image' | grep -qx 3"
 check "again: the next, and it goes" t "c rune 9 4 && c modup && cur $red && gone '\"green\"'"
+check "locked while alt is held: it is over" t "c rune 9 4 && there '\"green\"' && c lock && c key pw && c rune 10 && waitfor '[ \$(c -r locked) = 0 ]' && gone '\"green\"'"
 check "back, with shift" t "c rune 9 5 && c modup && cur $green"
 c rune 0x6F 8	# super-o
 check "all windows, by a key" there 'type a name'
 check "letters look for one" t "c key bl && there '\"bl\"' && ! drawn '\"red\"' && c rune 10 && cur $blue && gone 'type a name'"
+
+check "their pictures are gone, and nothing else" t "waitfor '[ -z \"\$(ls \"$T/a b\")\" ]' && [ \$(cat $T/a/file) = mine ]"
 
 c -w notify/send "$(printf 'Hello\nthere')"
 check "the bell counts" there ' "1" '
@@ -82,6 +89,13 @@ check "do not disturb, by the bell's button 3" t "c do quiet && has notify/state
 
 c -w snarf 'copied one'; waitfor "p9msg -r clip/list | grep -q one"; c -w snarf 'copied two'
 check "what was copied" t "has clip/list 'copied two' && has clip/list 'copied one'"
+c rune 0x76 8; there '"copied one"'
+CL=$(drawn '"copied one"'); set -- $($W read ui/$CL/draw | awk '/^click/ { print $2 + $4/2, $3 + $5/2 }' | tail -n 1)
+# the panel is in the middle of 1200 800, 520 by 410
+x=$(awk "BEGIN { print int(340 + $1) }") y=$(awk "BEGIN { print int(195 + $2) }")
+c mouse $x $y 0; c mouse $x $y 4; c mouse $x $y 0
+check "button 3: a menu" there '"Forget all"'
+c rune 27; c rune 27; gone 'Copied before'
 check "is in a list, and return has it again" t "c rune 0x76 8 && there '\"copied one\"' && c key one && gone '\"copied two\"' && c rune 10 && has snarf 'copied one' && gone 'Copied before'"
 
 check "the song in the bar" there '"A <song>"'
@@ -93,10 +107,14 @@ c rune 27; gone '"One, Two"'
 p9ui :shot screen -quiet -file $T/all.png
 check "a picture of the screen" t "[ \"\$(png $T/all.png)\" = '1200 800' ]"
 c -w win/$blue/ctl 'resize 100 100 408 308'
+check "two at the same moment: two files" t "p9ui :shot screen -quiet & p9ui :shot screen -quiet & sleep 0.1; waitfor '[ \$(ls $T/home/Pictures/Screenshots/*.png | wc -l) = 2 ]' && ! ls $T/home/Pictures/Screenshots | grep part && rm $T/home/Pictures/Screenshots/*.png"
 p9ui :shot window -quiet -file $T/win.png
 check "of the window" t "[ \"\$(png $T/win.png)\" = '308 208' ]"
 c rune 0xF010	# print
-there 'Mark a part'
+there 'Mark a part'; sleep 0.3
+c rune 0xF010	# again: the first goes
+overlays() { for i in $($W ls ui | tr ' ' '\n' | grep '^[0-9]'); do p9msg -r ui/$i/draw | grep -F 'Mark a part'; done 2>/dev/null | wc -l; }
+check "print twice: one that asks" t "sleep 0.7; [ \$(overlays) = 1 ]"
 c mouse 150 150 0; c mouse 150 150 1; c mouse 200 180 1; c mouse 250 230 1; c mouse 250 230 0
 check "of a part, by the key and the mouse" t "waitfor 'ls $T/home/Pictures/Screenshots/*.png' && [ \"\$(png $T/home/Pictures/Screenshots/*.png)\" = '100 80' ] && has notify/log Screenshot"
 
@@ -111,6 +129,11 @@ clickon() { # the place that is called $2, in the picture that says $1
 }
 clickon '"Colours"' k7
 check "another colour, kept, and the bar has it" t "has settings/colors accent=5891d5 && waitfor 'grep -q 5891d5 $T/cfg/p9wm/settings/colors' && waitfor 'grep -q P5891d5 $T/ev'"
+c -w settings/colors reset; sleep 0.1
+clickon '"Colours"' k4
+check "the mouse's page" there '"Speed of the pointer"'
+clickon '"Speed of the pointer"' k8	# the first slider
+check "a speed is a number" t "sleep 0.3; there '\"Speed of the pointer\"' && ! c -r ui/\$(drawn '\"Speed of the pointer\"')/draw | grep -q string="
 clickon '"Colours"' k3
 check "the monitors" there '"Size of things"'
 clickon '"Colours"' k7; clickon '"Colours"' k8
@@ -118,6 +141,9 @@ check "things larger, and kept" t "waitfor 'grep -q \"^screen \" $T/cfg/p9wm/set
 c reload
 check "a reload has it still" t "has scale \"\$(cat $T/cfg/p9wm/settings/scale)\""
 
+c -w win/$blue/label "$red 0"; c -w win/$blue/ctl current; cur $blue
+c reload; sleep 0.5; c -w win/$red/ctl delete; sleep 0.3
+check "a title like our own notes: a reload goes well" t "c do view 1 && has status '\"workspace\":1' && c do view 2 && has status '\"workspace\":2'"
 check "the core's screen off and on" t "c screen off && said 'screen off' && c screen on && said 'screen on'"
 check "touched: once, at the next input" t "c touch && c mouse 5 5 0 && said touched"
 check "no script had an error" t "! grep -i 'exit status\|: on \|timer:\|stack' $T/log"
