@@ -34,6 +34,8 @@
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
 #include <wlr/types/wlr_output.h>
@@ -52,7 +54,21 @@
 #define LISTEN(sig, l, f) ((l)->notify = (f), wl_signal_add((sig), (l)))
 #define OF(l, type, field) ((type*)((char*)(l) - offsetof(type, field)))
 
-enum { Maxmsg = 65536 + 64, Maxpart = 256 };
+enum { Maxmsg = 65536 + 64, Maxpart = 256, Maxout = 8 };
+enum { One = 120 };	/* a scale of 1, as wp_fractional_scale counts */
+
+typedef struct Box Box;
+struct Box { int x0, y0, x1, y1; };
+
+typedef struct Out Out;
+struct Out {
+	char	name[32];
+	int	x, y, w, h;	/* in pixels */
+	int	k;		/* how large things are on it: One is 1 */
+	int	lx, ly, lw, lh;	/* as programs see it: smaller by that */
+	Box	use;		/* what bars leave for windows */
+	struct wlr_output *o;
+};
 
 /* A client's dmabuf that p9wm knows; as long as wlroots has it. */
 typedef struct Dbuf Dbuf;
@@ -76,22 +92,42 @@ typedef struct {
 	Dbuf	*d;
 } Part;
 
-typedef struct {
+/* What a program says of a layer surface: compared, to see changes. */
+typedef struct Layer Layer;
+struct Layer {
+	int	w, h, zone, t, r, b, l, kbd, under;	/* under: below the windows */
+	uint32_t anchor, edge;
+};
+
+typedef struct Surf Surf;
+struct Surf {
 	struct wl_list link;
 	struct wlr_surface *s;
 	struct wlr_xdg_toplevel *top;
 	struct wlr_xdg_popup *pop;
+	struct wlr_layer_surface_v1 *lay;
 	int	id;
+	int	sent;		/* p9wm knows this window, or overlay */
+	int	mapped;		/* and shows it */
 	int	cw, ch;		/* the size p9wm gave */
+	int	k;		/* toplevel: its window's scale */
+	int	lout;		/* its monitor's number; -1: the current one */
+	Out	*on;		/* the monitor it was told it is on */
+	int	ox, oy, ow, oh;	/* popup and layer: where p9wm was told it is */
+	Layer	l;
+	int	configured, reconf;
+	char	*takes;		/* where p9wm was told it takes the mouse; NULL: everywhere */
 	Dbuf	*db;		/* what it shows: a dmabuf, or */
 	uint32_t *pix;		/* our copy, shared with p9wm */
 	int	pid, pw, ph;
 	Part	*tree;		/* what p9wm shows of it */
 	int	ntree, tw, th;
-	struct wl_listener commit, destroy, unmap, title, full, topgone, popgone;
-} Surf;
+	struct wl_listener commit, destroy, unmap, title, full, topgone, popgone, laygone;
+};
 
-static int sock, nextid = 1, nextdb = 1, gotouts, drmfd = -1;
+static int sock, nextid = 1, nextdb = 1, gotouts, wantouts, drmfd = -1;
+static Out *outs[Maxout];
+static int nout, curout;
 static struct wl_display *dpy;
 static struct wl_event_loop *loop;
 static struct wl_event_source *frametimer;
@@ -159,7 +195,7 @@ mkmem(size_t len, void **p)
 {
 	int fd;
 
-	fd = memfd_create("p9wlr", MFD_CLOEXEC|MFD_ALLOW_SEALING);
+	fd = memfd_create("p9wl", MFD_CLOEXEC|MFD_ALLOW_SEALING);
 	if(fd < 0 || ftruncate(fd, len) < 0 || fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK) < 0
 	|| (*p = mmap(NULL, len, PROT_READ|PROT_WRITE, MAP_SHARED, fd, 0)) == MAP_FAILED)
 		abort();
@@ -182,7 +218,7 @@ dbgone(struct wlr_addon *a)
 		close(d->fence);
 	free(d);
 }
-static const struct wlr_addon_interface dbaddon = { "p9wlr", dbgone };
+static const struct wlr_addon_interface dbaddon = { "p9wl", dbgone };
 
 static Dbuf*
 dbof(struct wlr_buffer *b, struct wlr_dmabuf_attributes *a)
@@ -342,22 +378,113 @@ settree(Surf *r, Part *p, int n)
 	free(old);
 }
 
-struct walk { Part p[Maxpart]; int n, ox, oy; };
-
 static void
-part(struct wlr_surface *ws, int x, int y, void *arg)
+freetree(Surf *s)
 {
-	struct walk *w = arg;
-	struct wlr_fbox b;
-	Surf *s = ws->data;
-	int id;
+	settree(s, NULL, 0);
+	s->tw = s->th = 0;
+}
 
-	id = s->db ? s->db->id : s->pix ? s->pid : 0;
-	if(id == 0 || w->n == Maxpart)
-		return;
-	wlr_surface_get_buffer_source_box(ws, &b);
-	w->p[w->n++] = (Part){ id, { x - w->ox, y - w->oy, ws->current.width, ws->current.height,
-		b.x*256, b.y*256, b.width*256, b.height*256 }, s->db };
+/* a + b without overflow, for sizes and offsets clients send */
+static int
+clampadd(int a, int b)
+{
+	long long s;
+
+	s = (long long)a + b;
+	return s > 1<<20 ? 1<<20 : s < -(1<<20) ? -(1<<20) : (int)s;
+}
+
+/* A program's number v in pixels, at scale k. */
+static int
+px(int v, int k)
+{
+	return (int)floor(((double)v*k + One/2)/One);
+}
+
+/* The least size that fills n pixels: at most a few pixels of it are cut off. */
+static int
+unpx(int n, int k)
+{
+	int v;
+
+	if(k == One)
+		return n;
+	for(v = n*One/k - 1; px(v, k) < n; v++)
+		;
+	return v;
+}
+
+/* A box of size w h that a program gave, in pixels: its size doesn't depend
+ * on where it is. */
+static Box
+pxbox(int x, int y, int w, int h, int k)
+{
+	Box b;
+
+	b.x0 = px(x, k);
+	b.y0 = px(y, k);
+	b.x1 = b.x0 + px(w, k);
+	b.y1 = b.y0 + px(h, k);
+	return b;
+}
+
+static Surf*
+rootof(struct wlr_surface *s)
+{
+	return wlr_surface_get_root_surface(s)->data;
+}
+
+/* What s is a popup of, in the end. */
+static Surf*
+ownerof(Surf *s)
+{
+	Surf *p;
+	int i;
+
+	s = rootof(s->s);
+	for(i = 0; i < 100 && s && s->pop && s->pop->parent && (p = rootof(s->pop->parent)) != NULL; i++)
+		s = p;
+	return s;
+}
+
+static Out*
+outofsurf(Surf *s)
+{
+	int i;
+
+	s = ownerof(s);
+	i = s && s->lout >= 0 ? s->lout : curout;
+	return i >= 0 && i < nout ? outs[i] : nout > 0 ? outs[0] : NULL;
+}
+
+/* The scale of what is drawn with s. */
+static int
+kof(Surf *s)
+{
+	struct wlr_surface *m = seat->pointer_state.focused_surface;
+	Out *o;
+
+	s = ownerof(s);
+	if(s && s->top && s->k)
+		return s->k;
+	if(s && s->s == cursor && m && m != cursor && m->data)
+		return kof(m->data);
+	o = s ? outofsurf(s) : NULL;
+	return o ? o->k : One;
+}
+
+/* s's origin inside its root surface */
+static void
+origin(struct wlr_surface *s, int *x, int *y)
+{
+	struct wlr_subsurface *sub;
+
+	*x = *y = 0;
+	for(; (sub = wlr_subsurface_try_from_wlr_surface(s)) != NULL && sub->parent; s = sub->parent){
+		*x = clampadd(*x, sub->current.x);
+		*y = clampadd(*y, sub->current.y);
+	}
 }
 
 static struct wlr_box
@@ -370,43 +497,68 @@ geomof(Surf *r)
 	return (struct wlr_box){ 0, 0, r->s->current.width, r->s->current.height };
 }
 
-static Surf*
-rootof(struct wlr_surface *s)
+static Box
+pxgeom(Surf *r)
 {
-	return wlr_surface_get_root_surface(s)->data;
+	struct wlr_box g = geomof(r);
+
+	return pxbox(g.x, g.y, g.width, g.height, kof(r));
 }
 
-/* Have p9wm show r's tree as it is now. s changed. */
+struct walk { Part p[Maxpart]; int n, ox, oy, k; };
+
+static void
+part(struct wlr_surface *ws, int x, int y, void *arg)
+{
+	struct walk *w = arg;
+	struct wlr_fbox b;
+	Surf *s = ws->data;
+	int id;
+
+	if(s == NULL || w->n == Maxpart)
+		return;
+	id = s->db ? s->db->id : s->pix ? s->pid : 0;
+	if(id == 0)
+		return;
+	wlr_surface_get_buffer_source_box(ws, &b);
+	w->p[w->n++] = (Part){ id, { px(x, w->k) - w->ox, px(y, w->k) - w->oy,
+		px(ws->current.width, w->k), px(ws->current.height, w->k),
+		b.x*256, b.y*256, b.width*256, b.height*256 }, s->db };
+}
+
+/* Have p9wm show r's tree as it is now. s changed, or, if NULL, anything. */
 static void
 show(Surf *r, Surf *s)
 {
 	static char m[Maxmsg];
 	static struct walk w;
-	struct wlr_box g;
 	pixman_region32_t dmg;
 	pixman_box32_t *e;
+	Box g, b;
 	Part *q;
-	int i, j, len, same, x, y;
+	int i, j, k, len, same, moved, x, y;
 
-	if(!r->s->mapped || r->top == NULL && r->pop == NULL)
+	if(!r->mapped)
 		return;
-	g = geomof(r);
+	k = kof(r);
+	g = pxgeom(r);
+	b = (Box){ 0, 0, g.x1 - g.x0, g.y1 - g.y0 };
 	w.n = 0;
-	w.ox = g.x;
-	w.oy = g.y;
+	w.ox = g.x0;
+	w.oy = g.y0;
+	w.k = k;
 	wlr_surface_for_each_surface(r->s, part, &w);
 	if(w.n == 0)
 		return;
-	if(r->pop){
-		struct wlr_box *b = &r->pop->current.geometry;
-		Surf *up = r->pop->parent ? r->pop->parent->data : NULL;
-		tell("over %d %d %d %d %d %d %d 0", r->id, b->x, b->y, g.width, g.height, r->pop->seat != NULL, up ? up->id : 0);
+	moved = w.n != r->ntree || b.x1 != r->tw || b.y1 != r->th;
+	same = !moved;
+	for(i = 0; !moved && i < w.n; i++){
+		moved = memcmp(w.p[i].v, r->tree[i].v, sizeof w.p[i].v) != 0;
+		same &= w.p[i].id == r->tree[i].id;
 	}
-	same = w.n == r->ntree && g.width == r->tw && g.height == r->th;
-	for(i = 0; same && i < w.n; i++)
-		same = w.p[i].id == r->tree[i].id && memcmp(w.p[i].v, r->tree[i].v, sizeof w.p[i].v) == 0;
+	same &= !moved;
 	if(!same){
-		len = snprintf(m, sizeof m, "tree %d %d %d %d", r->id, g.width, g.height, w.n);
+		len = snprintf(m, sizeof m, "tree %d %d %d %d", r->id, b.x1, b.y1, w.n);
 		for(i = 0; i < w.n; i++){
 			len += snprintf(m+len, sizeof m - len, " %d", w.p[i].id);
 			for(j = 0; j < 8; j++)
@@ -416,46 +568,397 @@ show(Surf *r, Surf *s)
 		q = xcalloc(w.n*sizeof *q);
 		memcpy(q, w.p, w.n*sizeof *q);
 		settree(r, q, w.n);
-		r->tw = g.width;
-		r->th = g.height;
+		r->tw = b.x1;
+		r->th = b.y1;
 	}
-	/* a surface that moved or went changes more than its own damage */
-	pixman_region32_init(&dmg);
-	wlr_surface_get_effective_damage(s->s, &dmg);
-	x = y = 0;
-	for(struct wlr_surface *t = s->s; t != r->s; ){
-		struct wlr_subsurface *sub = wlr_subsurface_try_from_wlr_surface(t);
-		if(sub == NULL || sub->parent == NULL)
-			break;
-		x += sub->current.x;
-		y += sub->current.y;
-		t = sub->parent;
+	/* what a surface that moved, went or shrank uncovers changes too */
+	if(s && !moved){
+		pixman_region32_init(&dmg);
+		wlr_surface_get_effective_damage(s->s, &dmg);
+		origin(s->s, &x, &y);
+		e = pixman_region32_extents(&dmg);
+		i = k != One;		/* the pixels beside it mix with it */
+		if(e->x2 <= e->x1)
+			b.x1 = 0;
+		else{
+			x = px(x, k) - g.x0;
+			y = px(y, k) - g.y0;
+			if(px(e->x1, k)+x-i > b.x0) b.x0 = px(e->x1, k)+x-i;
+			if(px(e->y1, k)+y-i > b.y0) b.y0 = px(e->y1, k)+y-i;
+			if(px(e->x2, k)+x+i < b.x1) b.x1 = px(e->x2, k)+x+i;
+			if(px(e->y2, k)+y+i < b.y1) b.y1 = px(e->y2, k)+y+i;
+		}
+		pixman_region32_fini(&dmg);
 	}
-	e = pixman_region32_extents(&dmg);
-	if(!same && w.n > 1)
-		tell("dmg %d 0 0 %d %d", r->id, g.width, g.height);
-	else if(e->x2 > e->x1)
-		tell("dmg %d %d %d %d %d", r->id, e->x1+x-g.x, e->y1+y-g.y, e->x2+x-g.x, e->y2+y-g.y);
-	pixman_region32_fini(&dmg);
+	if(b.x1 > b.x0 && b.y1 > b.y0)
+		tell("dmg %d %d %d %d %d", r->id, b.x0, b.y0, b.x1, b.y1);
+}
+
+/* ---- roles ---- */
+
+/* Tell a toplevel its size and state. */
+static void
+conftop(Surf *s)
+{
+	if(s->top == NULL || !s->top->base->initialized || s->cw == 0)
+		return;
+	wlr_xdg_toplevel_set_activated(s->top, s == kfocus);
+	if(wl_resource_get_version(s->top->resource) >= XDG_TOPLEVEL_STATE_TILED_LEFT_SINCE_VERSION)
+		wlr_xdg_toplevel_set_tiled(s->top, WLR_EDGE_TOP|WLR_EDGE_BOTTOM|WLR_EDGE_LEFT|WLR_EDGE_RIGHT);	/* fill it exactly */
+	else
+		wlr_xdg_toplevel_set_maximized(s->top, true);
+	wlr_xdg_toplevel_set_size(s->top, s->cw, s->ch);
+}
+
+#define L ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
+#define R ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT
+#define T ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
+#define B ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+
+/* The edge a layer surface keeps clear, 0 for none. */
+static uint32_t
+zoneedge(Surf *s)
+{
+	uint32_t a;
+
+	if(s->l.zone <= 0)
+		return 0;
+	a = s->l.anchor;
+	if(s->l.edge && (a & s->l.edge))
+		return s->l.edge;
+	switch(a){
+	case L: case R: case T: case B:
+		return a;
+	case L|T|B:	return L;
+	case R|T|B:	return R;
+	case T|L|R:	return T;
+	case B|L|R:	return B;
+	}
+	return 0;
+}
+
+/* Layer surface s in pixels, on the screen: up to the monitor's edges. */
+static Box
+layerbox(Surf *s)
+{
+	Out *o;
+	Box b;
+
+	b = pxbox(s->ox, s->oy, s->ow, s->oh, kof(s));
+	if(s->lout >= nout)
+		return b;
+	o = outs[s->lout];
+	if(o->k != One){	/* sizes were rounded */
+		if(s->ox + s->ow == o->lw)
+			b.x1 = o->w;
+		if(s->oy + s->oh == o->lh)
+			b.y1 = o->h;
+	}
+	return (Box){b.x0 + o->x, b.y0 + o->y, b.x1 + o->x, b.y1 + o->y};
+}
+
+static void
+tellover(Surf *s)
+{
+	Surf *up;
+	Box b;
+
+	b = s->lay ? layerbox(s) : pxbox(s->ox, s->oy, s->ow, s->oh, kof(s));
+	up = s->pop && s->pop->parent ? s->pop->parent->data : NULL;
+	tell("over %d %d %d %d %d %d %d %d", s->id, b.x0, b.y0, b.x1-b.x0, b.y1-b.y0,
+		s->lay ? s->l.kbd : s->pop && s->pop->seat, up ? up->id : 0,
+		s->lay ? s->l.under : 0);
+}
+
+struct region { pixman_region32_t g; };
+
+/* Where a surface of a tree takes the mouse, into the region. */
+static void
+takes(struct wlr_surface *ws, int x, int y, void *arg)
+{
+	struct region *g = arg;
+	pixman_region32_t r;
+
+	pixman_region32_init(&r);
+	pixman_region32_intersect_rect(&r, &ws->input_region, 0, 0, ws->current.width, ws->current.height);
+	pixman_region32_translate(&r, x, y);
+	pixman_region32_union(&g->g, &g->g, &r);
+	pixman_region32_fini(&r);
+}
+
+/* Tell p9wm where overlay s takes the mouse, if that is new: a click beside
+ * it is for what is below. */
+static void
+telltakes(Surf *s)
+{
+	enum { Most = 256 };
+	struct wlr_box o;
+	struct region g;
+	pixman_box32_t *b;
+	char *m;
+	int i, n, k, len;
+
+	if(s->pop == NULL && s->lay == NULL || !s->mapped)
+		return;
+	o = geomof(s);
+	k = kof(s);
+	pixman_region32_init(&g.g);
+	wlr_surface_for_each_surface(s->s, takes, &g);
+	pixman_region32_translate(&g.g, -o.x, -o.y);
+	pixman_region32_intersect_rect(&g.g, &g.g, 0, 0, s->ow, s->oh);
+	b = pixman_region32_rectangles(&g.g, &n);
+	if(n > Most){		/* too fine: all round them */
+		b = pixman_region32_extents(&g.g);
+		n = 1;
+	}
+	m = NULL;
+	if(n != 1 || b->x1 > 0 || b->y1 > 0 || b->x2 < s->ow || b->y2 < s->oh){
+		m = xcalloc(16 + 48*n);
+		len = sprintf(m, "%d", n);
+		for(i = 0; i < n; i++)
+			len += sprintf(m+len, " %d %d %d %d", px(b[i].x1, k), px(b[i].y1, k),
+				b[i].x2 < s->ow ? px(b[i].x2, k) : 1<<20,	/* the last pixels: see layerbox */
+				b[i].y2 < s->oh ? px(b[i].y2, k) : 1<<20);
+	}
+	pixman_region32_fini(&g.g);
+	if(m == NULL ? s->takes == NULL : s->takes && strcmp(m, s->takes) == 0){
+		free(m);
+		return;
+	}
+	free(s->takes);
+	s->takes = m;
+	tell("takes %d %s", s->id, m ? m : "-1");
+}
+
+/* Place a layer surface in b, part of a monitor: from its corner, in a
+ * program's sizes, as ox and oy are. */
+static void
+placelayer(Surf *s, Box b)
+{
+	Layer *l = &s->l;
+	int x, y, w, h;
+	uint32_t a;
+
+	a = l->anchor;
+	w = l->w ? l->w : b.x1-b.x0 - l->l - l->r;
+	h = l->h ? l->h : b.y1-b.y0 - l->t - l->b;
+	if(w < 1) w = 1;
+	if(h < 1) h = 1;
+	if((a & (L|R)) == L)
+		x = b.x0 + l->l;
+	else if((a & (L|R)) == R)
+		x = b.x1 - w - l->r;
+	else
+		x = b.x0 + (b.x1-b.x0 - w)/2;
+	if((a & (T|B)) == T)
+		y = b.y0 + l->t;
+	else if((a & (T|B)) == B)
+		y = b.y1 - h - l->b;
+	else
+		y = b.y0 + (b.y1-b.y0 - h)/2;
+	if(s->reconf || w != s->ow || h != s->oh){
+		wlr_layer_surface_v1_configure(s->lay, w, h);
+		s->reconf = 0;
+	}
+	a = x != s->ox || y != s->oy || w != s->ow || h != s->oh;
+	s->ox = x; s->oy = y; s->ow = w; s->oh = h;
+	if(a && s->mapped)
+		tellover(s);
+}
+
+/* Place all layer surfaces of monitor n: first those that keep an edge
+ * clear (bars), the oldest outermost; then the others in what is left. */
+static void
+arrange(int n)
+{
+	Surf *s;
+	Out *o;
+	Box b, full;
+	int d;
+
+	if(n < 0 || n >= nout)
+		return;
+	o = outs[n];
+	full = (Box){0, 0, o->lw, o->lh};
+	b = full;
+	wl_list_for_each_reverse(s, &surfs, link){
+		if(s->lay == NULL || !s->configured || s->lout != n || zoneedge(s) == 0)
+			continue;
+		placelayer(s, b);
+		d = s->l.zone;
+		switch(zoneedge(s)){
+		case L:	b.x0 += d + s->l.l; break;
+		case R:	b.x1 -= d + s->l.r; break;
+		case T:	b.y0 += d + s->l.t; break;
+		case B:	b.y1 -= d + s->l.b; break;
+		}
+		if(b.x1 - b.x0 < 100 || b.y1 - b.y0 < 100)
+			b = full;	/* nonsense: leave room for windows */
+	}
+	wl_list_for_each_reverse(s, &surfs, link)
+		if(s->lay && s->configured && s->lout == n && zoneedge(s) == 0)
+			placelayer(s, s->l.zone < 0 ? full : b);
+	b.x1 = b.x1 == o->lw ? o->w : px(b.x1, o->k);
+	b.y1 = b.y1 == o->lh ? o->h : px(b.y1, o->k);
+	b = (Box){o->x + px(b.x0, o->k), o->y + px(b.y0, o->k), o->x + b.x1, o->y + b.y1};
+	if(memcmp(&b, &o->use, sizeof b) != 0){
+		o->use = b;
+		tell("use %d %d %d %d %d", n, b.x0, b.y0, b.x1, b.y1);
+	}
+}
+#undef L
+#undef R
+#undef T
+#undef B
+
+static void
+conflayer(Surf *s)
+{
+	if(s->lout >= nout)
+		s->lout = 0;
+	if(nout == 0)
+		return;
+	s->configured = s->reconf = 1;
+	arrange(s->lout);
+}
+
+static void
+relayer(Surf *s)
+{
+	if(!s->configured)
+		return;
+	conflayer(s);
+	if(s->mapped)
+		tellover(s);
+}
+
+static int
+clamp(int v, int lo, int hi)
+{
+	return v < lo ? lo : v > hi ? hi : v;
+}
+
+/* A layer surface's commit. A change after the first configure needs another
+ * one. Only a change: a client that says the same again at each configure
+ * would never see the last. */
+static void
+layercommit(Surf *s)
+{
+	struct wlr_layer_surface_v1_state *c = &s->lay->current;
+	Layer l;
+
+	memset(&l, 0, sizeof l);
+	l.w = c->desired_width > 16384 ? 16384 : c->desired_width;
+	l.h = c->desired_height > 16384 ? 16384 : c->desired_height;
+	l.zone = clamp(c->exclusive_zone, -1, 16384);
+	l.t = clampadd(c->margin.top, 0);
+	l.r = clampadd(c->margin.right, 0);
+	l.b = clampadd(c->margin.bottom, 0);
+	l.l = clampadd(c->margin.left, 0);
+	l.kbd = c->keyboard_interactive;
+	l.under = c->layer <= ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM;
+	l.anchor = c->anchor;
+	l.edge = c->exclusive_edge;
+	if(memcmp(&l, &s->l, sizeof l) != 0){
+		s->l = l;
+		relayer(s);
+	}
+	if(s->lay->initial_commit)
+		conflayer(s);
+}
+
+/* ---- scales ---- */
+
+/* Tell s which monitor it is on, and how large to draw. */
+static void
+tellscale(Surf *s)
+{
+	Out *o;
+	int k;
+
+	k = kof(s);
+	o = outofsurf(s);
+	if(s->s->role && o && o != s->on){
+		if(s->on)
+			wlr_surface_send_leave(s->s, s->on->o);
+		wlr_surface_send_enter(s->s, o->o);
+		s->on = o;
+	}
+	wlr_fractional_scale_v1_notify_scale(s->s, (double)k/One);	/* only what is new is sent */
+	wlr_surface_set_preferred_buffer_scale(s->s, (k + One-1)/One);
+}
+
+/* r's scale is another: until its program draws again, show what there is. */
+static void
+rescaled(Surf *r)
+{
+	Surf *s;
+
+	wl_list_for_each(s, &surfs, link){
+		if(ownerof(s) != r)
+			continue;
+		tellscale(s);
+		if(rootof(s->s) != s)
+			continue;
+		if(s->pop && s->mapped)
+			tellover(s);
+		show(s, NULL);
+	}
 }
 
 /* ---- surfaces ---- */
 
+/* The cursor's picture as p9wm wants it: in pixels, at most 64 of them. */
 static void
 showcursor(void)
 {
+	pixman_image_t *from, *to;
+	pixman_transform_t t;
+	struct wlr_fbox v;
 	Surf *s;
-	int fd;
+	double f;
+	void *p;
+	int fd, w, h, k;
 
-	if(cursor == NULL || (s = cursor->data) == NULL || s->pix == NULL){
-		tell(cursor ? "cursor 0 0 0 0" : "cursor");
+	s = cursor ? cursor->data : NULL;
+	if(s && s->db){		/* we can't read it: the arrow */
+		tell("cursor");
 		return;
 	}
-	void *p;
-	fd = mkmem((size_t)4*s->pw*s->ph, &p);
-	memcpy(p, s->pix, (size_t)4*s->pw*s->ph);
-	munmap(p, (size_t)4*s->pw*s->ph);
-	sendfds(&fd, 1, "cursor %d %d %d %d", s->pw, s->ph, curhx, curhy);
+	if(s == NULL || s->pix == NULL){
+		tell("cursor 0 0 0 0");
+		return;
+	}
+	k = kof(s);
+	w = px(cursor->current.width, k);
+	h = px(cursor->current.height, k);
+	wlr_surface_get_buffer_source_box(cursor, &v);
+	if(w == s->pw && h == s->ph && v.width == w && v.height == h){	/* cut, if too large */
+		if(w > 64) w = 64;
+		if(h > 64) h = 64;
+	}else if((f = 64./(w > h ? w : h)) < 1){
+		k *= f;
+		w = px(cursor->current.width, k);
+		h = px(cursor->current.height, k);
+	}
+	if(w < 1) w = 1;
+	if(h < 1) h = 1;
+	fd = mkmem(4*w*h, &p);
+	from = pixman_image_create_bits(PIXMAN_a8r8g8b8, s->pw, s->ph, s->pix, 4*s->pw);
+	to = pixman_image_create_bits(PIXMAN_a8r8g8b8, w, h, p, 4*w);
+	if(v.width != px(cursor->current.width, k) || v.height != px(cursor->current.height, k)){
+		pixman_transform_init_scale(&t, pixman_double_to_fixed(v.width/w), pixman_double_to_fixed(v.height/h));
+		t.matrix[0][2] = pixman_double_to_fixed(v.x);
+		t.matrix[1][2] = pixman_double_to_fixed(v.y);
+		pixman_image_set_transform(from, &t);
+		pixman_image_set_filter(from, PIXMAN_FILTER_BILINEAR, NULL, 0);
+		pixman_image_set_repeat(from, PIXMAN_REPEAT_PAD);
+	}
+	pixman_image_composite32(PIXMAN_OP_SRC, from, NULL, to, 0, 0, 0, 0, 0, 0, w, h);
+	pixman_image_unref(from);
+	pixman_image_unref(to);
+	munmap(p, 4*w*h);
+	sendfds(&fd, 1, "cursor %d %d %d %d", w, h, px(curhx, k), px(curhy, k));
 	close(fd);
 }
 
@@ -473,10 +976,56 @@ onframe(void *arg)
 	return 0;
 }
 
+/* Its name says that the program isn't a native one. */
+static void
+telltitle(Surf *s)
+{
+	if(s->top->title && s->top->title[0])
+		tell("title %d p9wl %.1000s", s->id, s->top->title);
+	else
+		tell("title %d p9wl", s->id);
+}
+
+static void
+rolecommit(Surf *s)
+{
+	struct wlr_box g;
+	int x, y;
+
+	if(s->top){
+		if(s->top->base->initial_commit && !s->sent){	/* get a window; its size comes back */
+			s->sent = 1;
+			tell("new %d", s->id);
+			telltitle(s);
+			if(s->top->requested.fullscreen)
+				tell("full %d 1", s->id);
+		}
+		s->mapped = s->sent && s->s->mapped;
+		return;
+	}
+	if(s->lay)
+		layercommit(s);
+	if(s->pop && s->pop->base->initial_commit)
+		wlr_xdg_surface_schedule_configure(s->pop->base);
+	if(s->pop == NULL && s->lay == NULL || !s->s->mapped)
+		return;
+	g = geomof(s);
+	x = s->pop ? s->pop->current.geometry.x : s->ox;
+	y = s->pop ? s->pop->current.geometry.y : s->oy;
+	if(!s->mapped || g.width != s->ow || g.height != s->oh || x != s->ox || y != s->oy){
+		s->mapped = s->sent = 1;
+		s->ox = x;
+		s->oy = y;
+		s->ow = g.width;
+		s->oh = g.height;
+		tellover(s);
+	}
+}
+
 static void
 oncommit(struct wl_listener *l, void *data)
 {
-	Surf *s = OF(l, Surf, commit);
+	Surf *s = OF(l, Surf, commit), *r;
 
 	(void)data;
 	if(s->s->current.committed & WLR_SURFACE_STATE_BUFFER)
@@ -484,36 +1033,50 @@ oncommit(struct wl_listener *l, void *data)
 	if(!framearmed)
 		wl_event_source_timer_update(frametimer, 16);
 	framearmed = 1;
-	if(s->top && s->top->base->initial_commit){
-		tell("new %d", s->id);		/* its size comes back */
-		tell("title %d p9wl %.1000s", s->id, s->top->title ? s->top->title : "");
-	}
-	if(s->pop && s->pop->base->initial_commit)
-		wlr_xdg_surface_schedule_configure(s->pop->base);
-	if(s->s == cursor)
+	tellscale(s);
+	if(s->s == cursor){
 		showcursor();
-	else if(rootof(s->s))
-		show(rootof(s->s), s);
+		return;
+	}
+	rolecommit(s);
+	if((r = rootof(s->s)) == NULL)
+		return;
+	telltakes(r);
+	show(r, s);
 }
 
+static void focus(Surf*);
+
+/* p9wm shows s no more. */
 static void
 hide(Surf *s)
 {
-	if(s->top || s->pop)
+	struct wlr_surface *m;
+
+	if(s->sent)
 		tell("del %d", s->id);
-	settree(s, NULL, 0);
-	s->tw = s->th = 0;
+	free(s->takes);
+	s->takes = NULL;
+	freetree(s);
+	s->sent = s->mapped = s->configured = 0;
+	if(s->lay)
+		arrange(s->lout);
 	if(kfocus == s)
-		kfocus = NULL;
+		focus(NULL);
+	if((m = seat->pointer_state.focused_surface) != NULL && rootof(m) == s)
+		wlr_seat_pointer_clear_focus(seat);
 }
 
 static void
 onunmap(struct wl_listener *l, void *data)
 {
-	Surf *s = OF(l, Surf, unmap);
+	Surf *s = OF(l, Surf, unmap), *r;
 
 	(void)data;
-	hide(s);
+	if((r = rootof(s->s)) == s)
+		hide(s);
+	else if(r)
+		show(r, NULL);
 }
 
 static void
@@ -545,10 +1108,12 @@ onsurface(struct wl_listener *l, void *data)
 	s->s = data;
 	s->s->data = s;
 	s->id = nextid++;
+	s->lout = -1;
 	wl_list_insert(&surfs, &s->link);
 	LISTEN(&s->s->events.commit, &s->commit, oncommit);
 	LISTEN(&s->s->events.unmap, &s->unmap, onunmap);
 	LISTEN(&s->s->events.destroy, &s->destroy, onsurfgone);
+	tellscale(s);
 }
 
 /* ---- xdg-shell ---- */
@@ -559,8 +1124,8 @@ ontitle(struct wl_listener *l, void *data)
 	Surf *s = OF(l, Surf, title);
 
 	(void)data;
-	if(s->top->base->initialized)
-		tell("title %d p9wl %.1000s", s->id, s->top->title);
+	if(s->sent)
+		telltitle(s);
 }
 
 static void
@@ -569,7 +1134,7 @@ onfull(struct wl_listener *l, void *data)
 	Surf *s = OF(l, Surf, full);
 
 	(void)data;
-	if(s->top->base->initialized)
+	if(s->sent)		/* the window's size and state come back with "full" and "size" */
 		tell("full %d %d", s->id, s->top->requested.fullscreen);
 }
 
@@ -621,6 +1186,35 @@ onpopup(struct wl_listener *l, void *data)
 	LISTEN(&p->events.destroy, &s->popgone, onpopgone);
 }
 
+/* ---- layer-shell ---- */
+
+static void
+onlaygone(struct wl_listener *l, void *data)
+{
+	Surf *s = OF(l, Surf, laygone);
+
+	(void)data;
+	hide(s);
+	wl_list_remove(&s->laygone.link);
+	s->lay = NULL;
+}
+
+static void
+onlayer(struct wl_listener *l, void *data)
+{
+	struct wlr_layer_surface_v1 *y = data;
+	Surf *s = y->surface->data;
+	int i;
+
+	(void)l;
+	s->lay = y;
+	s->lout = curout;
+	for(i = 0; i < nout; i++)
+		if(outs[i]->o == y->output)
+			s->lout = i;
+	LISTEN(&y->events.destroy, &s->laygone, onlaygone);
+}
+
 static void
 ondeco(struct wl_listener *l, void *data)
 {
@@ -641,12 +1235,11 @@ onsetcursor(struct wl_listener *l, void *data)
 	if(e->seat_client != seat->pointer_state.focused_client)
 		return;
 	cursor = e->surface;
-	curhx = e->hotspot_x;
-	curhy = e->hotspot_y;
+	curhx = e->hotspot_x < 0 || e->hotspot_x > 63 ? 0 : e->hotspot_x;
+	curhy = e->hotspot_y < 0 || e->hotspot_y > 63 ? 0 : e->hotspot_y;
 	if(cursor)
-		showcursor();
-	else
-		tell("cursor 0 0 0 0");
+		tellscale(cursor->data);
+	showcursor();
 }
 
 static void
@@ -687,15 +1280,14 @@ focus(Surf *s)
 	if(s == old)
 		return;
 	kfocus = s;
-	if(old && old->top)
-		wlr_xdg_toplevel_set_activated(old->top, false);
-	if(s == NULL){
-		wlr_seat_keyboard_notify_clear_focus(seat);
-		return;
-	}
-	if(s->top && s->top->base->initialized)
-		wlr_xdg_toplevel_set_activated(s->top, true);
-	wlr_seat_keyboard_notify_enter(seat, s->s, NULL, 0, &kbd.modifiers);
+	if(s)
+		wlr_seat_keyboard_enter(seat, s->s, NULL, 0, &kbd.modifiers);
+	else
+		wlr_seat_keyboard_clear_focus(seat);
+	if(old)			/* the activated state */
+		conftop(old);
+	if(s)
+		conftop(s);
 }
 
 static void
@@ -704,10 +1296,9 @@ onmouse(Surf *s, int mx, int my, int b, uint32_t ms)
 	static const int code[] = { BTN_LEFT, BTN_MIDDLE, BTN_RIGHT };
 	static int buttons;
 	struct wlr_surface *t;
-	struct wlr_subsurface *sub;
-	struct wlr_box g;
-	double sx, sy;
-	int i;
+	Box g;
+	double x, y, sx, sy;
+	int i, k, ox, oy;
 
 	if(s == NULL){
 		wlr_seat_pointer_notify_clear_focus(seat);
@@ -715,21 +1306,19 @@ onmouse(Surf *s, int mx, int my, int b, uint32_t ms)
 		cursor = NULL;
 		return;
 	}
-	g = geomof(s);
-	mx += g.x;
-	my += g.y;
+	g = pxgeom(s);
+	k = kof(s);
+	x = (double)(mx + g.x0)*One/k;
+	y = (double)(my + g.y0)*One/k;
 	t = seat->pointer_state.focused_surface;
 	if((buttons & 7) && t && rootof(t) == s){	/* a grab: stay on it */
-		sx = mx;
-		sy = my;
-		for(struct wlr_surface *u = t; (sub = wlr_subsurface_try_from_wlr_surface(u)) != NULL && sub->parent; u = sub->parent){
-			sx -= sub->current.x;
-			sy -= sub->current.y;
-		}
-	}else if((t = wlr_surface_surface_at(s->s, mx, my, &sx, &sy)) == NULL){
+		origin(t, &ox, &oy);
+		sx = x - ox;
+		sy = y - oy;
+	}else if((t = wlr_surface_surface_at(s->s, x, y, &sx, &sy)) == NULL){
 		t = s->s;
-		sx = mx;
-		sy = my;
+		sx = x;
+		sy = y;
 	}
 	if(t != seat->pointer_state.focused_surface)
 		cursor = NULL;
@@ -801,6 +1390,86 @@ onrune(int r, int mods)
 		}
 }
 
+/* ---- outputs ---- */
+
+static void
+clearouts(void)
+{
+	Surf *s;
+
+	wl_list_for_each(s, &surfs, link)
+		s->on = NULL;
+	while(nout > 0){
+		wlr_output_destroy(outs[--nout]->o);
+		free(outs[nout]);
+	}
+	curout = 0;
+}
+
+/* Where programs see the monitors: their sizes are smaller by the scales, and
+ * they mustn't overlap (Xwayland would mix them up). */
+static void
+placeouts(void)
+{
+	Out *o, *p;
+	int i, j, n, same;
+
+	same = 1;
+	for(i = 1; i < nout; i++)
+		same &= outs[i]->k == outs[0]->k;
+	for(i = 0; i < nout; i++){
+		o = outs[i];
+		o->lx = same ? px(o->x, One*One/o->k) : 0;
+		o->ly = same ? px(o->y, One*One/o->k) : 0;
+	}
+	for(n = 0; !same && n < nout; n++)
+		for(i = 0; i < nout; i++)
+			for(j = 0; j < nout; j++){
+				o = outs[i];
+				p = outs[j];
+				if(p->x + p->w <= o->x && o->lx < p->lx + p->lw)
+					o->lx = p->lx + p->lw;
+				if(p->y + p->h <= o->y && o->ly < p->ly + p->lh)
+					o->ly = p->ly + p->lh;
+			}
+}
+
+static void
+addout(char *name, int x, int y, int w, int h, int k)
+{
+	Surf *s;
+	Out *o;
+	int i;
+
+	if(nout == Maxout)
+		return;
+	o = xcalloc(sizeof *o);
+	snprintf(o->name, sizeof o->name, "%s", name);
+	o->x = x; o->y = y; o->w = w; o->h = h; o->k = k;
+	o->lw = unpx(w, k); o->lh = unpx(h, k);
+	o->use = (Box){ x, y, x + w, y + h };
+	outs[nout++] = o;
+	if(nout < wantouts)	/* what follows depends on them all */
+		return;
+	placeouts();
+	for(i = 0; i < nout; i++){
+		o = outs[i];
+		o->o = wlr_headless_add_output(backend, o->w, o->h);
+		wlr_output_set_name(o->o, o->name);
+		wlr_output_set_description(o->o, o->name);	/* xfdesktop crashes without */
+		o->o->scale = (float)o->k/One;	/* wl_output's is the next whole one */
+		o->o->refresh = 60000;
+		wlr_output_layout_add(layout, o->o, o->lx, o->ly);
+	}
+	wl_list_for_each(s, &surfs, link)
+		if(s->lay){
+			relayer(s);
+			rescaled(s);
+		}
+	wl_list_for_each(s, &surfs, link)
+		tellscale(s);
+}
+
 /* ---- from p9wm ---- */
 
 static bool
@@ -856,7 +1525,6 @@ static void
 run(char *m, int fd)
 {
 	char name[32];
-	struct wlr_output *o;
 	struct stat st;
 	Surf *s;
 	int id, a, b, c, d;
@@ -871,17 +1539,25 @@ run(char *m, int fd)
 		onkey(a, b, c);
 	else if(sscanf(m, "rune %d %d", &a, &b) == 2)
 		onrune(a, b);
-	else if(sscanf(m, "focus %d %d", &id, &a) == 2)
+	else if(sscanf(m, "focus %d %d", &id, &a) == 2){
+		curout = a;
 		focus(id ? surfid(id) : NULL);
-	else if(sscanf(m, "size %d %d %d %d %d", &id, &a, &b, &c, &d) == 5){
+	}else if(sscanf(m, "size %d %d %d %d %d", &id, &a, &b, &c, &d) == 5 && c > 0){
 		if((s = surfid(id)) != NULL && s->top){
-			wlr_xdg_toplevel_set_size(s->top, a, b);
-			wlr_xdg_toplevel_set_tiled(s->top, WLR_EDGE_TOP|WLR_EDGE_BOTTOM|WLR_EDGE_LEFT|WLR_EDGE_RIGHT);
-			wlr_xdg_toplevel_set_activated(s->top, s == kfocus);
+			s->cw = unpx(a, c);
+			s->ch = unpx(b, c);
+			if(s->k != c || s->lout != d){
+				s->k = c;
+				s->lout = d;
+				rescaled(s);
+			}
+			conftop(s);
 		}
 	}else if(sscanf(m, "full %d %d", &id, &a) == 2){
-		if((s = surfid(id)) != NULL && s->top)
+		if((s = surfid(id)) != NULL && s->top && s->top->base->initialized){
 			wlr_xdg_toplevel_set_fullscreen(s->top, a);
+			conftop(s);	/* a size may follow, or not */
+		}
 	}else if(sscanf(m, "close %d", &id) == 1){
 		if((s = surfid(id)) != NULL && s->top)
 			wlr_xdg_toplevel_send_close(s->top);
@@ -896,13 +1572,14 @@ run(char *m, int fd)
 		released(id, fd);
 	else if(sscanf(m, "dmabuf %d %u %u", &a, &ms, &min) == 3 && fd >= 0)
 		setformats(a, ms, min, fd);
-	else if(sscanf(m, "outs %d", &a) == 1)
+	else if(sscanf(m, "outs %d", &a) == 1){
+		clearouts();
 		gotouts = 1;
-	else if(sscanf(m, "out %31s %d %d %d %d %d", name, &a, &b, &c, &d, &id) == 6){
-		o = wlr_headless_add_output(backend, c, d);
-		wlr_output_set_name(o, name);
-		wlr_output_layout_add(layout, o, a, b);
-	}else if(strcmp(m, "keymap") == 0 && fd >= 0 && fstat(fd, &st) == 0 && st.st_size > 0){
+		wantouts = a < Maxout ? a : Maxout;
+	}
+	else if(sscanf(m, "out %31s %d %d %d %d %d", name, &a, &b, &c, &d, &id) == 6 && id > 0)
+		addout(name, a, b, c, d, id);
+	else if(strcmp(m, "keymap") == 0 && fd >= 0 && fstat(fd, &st) == 0 && st.st_size > 0){
 		p = mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
 		if(p != MAP_FAILED){
 			setkeymap(p);
@@ -946,7 +1623,7 @@ main(int argc, char **argv)
 {
 	static const struct wlr_keyboard_impl kbdimpl = { "p9wm" };
 	static const uint32_t shmformats[] = { DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888 };
-	static struct wl_listener surface, toplevel, popup, deco, setcursor, sel, mods;
+	static struct wl_listener surface, toplevel, popup, layer, deco, setcursor, sel, mods;
 	struct wlr_compositor *comp;
 	struct wlr_xdg_shell *xdg;
 	struct sockaddr_un sa = { AF_UNIX };
@@ -984,6 +1661,8 @@ main(int argc, char **argv)
 	xdg = wlr_xdg_shell_create(dpy, 6);
 	LISTEN(&xdg->events.new_toplevel, &toplevel, ontoplevel);
 	LISTEN(&xdg->events.new_popup, &popup, onpopup);
+	LISTEN(&wlr_layer_shell_v1_create(dpy, 4)->events.new_surface, &layer, onlayer);
+	wlr_fractional_scale_manager_v1_create(dpy, 1);
 	LISTEN(&wlr_xdg_decoration_manager_v1_create(dpy)->events.new_toplevel_decoration, &deco, ondeco);
 
 	seat = wlr_seat_create(dpy, "seat0");
