@@ -1647,3 +1647,19 @@ Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do w
   Programs that don't know that signal ask with a token of their own, which is no good, so for 3 s after p9wm's the first that asks
   may come. That could be another program that asks just then.
 - p9wl only says =ask S 0 activate=; the policy moves the window. One without =wm.on("ask")= does nothing, as before.
+
+** The screen goes off, and warren's panels (2026-12-31; headless only, tty2 untried)
+
+- Nothing turned the screen off before: p9wm only counted idle time. Now p9session decides (dim, lock, off, suspend) and p9wm's core
+  does it (=screen off=); on KMS that is the output's =ACTIVE= property. The first key or click only wakes.
+- The panels are p9ui scripts over files; what they needed of p9session is files too: =/wm/clip=, =/wm/media=, =notify/history=,
+  =notify/state=, =session/power=.
+- p9wm's Go side dropped every event of one word. So =touched= (the screen stayed dim), =snarf= (=/wm/clip= stayed empty) and
+  =released= never came out; found by step 39, not by the unit tests of each side.
+- alt-tab is warren's: it keeps the windows in the order they were current, the core says when the modifier is let go (=released=),
+  and =p9ui :switch= only shows. The panel comes after 120 ms, so a tap doesn't flash.
+- Emoji in p9ui: x/image knows such a font's widths but not its pictures; =gui/panel/emoji.go= reads CBDT (Noto Color Emoji). Those
+  made of several characters, flags for one, come apart. A character that the text's font has itself stays plain.
+- gopher-lua's =math.huge= isn't infinity: =1/0 == math.huge= is false there.
+- A test whose =XDG_RUNTIME_DIR= is its own and that shows the bar's volume makes pactl start a pulseaudio, which stays. Set
+  =PULSE_SERVER= to something that isn't there, as step 39 does.

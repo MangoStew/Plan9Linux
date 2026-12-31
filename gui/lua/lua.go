@@ -20,7 +20,8 @@ var Init string
 //go:embed greet.lua
 var Greet []byte
 
-//go:embed bar.lua lock.lua login.lua menu.lua osd.lua power.lua wall.lua
+//go:embed bar.lua calendar.lua clip.lua lock.lua login.lua menu.lua notes.lua osd.lua power.lua
+//go:embed quick.lua settings.lua shot.lua switch.lua wall.lua
 var UI embed.FS
 
 // Widgets is what a script of p9ui's gets by require "widgets".
@@ -33,3 +34,8 @@ var Widgets string
 //
 //go:embed modules.lua
 var Modules string
+
+// Emoji is what the launcher gets by require "emoji".
+//
+//go:embed emoji.lua
+var Emoji string

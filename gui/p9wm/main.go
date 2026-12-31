@@ -286,7 +286,9 @@ func events() {
 		}
 		f := strings.Fields(ev)
 		if len(f) < 2 {
-			if ev == "status " { // the policy cleared it
+			switch ev {
+			case "status ", // the policy cleared it
+				"touched", "released", "snarf":
 				broadcast(ev)
 			}
 			continue

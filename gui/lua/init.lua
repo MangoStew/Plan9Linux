@@ -35,14 +35,17 @@ warren.mod = mod
 --	layout		a click: the next one
 --	title		of the current window
 --	clock
+--	media		the song; a click: pause, button 3 or the wheel: another
 --	cpu mem temp wired wifi bt light vol mic bat	those that the machine has;
 --			the wheel is for light and vol, a click for vol, mic, wifi, bt
+--	bell		notifications: a click lists them, button 3: do not disturb
+--	quick		volume, networks, and so on, in one place
 -- and a function that returns text: function() return "hello" end
 
 warren.bar = {		-- or false: no bar
 	left = { "workspaces", "layout", "title" },
 	middle = { "clock" },
-	right = { "cpu", "mem", "temp", "wired", "wifi", "bt", "light", "vol", "mic", "bat" },
+	right = { "media", "cpu", "mem", "temp", "wired", "wifi", "bt", "light", "vol", "mic", "bat", "bell", "quick" },
 	height = 32,
 }
 warren.clock = "%d %b  %H:%M  %A"	-- 27 Dec  20:47  Sunday; %a: Sun, %m: 12, %I:%M %p: 08:47 PM
@@ -63,7 +66,7 @@ warren.autostart = {
 
 -- KEYS. wm.bind("KEY", what to do). Modifiers: shift ctl alt super. Keys: a
 -- character, or return tab space esc backspace delete up down left right home
--- end pgup pgdown f1 to f12, minus. To be rid of one, delete its line.
+-- end pgup pgdown f1 to f12, minus, print. To be rid of one, delete its line.
 
 local function bind(key, fn) wm.bind(mod .. "-" .. key, fn) end
 
@@ -75,6 +78,15 @@ bind("return", warren.terminal)
 bind("p", warren.launcher)
 bind("s", warren.scratchpad)		-- a terminal that comes and goes
 bind("shift-p", warren.powermenu)	-- lock, log out, suspend, restart, shut down
+
+-- panels; the same key closes them
+bind("a", warren.quick)			-- volume, brightness, networks, what plays
+bind("n", warren.notes)			-- the notifications there were
+bind("d", warren.calendar)
+bind("v", warren.clipboard)		-- what was copied before
+bind("i", function() warren.settings() end)
+bind("shift-s", function() warren.shot() end)	-- a picture of the screen, or of a part
+wm.bind("print", function() warren.shot() end)	-- "screen" or "window" in it: at once
 
 -- the current window
 bind("shift-c", warren.close)
@@ -91,6 +103,13 @@ for _, way in ipairs{ "left", "right", "up", "down" } do
 	bind(way, function() warren.focusto(way) end)
 	bind("shift-" .. way, function() warren.swapto(way) end)
 end
+
+-- all windows: alt-tab, and small pictures of them
+if mod ~= "alt" then
+	wm.bind("alt-tab", function() warren.switch(1) end)
+	wm.bind("alt-shift-tab", function() warren.switch(-1) end)
+end
+bind("o", warren.overview)
 
 -- workspaces 1 to 9; with shift, send the window there
 for i = 1, 9 do
@@ -135,6 +154,9 @@ wm.bind("mute", function() warren.level("volume", "mute") end)
 wm.bind("micmute", function() warren.level("mic", "mute") end)
 wm.bind("brightnessup", function() warren.level("brightness", "up") end)
 wm.bind("brightnessdown", function() warren.level("brightness", "down") end)
+wm.bind("play", function() warren.media("toggle") end)
+wm.bind("next", function() warren.media("next") end)
+wm.bind("prev", function() warren.media("previous") end)
 wm.bind("swipe3-left", function() warren.viewby(1) end)
 wm.bind("swipe3-right", function() warren.viewby(-1) end)
 

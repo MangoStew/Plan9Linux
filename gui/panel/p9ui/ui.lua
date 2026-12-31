@@ -5,6 +5,11 @@
 --	p = window{ title = "Name", ... }	an ordinary window: see below
 --	quit()			end the script
 --	after(ms, fn), every(ms, fn)	call fn later; cancel(what they returned)
+--	wm.shot(file, { window = ID, x, y, w, h, most = N })	a png of a window, or of the
+--				screen, or of a part, in its pixels, made no larger than N.
+--				Its width and height; or nil, and what is wrong
+--	wm.icon(name, fn)	fn(file) soon, of an icon's picture as desktop files
+--				name it; fn(nil): there is none
 --	spawn(command)		run it, without waiting
 --	wm.read(file), wm.write(file, text)	p9wm's files: "status", "ctl"...
 --	wm.on(fn)		fn(line) for each of p9wm's events
@@ -290,6 +295,17 @@ function methods:close()
 end
 
 wm = { read = sys.read, write = sys.write }
+function wm.shot(file, t)
+	t = t or {}
+	known("shot", t, "window x y w h most")
+	return sys.shot(file, t.window and "win/" .. t.window .. "/window" or "screen", t.x or 0, t.y or 0, t.w or 0, t.h or 0, t.most or 0)
+end
+local wanted = {}	-- icons on their way
+function wm.icon(name, fn)
+	if wanted[name] then return table.insert(wanted[name], fn) end
+	wanted[name] = { fn }
+	sys.icon(name)
+end
 local listeners = {}
 function wm.on(fn)
 	listeners[#listeners + 1] = fn
@@ -405,6 +421,11 @@ return function(from, line)
 		if not t then return end
 		if t.again then sys.after(t.again, line) else timers[line] = nil end
 		t.fn()
+	elseif from == "icon" then
+		local name, file = line:match("^([^\n]*)\n(.*)$")
+		local fns = wanted[name]
+		wanted[name] = nil
+		for _, fn in ipairs(fns or {}) do fn(file ~= "" and file or nil) end
 	elseif from == "event" then
 		for _, fn in ipairs(listeners) do fn(line) end
 	elseif from == "line" then

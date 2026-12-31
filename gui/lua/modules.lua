@@ -8,6 +8,9 @@
 --	light		the display's brightness
 --	vol, mic	how loud, and if it is off: by wpctl, or else pactl
 --	cpu, mem, temp	how busy, how full, how hot
+--	bell		notifications, and how many weren't seen (/wm/notify)
+--	media		what plays (/wm/media)
+--	quick		only a picture, to click on for p9ui :quick
 --
 -- What a machine hasn't got (no battery, no sound server) isn't in the bar.
 -- For other scripts:
@@ -60,7 +63,7 @@ end
 
 -- ---- the modules: each gives its state, or nil ----
 
-local look, every = {}, { wifi = 10, wired = 10, bt = 10, bat = 10 }	-- seconds; else 5
+local look, every = {}, { wifi = 10, wired = 10, bt = 10, bat = 10, bell = 3600, media = 3600, quick = 3600 }	-- seconds; else 5
 
 local function hours(h)
 	local m = floor(h * 60 + 0.5)
@@ -379,6 +382,46 @@ function look.temp()
 		text = v .. "°", urgent = v >= 90, tip = "Processor: " .. v .. " °C" }
 end
 
+-- These have a file that says when they change.
+local events = { bell = "notify/event", media = "media/event" }
+
+local function state(file)
+	local ok, s = pcall(function() return json(wm.read(file)) end)
+	return ok and s or nil
+end
+
+function look.bell()
+	local s = state("notify/state")
+	if not s then return nil end
+	local icon = { x = { 3.2, 20.8 }, { "M12 3 A6 6 0 0 1 18 9 V14 L20 17 H4 L6 14 V9 A6 6 0 0 1 12 3 M10 20.5 H14", dim = s.quiet } }
+	if s.quiet then icon[2] = { "M4 4 L20 20" } end
+	return { icon = icon, text = s.unread > 0 and tostring(s.unread) or nil, off = s.quiet,
+		tip = (s.unread == 0 and "No new notifications" or s.unread == 1 and "A new notification" or s.unread .. " new notifications") .. (s.quiet and "; do not disturb" or "") }
+end
+
+local function short(s, n)
+	local t = {}
+	for ch in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+		if #t == n then return table.concat(t):gsub("%s+$", "") .. "…" end
+		t[#t + 1] = ch
+	end
+	return s
+end
+
+function look.media()
+	local s = state("media/state")
+	if not s or not s.player or s.player == "" or s.status == "stopped" then return nil end
+	local playing = s.status == "playing"
+	local title = s.title ~= "" and s.title or s.name
+	return { icon = playing and { x = { 5.2, 18.8 }, { "M9 18 V5 L18 3 V16" }, { "M9 18 A2.5 2.5 0 1 1 8.9 17 M18 16 A2.5 2.5 0 1 1 17.9 15" } }
+		or { x = { 6.2, 17.8 }, { "M9 6 V18 M15 6 V18" } },
+		text = short(title, 28), off = not playing, tip = title .. (s.artist ~= "" and ", " .. s.artist or "") .. " (" .. s.name .. ")" }
+end
+
+function look.quick()
+	return { icon = { x = { 2.2, 21.8 }, { "M3 7 H11 M17 7 H21 M3 17 H7 M13 17 H21" }, { "M14 4 A3 3 0 1 1 13.9 4 M10 14 A3 3 0 1 1 9.9 14" } }, tip = "Volume, networks, and so on" }
+end
+
 -- ---- when ----
 
 local tell, due = {}, {}
@@ -424,6 +467,11 @@ function M.use(name, fn)
 	due[name] = every[name] or 5
 	M.look(name)
 	tell[name] = fn
+	if events[name] then
+		wm.follow(events[name], function(l)
+			if not l or name == "media" or l:match("^state ") then M.look(name) end
+		end)
+	end
 	if not ticking then
 		ticking = true
 		tick()

@@ -134,11 +134,19 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
      and a click on a button; a browser's or a chat's. Missing: pictures;
    - [X] a click on one brings its program's window to the front, from another workspace too (xdg-activation in p9wl, =ask N
      activate= in warren). Headless only, tty2 untried: click a browser's or a chat's while on another workspace. X programs untried;
-   - media players (MPRIS), and the portals (open a file, share the screen), as files;
+   - [X] media players (MPRIS) as =/wm/media= (=media.go=). Headless only, with a player of ours; a real one untried;
+   - the portals (open a file, share the screen), as files;
    - last, p9session listens at =$XDG_RUNTIME_DIR/bus= itself, so that programs that only know D-Bus reach the files without a
      dbus-daemon. godbus reads and writes the messages; names, match rules, passing on and starting services are ours to write.
      The system bus (logind, NetworkManager, bluez) is another's, and stays.
-- [ ] 1a. Missing, for package =panel= or p9ui: calendar, icons in the launcher.
+- [ ] 1c7. The screen dims, goes off and wakes (=k_power= in =kms.c=, =idle.go=), on tty2 (needs you): =p9msg -w session/ctl idle 1=, =off
+   2=, wait; a key wakes it and isn't typed; the same locked (off after one minute); =suspend 3=; a film keeps it on; two monitors;
+   Ctrl-Alt-F1 and back while it is off. Headless and with faked commits (step 12) only, tty2 untried.
+- [ ] 1c8. warren's panels (doc/POLICY.org, "warren's panels"), on tty2 (needs you): alt-tab with a real keyboard, held and tapped; the
+   play and print keys; a real player's song in the bar; paste a screenshot into a browser; copy a password in KeePassXC and
+   look that super-v hasn't it; =:settings= with two monitors. An old =~/.config/p9wm/init.lua= needs the new keys and bar
+   modules added. Headless only (step 39), tty2 untried.
+- [X] 1a. Calendar, icons in the launcher (1c8).
    To try on tty2 (needs you): warren's bar and its map, on by default.
 - [ ] 2. =/wm= under glenda on tty2: the user got "file does not exist" /
    "permission denied" reading =winid= and writing =label= (2026-12-21).
@@ -286,7 +294,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step1-net.sh= | =/net= on a kernel mount; needs p9mountd | 12, 14 with =-i= |
 | =step2-ns.sh= | rfork, bind, mount, unmount, ns, newns; needs p9mountd | 20 |
 | =step3-p9wm.sh= | stage 1, with =test/gestures.lua= as the policy | 33 |
-| =step4-policy.sh= | policy and events | 44 |
+| =step4-policy.sh= | policy and events | 45 |
 | =step5-wsys.sh= | window views, =-ns=; see its top for p9mountd | 18 with p9mountd, 13 without |
 | =step6-outputs.sh= | monitors, faked with =ctl outputs A 800x600 B 1000x700= | 32 |
 | =step7-wayland.sh= | real kitty; a menu and bars | 48 |
@@ -294,7 +302,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step9-import.sh= | import/export between two p9d; run as step 5. =P9D= from =guix build -f guix-tools.scm= if the installed one is older | 17 |
 | =step10-sdl.sh= | SDL, OpenGL, chocolate-doom; run as step 5 | 33, on the GPU 35 |
 | =step11-gpu.sh= | GPU against CPU pixels with =ctl gpucheck=, OpenGL clients, viewports, explicit sync, input regions | 50 |
-| =step12-kms.sh= | kms.c with a faked seat and commits | 85 |
+| =step12-kms.sh= | kms.c with a faked seat and commits | 110 |
 | =step13-ports.sh= | emacs by p9wl, mpv, kitty by window files, on the GPU too; p9win's sockets and a rude program (=sock=); run as step 5 | 111 |
 | =step14-views.sh= | wsyswin: a program sees only its own windows; run as step 5 |  |
 | =step15-warren.sh= | warren, its first =init.lua=, and the effects; needs a GPU or llvmpipe | 76 |
@@ -309,7 +317,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step25-rude.sh= | Wayland and devdraw clients that break the rules | 11 |
 | =step26-any.sh= | =experiments/rcpu-any= and =res=, =make -j= with it; run as step 9 | 10, without p9mountd 8 |
 | =step30-desk.sh= | =p9wm -b win=, p9desk by a real sshd: picture, input, keys, snarf, sound, its end; run as step 9 | 36 |
-| =step27-panel.sh= | panels, p9ui :bar and :wall, warren's bar; the second half needs a GPU or llvmpipe | 87 |
+| =step27-panel.sh= | panels, p9ui :bar and :wall, warren's bar; the second half needs a GPU or llvmpipe | 88 |
 | =step28-menu.sh= | =p9ui :menu=, the launcher, by itself and warren's | 18 |
 | =step29-ui.sh= | p9ui: its files from the shell, scripts, windows, the power menu | 68 |
 | =step31-input.sh= | scrolling, swipes, =/wm/input=, volume keys, notifications on the screen, primary selection, drag and drop, a locked pointer | 77 |
@@ -317,6 +325,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step35-ssh.sh= | import -ssh and exportfs by a real sshd here: directories, =/net=, connecting again, refusals, a key for one tree; run as step 9 | 20 |
 | =step37-desktop.sh= | modifiers, hover, clip, bad images, title bars, drag and drop, widgets, the tray; =wm.after=, =dragend=, =enter=, =wm.look=; =P9WM_GPU=on= too | 93 |
 | =step38-activate.sh= | a click on a notification brings its program's window, and it doesn't come by itself | 13 |
+| =step39-panels.sh= | warren's panels, alt-tab, screenshots, =/wm/clip=, =/wm/media=, what =:settings= keeps | 35 |
 | =step36-vnet.sh= | =experiments/vnet=: bytes both ways, 12 connections, a refusal, names; =/net= without it; run as step 35 | 12 |
 | =step34-view.sh= | p9view in a VM: =/wm= and sudo in a window, mounts shared or not, abuse by hand, doing without; p9greet under the real greetd; p9invite with shadow and with busybox; needs QEMU, no root | 111 |
 

@@ -65,7 +65,7 @@ func run(file string, args []string) error {
 		"clone": h.clone, "close": h.close, "picture": h.picture,
 		"read": h.read, "write": h.write, "listen": h.listen, "after": h.after, "spawn": h.spawn,
 		"follow": h.follow, "json": h.json, "width": h.width, "line": h.line, "lines": h.lines,
-		"imagesize": h.imagesize, "words": h.words,
+		"imagesize": h.imagesize, "shot": h.shot, "words": h.words, "icon": h.icon,
 	} {
 		sys.RawSetString(name, L.NewFunction(func(L *lua.LState) int {
 			n, err := f(L)
@@ -81,7 +81,7 @@ func run(file string, args []string) error {
 		arg.RawSetInt(i+1, lua.LString(a))
 	}
 	L.SetGlobal("arg", arg)
-	for name, src := range map[string]string{"widgets": scripts.Widgets, "modules": scripts.Modules} { // for require
+	for name, src := range map[string]string{"widgets": scripts.Widgets, "modules": scripts.Modules, "emoji": scripts.Emoji} { // for require
 		f, err := L.Load(strings.NewReader(src), name+".lua")
 		if err != nil {
 			return err

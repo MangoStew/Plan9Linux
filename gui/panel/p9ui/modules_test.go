@@ -48,6 +48,16 @@ func TestModules(t *testing.T) {
 		// a machine with nothing
 		`for _, n in ipairs{ "bat", "wifi", "wired", "bt", "light", "vol", "mic", "cpu", "mem", "temp" } do is(look(n), nil) end
 		is(M.use("cube"), false)`,
+		`said, follow = {}, {}
+		json = function(s) return s end
+		wm = { read = function(f) return said[f] or error("no") end, follow = function(f, fn) follow[f] = fn end }
+		is(look("bell"), nil) is(look("media"), nil) is(look("quick").text, nil)
+		said["notify/state"] = { unread = 2, quiet = false } follow["notify/event"]("new {}") is(M.state.bell, nil)
+		follow["notify/event"]("state x") is(M.state.bell.text, "2") is(M.state.bell.tip, "2 new notifications")
+		said["notify/state"] = { unread = 0, quiet = true } follow["notify/event"]() is(M.state.bell.text, nil) is(M.state.bell.off, true)
+		said["media/state"] = { player = "x", name = "X", status = "playing", title = ("é"):rep(40), artist = "Y" }
+		follow["media/event"]("x") is(M.state.media.text, ("é"):rep(28) .. "…") is(M.state.media.off, false)
+		said["media/state"].status = "stopped" follow["media/event"]("x") is(M.state.media, nil)`,
 		`local b = "/sys/class/power_supply/BAT0/"
 		files[b .. "type"], files[b .. "status"], files[b .. "capacity"] = "Battery", "Discharging", "50"
 		files[b .. "charge_now"], files[b .. "charge_full"], files[b .. "current_now"] = "1500", "3000", "1000"

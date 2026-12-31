@@ -120,13 +120,15 @@ warren.clock = "%H:%M"            -- in the middle; "%d %b  %H:%M  %A" without i
 warren.bartext = function(monitor) return "..." end   -- to say something else
 #+end_src
 
-The modules are =cpu mem temp wired wifi bt light vol mic bat= (=gui/lua/modules.lua=); one the machine has nothing for
+The modules are =media cpu mem temp wired wifi bt light vol mic bat bell quick= (=gui/lua/modules.lua=); one the machine has nothing for
 isn't there. The pointer on one says more. A click on =wifi= or =bt= has a menu (connman or NetworkManager, bluetoothctl), on =vol= or
-=mic= it mutes, and the wheel changes =vol= and =light=. In a bar of your own: =%{M:bat}=.
+=mic= it mutes, and the wheel changes =vol= and =light=. =media= is the song: a click pauses, button 3 is the next. =bell= counts the
+notifications not seen: a click lists them, button 3 is "do not disturb". =quick= opens the panel of that name. In a bar of your own: =%{M:bat}=.
 What is in the bar is 14 pixels apart; =%{O:14}= is 14 pixels of nothing, for a =bartext= of your own.
 
 =p9ui :menu= is warren's launcher (super-p): applications (desktop files) and the
-commands in =$PATH=, by some of their letters, those used often first. Scripts
+commands in =$PATH=, by some of their letters, those used often first. A sum (=2*(3+4)=) has its result first, =:heart= finds
+emoji, and =/report= files in =$HOME=; return copies the first two and opens a file (=xdg-open=). Scripts
 can ask with it: =ls | p9ui :menu -dmenu= prints the choice. =warren.menu = "fuzzel"=
 for another. It is Lua and shell, =gui/lua/menu.lua=: copy it, change it, and =warren.menu = "p9ui /home/me/menu.lua"=.
 
@@ -181,6 +183,28 @@ bar: =p9msg do volume up=. It uses wpctl, or else pactl; and brightnessctl.
 
 A window's own transparency works for Plan 9 windows too, if their program writes =alpha 1= to =shm=.
 
+** warren's panels
+
+All are scripts of p9ui's (=p9ui :notes -h= says more), in =gui/lua/=. The same key, escape or a click elsewhere closes one.
+
+| Script | Key (super-) | In the bar | =p9msg do= |  |
+|---+---+---+---+---|
+| =:notes= | n | the bell | =notes= | the notifications there were |
+| =:quick= | a | the sliders | =quick= | volume, brightness, Wi-Fi, Bluetooth, do not disturb, stay awake, what plays |
+| =:calendar= | d | the clock | =calendar= | the month |
+| =:clip= | v |  | =clipboard= | what was copied before |
+| =:switch= | o; alt-tab |  | =overview= | the windows of all workspaces, small |
+| =:shot= | shift-s; print |  | =shot= | a picture of the screen, a window or a part: a file in =Pictures/Screenshots=, and to paste |
+| =:settings= | i |  | =preferences= | colours, wallpaper, monitors, mouse and touchpad, when it locks and goes off |
+
+What =:settings= changes of monitors and mice is kept in =~/.config/p9wm/settings/= (=scale=, =arrange=, =input=), and goes before
+=init.lua=: delete a file there to have =init.lua='s again.
+
+An =init.lua= made before 2026-12-31 has a bar and keys of its own, without these. Add them (=p9wm -module init= prints a new
+one to copy from).
+
+A panel of your own: =ui.popup{ name = "NAME", ... }= (=gui/lua/widgets.lua=) and =warren.popup("NAME")=, which is =p9ui :NAME=.
+
 * Services: more in /wm
 
 A program that serves 9P on the socket =$P9SRV/wm/NAME= (=/srv/wm/NAME=) has
@@ -210,6 +234,7 @@ first line the heading; one to =urgent= stays until it is dismissed.
 #+begin_example
 make; echo make is done >/wm/notify/send
 p9msg -r notify/log                     # what you missed
+p9msg -w notify/ctl quiet 1             # do not disturb: only urgent ones show
 #+end_example
 
 =p9ui :osd= shows them, at the top right, and a click dismisses one; warren sees to both, unless
@@ -231,6 +256,10 @@ warren's bar does, unless =warren.tray= is false. It takes a D-Bus session bus, 
 dbus-daemon --session --nofork --address=unix:path=$XDG_RUNTIME_DIR/bus
 #+end_example
 
+=/wm/media= is what plays, by MPRIS on the same bus: =state= is JSON, =ctl= takes =toggle=, =next=, =seek 10= and so on (the top of
+=gui/session/p9session/media.go=). =/wm/clip= is what was in the snarf buffer: =list=, and =use ID= to =ctl= (=clip.go=). It is
+only in memory, and what a password manager copies isn't in it, if it says so as KeePassXC does.
+
 A new service in Go: package =wmsrv= does all but the files.
 
 =/wm/session= keeps the desktop's programs running (its
@@ -241,13 +270,17 @@ p9msg -w session/ctl lock               # or logout, restart NAME, ...
 p9msg -r session/programs
 p9msg -f session/event                  # locked, unlocked
 p9msg -w session/ctl idle 5             # minutes; 0: never
+p9msg -w session/ctl off 6              # the screen; suspend 30 battery: the machine
+p9msg -w session/ctl awake 1            # none of that, until awake 0
 #+end_example
 
 warren starts p9session. Unless =p9run= started p9wm, or with =warren.session = false=, it is =p9session -only notify=:
 no lock, no settings.
 
 It locks after 10 minutes without a key or the mouse; the line in
-=~/.config/p9wm/session/idle= is another number of minutes. A program whose
+=~/.config/p9wm/session/idle= is another number of minutes. After 11 the screen goes off (=session/off=), or one minute
+after a lock; it is dim for 30 seconds before. It never suspends, unless =session/suspend= says after how many minutes, and
+perhaps =battery=: then not on the mains. Any key or the mouse turns the screen on, and does nothing else. A program whose
 picture is watched stops the clock while its window shows: Wayland's by
 idle-inhibit (browsers, mpv), others by =awake 1= in their =shm=. =/wm/idle=
 has the milliseconds so far, and that window. It also locks before the
@@ -381,6 +414,11 @@ events from then on; reads block.
 | Keys (super-) |  |
 |---+---|
 | return, p, s | terminal, launcher, scratchpad |
+| a, n, d, v | panels: volume and networks, notifications, the month, what was copied |
+| o; alt-tab (without super) | all windows, small; the window before, while alt is held the next ones |
+| i | settings |
+| shift-s; print (without super) | a picture of the screen |
+| play, next, previous keys (without super) | the song |
 | shift-p | lock, log out, suspend, restart, shut down |
 | 1..9, tab, [ ] | workspace (shift-1..9: send the window), the last one, previous/next |
 | j k, arrows | focus; with shift: move the window |
@@ -396,4 +434,4 @@ events from then on; reads block.
 | shift-r, shift-q | reload, quit |
 
 The bar has the workspaces, the layout and the current window's title at the left, the time in the middle, the modules at
-the right. In it: click a workspace to go there, the layout's name for the next layout.
+the right. In it: click a workspace to go there, the layout's name for the next layout, the time for the month.

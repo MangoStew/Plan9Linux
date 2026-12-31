@@ -50,7 +50,10 @@ it doesn't move.
 - =gui/lua/=: the desktop's own scripts, all in one folder; =lua.go= embeds them. For p9wm (Lua 5.4): =warren.lua=, and
   =greet.lua=, the login screen's policy. For p9ui (Lua 5.1), as =p9ui :NAME=: =menu= the launcher (awk and find look for
   programs), =bar= a bar for scripts and warren, =wall= the wallpaper, =power= the power menu, =osd= notifications and levels,
-  =lock=, =login=.
+  =lock=, =login=; warren's panels =notes=, =quick=, =calendar=, =clip=, =switch=, =shot=, =settings= (=popups= in =warren.lua=
+  opens and closes them); =emoji.lua= is only a list, for =menu=.
+- =gui/icon=: finds a program's icon by its name, for p9session's tray and =wm.icon= of p9ui.
+  =gui/panel/emoji.go=: pictures in a font (CBDT), so that p9ui's text has emoji.
 - =gui/p9wm/panel.go=, =core.c= "panels": bars and wallpapers, windows that aren't in =wins=;
   use =anywin= for what concerns both. =gui/panel/=: the Go client, with drawing (=raster.go= fills outlines) and fonts.
 - =gui/panel/p9ui=: =/wm/ui=. =serve.go= the files, =list.go= the drawing commands, =path.go= outlines and
@@ -76,6 +79,7 @@ it doesn't move.
 - =gui/wmsrv=: the connection to p9wm's files that all our Go programs use (=Dial=, =Read=, =Write=; =panel.Desk= is one).
 - =gui/panel/p9ui/carry.go=: drag and drop between canvases. =gui/lua/widgets.lua=: the widgets, in Lua.
   =gui/lua/modules.lua=: the bar's battery, Wi-Fi, volume and so on; it reads =/sys= and =/proc=, and asks the usual programs.
+- =gui/session/p9session/idle.go=, =light.go=: dim, lock, screen off, suspend; =clip.go=, =media.go=: =/wm/clip=, =/wm/media=.
 - =gui/session/p9session/tray.go=, =dbus.go=: =/wm/tray=, and what D-Bus it takes, by godbus.
 - =gui/p9wm/services.go=, =gui/wmsrv=: other programs' trees in =/wm=: =gui/session/p9session=
   (=notify.go=, =notifybus.go=, =settings.go=, the rest is =/wm/session=). The lock: =gui/p9wm/lock.go=, =gui/session/p9auth=; its looks:

@@ -7,6 +7,13 @@
 -- often comes first. If nothing matches, return runs what was typed, by sh
 -- (with -dmenu, prints it); ctrl-t does so whatever matches.
 --
+-- It also has, without -dmenu:
+--	2*(3+4)		what that is; return copies it. + - * / ^ %, pi, sqrt, sin, cos, tan,
+--			asin, acos, atan, ln, log (base 10), exp, abs, floor, ceil, round,
+--			min, max; angles are in radians
+--	:heart		emoji and signs by name; return copies one
+--	/report		files and directories in $HOME, but hidden ones; return opens it
+--
 -- Up, down, ctrl-p, ctrl-n, tab, page up and down, the wheel: choose. ctrl-u:
 -- begin again; ctrl-w: a word less; ctrl-v: the snarf buffer. Escape, or a
 -- click elsewhere: nothing, and with -dmenu exit status 1. So does the event
@@ -34,7 +41,7 @@ do
 		end
 		i = i + 1
 	end
-	if opt.prompt == "" then opt.prompt = opt.dmenu and "choose" or "run" end
+	if opt.prompt == "" then opt.prompt = opt.dmenu and "choose" or "run, or  2+3  :emoji  /file" end
 end
 
 local function quoted(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
@@ -143,6 +150,7 @@ local function lower(s)
 end
 
 local usagefile = (os.getenv("XDG_CACHE_HOME") or "") ~= "" and os.getenv("XDG_CACHE_HOME") or os.getenv("HOME") .. "/.cache"
+local filelist = usagefile .. "/p9menu-files"
 usagefile = usagefile .. "/p9menu"	-- its name when it was a program
 local usage = {}	-- how often each id was run
 
@@ -191,7 +199,7 @@ local function load()
 			for k in keywords:gmatch("[^;]+") do add(k) end
 			add(plain) add(generic) add(argv[1]:match("[^/]*$"))
 			items[#items + 1] = { id = id, name = name, low = lower(name), about = about, also = also,
-				argv = argv, dir = dir, terminal = terminal == "true", used = usage[id] or 0 }
+				argv = argv, icon = icon, dir = dir, terminal = terminal == "true", used = usage[id] or 0 }
 		end
 	end
 	-- what is used often, then applications, then commands, which are sorted
@@ -294,16 +302,11 @@ end
 local items, query, asked = {}, "", {}
 local found, sel, top = {}, 1, 1	-- found: items
 
-local was	-- the query that found is of
+local note	-- what to say where nothing is found
 
-local function search()
-	asked = {}
-	local q = lower(query)
-	for w in q:gmatch("%S+") do asked[#asked + 1] = w end
-	-- with letters added, no other than those there were
-	local among = was and q:sub(1, #was) == was and found or items
-	was, found, sel, top = q, items, 1, 1
-	if #asked == 0 then return end
+-- those of a list that match asked, the best first
+local function matching(among)
+	if #asked == 0 then return among end
 	local ms = {}
 	for _, it in ipairs(among) do
 		local s = rate(it, asked)
@@ -313,8 +316,99 @@ local function search()
 		if a[2] ~= b[2] then return a[2] > b[2] end
 		return a[3] < b[3]
 	end)
-	found = {}
-	for i, m in ipairs(ms) do found[i] = m[1] end
+	local t = {}
+	for i, m in ipairs(ms) do t[i] = m[1] end
+	return t
+end
+
+-- What a sum comes to, as text; nil if s isn't one. Nothing else that Lua can do
+-- gets as far as Lua.
+local sums = { pi = math.pi, sqrt = math.sqrt, sin = math.sin, cos = math.cos, tan = math.tan, asin = math.asin, acos = math.acos,
+	atan = math.atan, ln = math.log, log = math.log10, exp = math.exp, abs = math.abs, floor = math.floor, ceil = math.ceil,
+	round = function(x) return math.floor(x + 0.5) end, min = math.min, max = math.max }
+local function sum(s)
+	s = s:gsub("^%s*=", ""):gsub("%s*=%s*$", "")
+	if #s > 200 or not s:match("^[%w%s%.%+%-%*/%^%%%(%),]+$") or s:find("--", 1, true) then return nil end
+	local bare = s:gsub("(%d%.?)[eE]([%+%-]?%d)", "%1%2")	-- 1e3
+	for w in bare:gmatch("%a%w*") do if not sums[w] then return nil end end
+	if not bare:find("%d%s*[%+%-%*/%^%%]") and not bare:find("%a") and not bare:find("%)%s*[%+%-%*/%^%%]") then return nil end
+	local fn = loadstring("return (" .. s .. ")")
+	if not fn then return nil end
+	local ok, v = pcall(setfenv(fn, sums))
+	if not ok or type(v) ~= "number" or v - v ~= 0 then return nil end
+	if v == math.floor(v) and math.abs(v) < 1e15 then return ("%.0f"):format(v) end
+	return ("%.12g"):format(v)
+end
+
+local emoji
+local function emojis()
+	if not emoji then
+		emoji = {}
+		for l in require("emoji"):gmatch("[^\n]+") do
+			local e, words = l:match("^(%S+) (.*)$")
+			emoji[#emoji + 1] = { name = words, low = words, copy = e, sign = e, at = #emoji }
+		end
+	end
+	return emoji
+end
+
+-- The files are in a list, made anew each time that they are asked for; until it
+-- is there the last one does.
+local looking
+local again
+local function files()
+	if not looking then
+		looking = true
+		local new = quoted(filelist .. ".new")
+		os.execute("umask 077; mkdir -p " .. quoted(filelist:match("^(.*)/")))
+		spawn("umask 077; cd && find . -mindepth 1 \\( -name '.*' -o -name node_modules \\) -prune -o -print 2>/dev/null | cut -c3- | head -n 400000 >"
+			.. new .. "; mv " .. new .. " " .. quoted(filelist))
+	end
+	if #asked == 0 then
+		note = "a part of a file's name"
+		return {}
+	end
+	local f = io.open(filelist)
+	if not f then
+		note = "Looking..."
+		after(300, function() again() end)
+		return {}
+	end
+	f:close()
+	local c = "cat " .. quoted(filelist)
+	for _, w in ipairs(asked) do c = c .. " | grep -iF -e " .. quoted(w) end
+	f = io.popen(c .. " | head -n 500")
+	local t = {}
+	for i, l in ipairs(linesof(f)) do
+		local dir, name = l:match("^(.*)/([^/]+)$")
+		name = name or l
+		t[i] = { name = name, low = lower(name), about = dir, path = l, also = dir and { { dir, lower(dir) } }, at = i }
+	end
+	f:close()
+	return t
+end
+
+local was, base	-- a query, and what it found
+local function search()
+	asked, note = {}, nil
+	local q = lower(query)
+	local kind = not opt.dmenu and q:match("^[:/]")
+	for w in (kind and q:sub(2) or q):gmatch("%S+") do asked[#asked + 1] = w end
+	sel, top = 1, 1
+	if kind then
+		was = nil
+		found = matching(kind == ":" and emojis() or files())
+		return
+	end
+	-- with letters added, no other than those there were
+	local among = was and q:sub(1, #was) == was and base or items
+	was, base = q, matching(among)
+	found = base
+	local v = not opt.dmenu and sum(q)
+	if v then
+		found = { { name = "= " .. v, low = "= " .. v, copy = v, about = "copy" } }
+		for i, it in ipairs(base) do found[i + 1] = it end
+	end
 end
 
 -- ---- what is chosen ----
@@ -328,6 +422,14 @@ local function done(it, typed)
 	end
 	if not it then
 		spawn(typed)
+		quit()
+	end
+	if it.copy then
+		pcall(wm.write, "snarf", it.copy)
+		quit()
+	end
+	if it.path then
+		spawn("cd && exec xdg-open " .. quoted("./" .. it.path))
 		quit()
 	end
 	pcall(remember, it.id)	-- it runs all the same
@@ -358,10 +460,6 @@ do	-- no larger than the monitor
 	end
 end
 
-local settings = { size = { W, 2 * pad + input + rows * row }, keyboard = true, reserve = -1 }
-if opt.output ~= "" then settings.output = opt.output end
-local p = panel(settings)
-
 -- the accent, halfway to white: as text on the dark
 local bright = theme.accent:sub(1, 6):gsub("%x%x", function(h)
 	local v = tonumber(h, 16)
@@ -370,6 +468,25 @@ end)
 local size = opt.fontsize
 local function width(s) return textwidth(s, { size = size }) end
 
+local p	-- the panel
+local icons, asking = {}, {}	-- files, by name; those that are looked for
+
+local function icon(c, it, x, mid)	-- in the first column
+	local s = row - 10
+	if it.sign then return c:text(x + s / 2, mid, it.sign, { size = size, align = "center" }) end
+	local name = it.icon or ""
+	if name == "" or not wm.icon then return end
+	if icons[name] then
+		c:image(x, mid - s / 2, s, s, icons[name])
+	elseif not asking[name] then
+		asking[name] = true
+		wm.icon(name, function(file)
+			icons[name] = file
+			if file then p:redraw() end
+		end)
+	end
+end
+
 local function drawrow(c, it, y, chosen)
 	local plain, light, hint = theme.fg, bright, theme.dim
 	if chosen then
@@ -377,6 +494,10 @@ local function drawrow(c, it, y, chosen)
 		plain, light, hint = theme.ink, theme.ink, theme.ink:sub(1, 6) .. "aa"
 	end
 	local x, right, mid = 2 * pad, W - 2 * pad, y + row / 2
+	if not opt.dmenu then
+		icon(c, it, x, mid)
+		x = x + row
+	end
 	local hit = {}
 	if #asked > 0 then rate(it, asked, hit) end
 	local i = 1
@@ -390,6 +511,15 @@ local function drawrow(c, it, y, chosen)
 	if (it.about or "") ~= "" and right - x > 72 then
 		c:text(right, mid, it.about, { size = size, color = hint, align = "right", width = right - x - 24 })
 	end
+end
+
+local settings = { size = { W, 2 * pad + input + rows * row }, keyboard = true, reserve = -1 }
+if opt.output ~= "" then settings.output = opt.output end
+p = panel(settings)
+
+function again()	-- the list of files came
+	search()
+	p:redraw()
 end
 
 local loaded, early = false, {}	-- early: the keys before it was
@@ -409,6 +539,7 @@ function p.draw(c)
 	while q ~= "" and width(q) > room do q = q:gsub("^[^\128-\191]?[\128-\191]*", "") end	-- its end is what matters
 	if q ~= "" then c:text(x, mid, q, { size = size }) else c:text(x + 5, mid, opt.prompt, { size = size, color = theme.dim }) end
 	c:rect(x + width(q) + 1, mid - size * 0.6, 2, size * 1.2, { color = bright })
+	if note and #found == 0 then c:text(W / 2, pad + input + rows * row / 2, note, { size = size, color = theme.dim, align = "center" }) end
 	for i = 1, math.min(rows, #found - top + 1) do
 		drawrow(c, found[top + i - 1], pad + input + (i - 1) * row, top + i - 1 == sel)
 	end

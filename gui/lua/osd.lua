@@ -10,30 +10,8 @@ local function output() return wm.read("status"):match('"monitor":"([^"]*)"') en
 -- Notifications: one panel, the newest on top.
 
 local width, pad, gap, most = 340, 14, 8, 5
+local ui = require "widgets"
 local notes, stack = {}, nil
-
--- s in lines no wider than w, n at most.
-local function wrap(s, w, size, n)
-	local lines = {}
-	for par in (s .. "\n"):gmatch("(.-)\n") do
-		local line = ""
-		for word in par:gmatch("%S+") do
-			local more = line == "" and word or line .. " " .. word
-			if line ~= "" and textwidth(more, { size = size }) > w then
-				lines[#lines + 1] = line	-- not both at once: gopher-lua mixes them up
-				line = word
-			else
-				line = more
-			end
-		end
-		if line ~= "" then lines[#lines + 1] = line end
-	end
-	if #lines > n then
-		lines[n] = table.concat(lines, " ", n)	-- text cuts it, with a …
-		for i = #lines, n + 1, -1 do lines[i] = nil end
-	end
-	return lines
-end
 
 local function show()
 	if #notes == 0 then
@@ -97,7 +75,7 @@ wm.follow("notify/event", function(l)
 	local what, rest = l:match("^(%S+) (.*)$")
 	if what == "new" then
 		local n = json(rest)
-		n.lines = wrap(n.body, width - 2 * pad, 13, 4)
+		n.lines = ui.wrap(n.body, width - 2 * pad, 13, 4)
 		n.h = 2 * pad + 18 + 20 * #n.lines
 		if n.choices then n.h = n.h + 28 + 10 end
 		local at
