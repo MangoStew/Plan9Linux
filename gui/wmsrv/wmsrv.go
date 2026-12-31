@@ -173,8 +173,9 @@ func Serve(w *WM, name string, full, view srv9p.Node) error {
 	return err
 }
 
-// Events is an event file: each reader has the lines from its open on. One
-// that is waiting for a reader isn't put there again.
+// Events is an event file: each reader has the lines from its open on. A line
+// that still waits for a reader is there once, where it was said last: the end
+// is what is.
 type Events struct {
 	mu   sync.Mutex
 	open map[*eventHandle]bool
@@ -204,8 +205,8 @@ func (e *Events) Send(line string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for h := range e.open {
-		if slices.Contains(h.lines, line) {
-			continue
+		if i := slices.Index(h.lines, line); i >= 0 {
+			h.lines = slices.Delete(h.lines, i, i+1)
 		}
 		if len(h.lines) == maxQueue {
 			h.lines = h.lines[1:]

@@ -75,17 +75,18 @@ type session struct {
 	wm     *wmsrv.WM
 	events wmsrv.Events
 
-	mu      sync.Mutex
-	locked  bool
-	ending  bool
-	after   times
-	awake   bool
-	touched bool // since the last look
-	real    bool // p9wm has the display: not in a window, nor a test
-	light   light
-	reidle  chan struct{} // idle changed, or it was unlocked
-	progs   []*program
-	left    sync.WaitGroup
+	mu       sync.Mutex
+	locked   bool
+	toldLock bool // by an event
+	ending   bool
+	after    times
+	awake    bool
+	touched  bool // since the last look
+	real     bool // p9wm has the display: not in a window, nor a test
+	light    light
+	reidle   chan struct{} // idle changed, or it was unlocked
+	progs    []*program
+	left     sync.WaitGroup
 }
 
 func (s *session) state() string { // with mu held
@@ -101,7 +102,7 @@ func (s *session) told(line string) {
 	case line == "locked 1", line == "locked 0":
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.locked = line == "locked 1"
+		s.locked, s.toldLock = line == "locked 1", true
 		s.events.Send(s.state())
 		s.poke()
 	case line == "touched", line == "screen on":
@@ -323,6 +324,9 @@ func main() {
 		if want["session"] {
 			s.told(l)
 		}
+		if l == "snarf" || l == "snarf secret" {
+			clips.copies.Add(1)
+		}
 		if l == "snarf" && want["clip"] {
 			select {
 			case snarfed <- struct{}{}:
@@ -391,7 +395,12 @@ func main() {
 func (s *session) run(cmds []string) {
 	w := s.wm
 	if l, err := w.Read("locked"); err == nil && strings.TrimSpace(l) == "1" {
-		s.told("locked 1")
+		s.mu.Lock()
+		if !s.toldLock { // an event is newer than what we read
+			s.locked = true
+			s.events.Send(s.state())
+		}
+		s.mu.Unlock()
 	}
 	for _, c := range cmds {
 		s.add(c)

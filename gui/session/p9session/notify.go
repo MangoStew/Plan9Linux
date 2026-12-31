@@ -94,6 +94,7 @@ type past struct {
 	Body   string `json:"body"`
 	App    string `json:"app"`
 	Seen   bool   `json:"seen"`
+	from   string // if it wasn't shown
 }
 
 type notes struct {
@@ -155,8 +156,12 @@ func (s *notes) put(n *note, old int, after time.Duration) (int, error) {
 		n.ID = old
 		s.shown[slices.Index(s.shown, o)] = n
 	} else {
-		s.last++
-		n.ID = s.last
+		if n.from != "" && slices.ContainsFunc(s.past, func(p *past) bool { return p.ID == old && p.from == n.from }) {
+			n.ID = old // one that wasn't shown: the same line in the list again
+		} else {
+			s.last++
+			n.ID = s.last
+		}
 		hidden = s.quiet && !n.Urgent
 		if !hidden && len(s.shown) == maxShown {
 			// an urgent one only for want of others: nobody is to push it out
@@ -168,6 +173,9 @@ func (s *notes) put(n *note, old int, after time.Duration) (int, error) {
 		}
 	}
 	s.remember(n)
+	if hidden {
+		s.past[len(s.past)-1].from = n.from
+	}
 	mark := " "
 	if n.Urgent {
 		mark = "!"
@@ -187,7 +195,9 @@ func (s *notes) put(n *note, old int, after time.Duration) (int, error) {
 	s.state(true)
 	if hidden {
 		if n.tell != nil {
-			go n.tell([]signal{{"NotificationClosed", []any{uint32(n.ID), expired}}})
+			time.AfterFunc(100*time.Millisecond, func() { // first it is to know the number
+				n.tell([]signal{{"NotificationClosed", []any{uint32(n.ID), expired}}})
+			})
 		}
 		return n.ID, nil
 	}
@@ -204,7 +214,7 @@ func (s *notes) put(n *note, old int, after time.Duration) (int, error) {
 
 // remember is with mu held.
 func (s *notes) remember(n *note) {
-	p := &past{n.ID, time.Now().Unix(), n.Urgent, n.Title, n.Body, n.App, false}
+	p := &past{n.ID, time.Now().Unix(), n.Urgent, n.Title, n.Body, n.App, false, ""}
 	if i := slices.IndexFunc(s.past, func(p *past) bool { return p.ID == n.ID }); i >= 0 {
 		s.past = slices.Delete(s.past, i, i+1)
 	}

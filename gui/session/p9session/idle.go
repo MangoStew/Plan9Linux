@@ -87,6 +87,8 @@ func (s *session) poke() { // with mu held
 	}
 }
 
+var lookAgain = 30 * time.Second // after a lock that failed; whether there is power
+
 // The steps, in the order in which they are looked at.
 const (
 	dimmed = iota
@@ -96,12 +98,13 @@ const (
 	nsteps
 )
 
-// due says when each step is, counted from the last input; 0: not at all.
-func (t times) due(locked, awake, mains bool) (at [nsteps]time.Duration) {
+// due says when each step is, counted from the last input; 0: not at all. It
+// was locked at lockedAt.
+func (t times) due(locked bool, lockedAt time.Duration, awake, mains bool) (at [nsteps]time.Duration) {
 	at[off] = t.off
 	if locked {
 		if t.off > 0 {
-			at[off] = min(t.off, lockedOff)
+			at[off] = min(t.off, lockedAt+lockedOff)
 		}
 	} else {
 		at[locks] = t.lock
@@ -130,7 +133,8 @@ func (t times) due(locked, awake, mains bool) (at [nsteps]time.Duration) {
 func (s *session) watchIdle() {
 	t := time.NewTimer(0)
 	var done [nsteps]bool
-	var last time.Duration
+	var last, lockedAt, slept, again time.Duration
+	was := false
 	failed := ""
 	for {
 		select {
@@ -155,13 +159,33 @@ func (s *session) watchIdle() {
 		now := time.Duration(ms) * time.Millisecond
 		if touched || now < last { // somebody is there
 			done = [nsteps]bool{}
+			lockedAt, slept, again = 0, 0, 0
 			s.light.restore()
 		}
 		last = now
+		if locked && !was {
+			lockedAt = now
+		}
+		was = locked
 		next, did := never, false
-		for step, at := range after.due(locked, awake, onMains()) {
+		mains := onMains()
+		if after.battery && after.suspend > 0 && mains {
+			next = lookAgain // nobody tells us when it is unplugged
+		}
+		steps := after.due(locked, lockedAt, awake, mains)
+		if at := steps[dimmed]; done[dimmed] && !locked && (at == 0 || at > now) { // it is to stay awake now, say
+			done[dimmed] = false
+			s.light.restore()
+		}
+		for step, at := range steps {
 			if at == 0 || done[step] {
 				continue
+			}
+			switch step {
+			case locks:
+				at = max(at, again)
+			case sleeps:
+				at += slept
 			}
 			if at > now {
 				next = min(next, at-now)
@@ -172,11 +196,16 @@ func (s *session) watchIdle() {
 			case dimmed:
 				s.light.dim()
 			case locks:
-				if err := s.wm.Ctl("lock"); err != nil && err.Error() != failed { // once: it is the same every time
+				err := s.wm.Ctl("lock")
+				if err == nil {
+					failed = ""
+					break
+				}
+				done[locks], again = false, now+lookAgain
+				next = min(next, lookAgain)
+				if err.Error() != failed { // once: it is the same every time
 					failed = err.Error()
 					go s.complain("the screen can't lock when idle: " + failed)
-				} else if err == nil {
-					failed = ""
 				}
 			case off:
 				if err := s.wm.Ctl("screen off"); err != nil {
@@ -185,6 +214,9 @@ func (s *session) watchIdle() {
 				s.light.restore() // for when it is on again
 			case sleeps:
 				s.suspend()
+				// awake, and maybe by itself: it sleeps again after as long
+				done[sleeps], slept = false, now
+				next = min(next, after.suspend)
 			}
 		}
 		if did { // and it may have been touched meanwhile

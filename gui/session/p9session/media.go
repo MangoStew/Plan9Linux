@@ -39,6 +39,9 @@ const (
 type player struct {
 	bus, owner string
 	rank       int // the higher the sooner
+	news       int // times it said something
+	known      bool
+	asked      bool // and hasn't answered yet
 
 	Player   string  `json:"player"`
 	Name     string  `json:"name"`
@@ -62,10 +65,16 @@ type media struct {
 }
 
 func (m *media) current() *player { // with mu held
-	if len(m.l) == 0 {
+	var l []*player // that have said what they play
+	for _, p := range m.l {
+		if p.known {
+			l = append(l, p)
+		}
+	}
+	if len(l) == 0 {
 		return nil
 	}
-	return slices.MaxFunc(m.l, func(a, b *player) int { return a.rank - b.rank })
+	return slices.MaxFunc(l, func(a, b *player) int { return a.rank - b.rank })
 }
 
 func (m *media) state() string { // with mu held
@@ -146,7 +155,12 @@ func (m *media) watch(addr string) error {
 			m.mu.Lock()
 			for _, p := range m.l {
 				if p.owner == s.Sender {
+					p.news++
 					m.set(p, dict(s.Body[1]))
+					if !p.known && !p.asked { // it wasn't ready when it came
+						p.asked = true
+						go m.ask(c, p)
+					}
 				}
 			}
 			m.say()
@@ -156,28 +170,51 @@ func (m *media) watch(addr string) error {
 	return errors.New("the bus is gone")
 }
 
+// came is a new player. What it plays it is asked for meanwhile: one that hangs
+// mustn't keep the others waiting.
 func (m *media) came(c *dbus.Conn, bus, owner string) {
-	p := &player{bus: bus, owner: owner, Player: clean(strings.TrimPrefix(bus, mpris), maxApp), Status: "stopped"}
+	p := &player{bus: bus, owner: owner, asked: true, Player: clean(strings.TrimPrefix(bus, mpris), maxApp), Status: "stopped"}
 	p.Name = p.Player
-	if v, err := call(c, bus, mprisObj, propIface+".Get", "org.mpris.MediaPlayer2", "Identity"); err == nil && len(v) == 1 {
-		if w, ok := v[0].(dbus.Variant); ok {
-			if s, _ := w.Value().(string); s != "" {
-				p.Name = clean(s, maxApp)
-			}
-		}
-	}
-	v, err := call(c, bus, mprisObj, propIface+".GetAll", mprisIface)
-	if err != nil || len(v) != 1 {
-		return
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if len(m.l) >= maxPlayers {
 		return
 	}
 	m.l = append(m.l, p)
-	m.set(p, dict(v[0]))
-	m.say()
+	go m.ask(c, p)
+}
+
+func (m *media) ask(c *dbus.Conn, p *player) {
+	name := ""
+	if v, err := call(c, p.bus, mprisObj, propIface+".Get", "org.mpris.MediaPlayer2", "Identity"); err == nil && len(v) == 1 {
+		if w, ok := v[0].(dbus.Variant); ok {
+			name, _ = w.Value().(string)
+		}
+	}
+	for {
+		m.mu.Lock()
+		news := p.news
+		m.mu.Unlock()
+		v, err := call(c, p.bus, mprisObj, propIface+".GetAll", mprisIface)
+		m.mu.Lock()
+		if err == nil && len(v) == 1 && p.news != news { // the answer may be older than that
+			m.mu.Unlock()
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		defer m.mu.Unlock()
+		p.asked = false
+		if err != nil || len(v) != 1 {
+			return
+		}
+		p.known = true
+		if name != "" {
+			p.Name = clean(name, maxApp)
+		}
+		m.set(p, dict(v[0]))
+		m.say()
+		return
+	}
 }
 
 // set is with mu held.
@@ -244,6 +281,9 @@ func (m *media) position() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if len(v) != 1 {
+		return "", errors.New("it doesn't say")
+	}
 	w, _ := v[0].(dbus.Variant)
 	n, _ := w.Value().(int64)
 	return strconv.FormatFloat(float64(n)/1e6, 'f', 1, 64) + "\n", nil
@@ -255,6 +295,9 @@ func (m *media) players() (string, error) {
 	var b strings.Builder
 	now := m.current()
 	for _, p := range m.l {
+		if !p.known {
+			continue
+		}
 		mark := " "
 		if p == now {
 			mark = "*"
@@ -269,7 +312,7 @@ func (m *media) ctl(l string) error {
 	if len(f) == 2 && f[0] == "player" {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		i := slices.IndexFunc(m.l, func(p *player) bool { return p.Player == f[1] })
+		i := slices.IndexFunc(m.l, func(p *player) bool { return p.known && p.Player == f[1] })
 		if i < 0 {
 			return errors.New("no such player")
 		}

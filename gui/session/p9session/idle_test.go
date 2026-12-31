@@ -13,17 +13,19 @@ func TestDue(t *testing.T) {
 		t                    times
 		locked, awake, mains bool
 		want                 [nsteps]time.Duration
+		lockedAt             time.Duration
 	}{
-		{times{lock: 10 * m, off: 11 * m}, false, false, true, [nsteps]time.Duration{10*m - 30*time.Second, 10 * m, 11 * m, 0}},
-		{times{lock: 10 * m, off: 11 * m}, true, false, true, [nsteps]time.Duration{0, 0, m, 0}},
-		{times{off: m}, false, false, true, [nsteps]time.Duration{45 * time.Second, 0, m, 0}},
-		{times{lock: 10 * m, off: 11 * m, suspend: 20 * m, battery: true}, false, false, true, [nsteps]time.Duration{10*m - 30*time.Second, 10 * m, 11 * m, 0}},
-		{times{suspend: 20 * m, battery: true}, false, false, false, [nsteps]time.Duration{0, 0, 0, 20 * m}},
-		{times{lock: 10 * m, off: 11 * m, suspend: 20 * m}, false, true, false, [nsteps]time.Duration{}},
-		{times{lock: 10 * m, off: 11 * m, suspend: 20 * m}, true, true, false, [nsteps]time.Duration{0, 0, m, 0}},
-		{times{}, true, false, false, [nsteps]time.Duration{}},
+		{times{lock: 10 * m, off: 11 * m}, false, false, true, [nsteps]time.Duration{10*m - 30*time.Second, 10 * m, 11 * m, 0}, 0},
+		{times{lock: 10 * m, off: 11 * m}, true, false, true, [nsteps]time.Duration{0, 0, m, 0}, 0},
+		{times{lock: 10 * m, off: 15 * m}, true, false, true, [nsteps]time.Duration{0, 0, 11 * m, 0}, 10 * m},
+		{times{off: m}, false, false, true, [nsteps]time.Duration{45 * time.Second, 0, m, 0}, 0},
+		{times{lock: 10 * m, off: 11 * m, suspend: 20 * m, battery: true}, false, false, true, [nsteps]time.Duration{10*m - 30*time.Second, 10 * m, 11 * m, 0}, 0},
+		{times{suspend: 20 * m, battery: true}, false, false, false, [nsteps]time.Duration{0, 0, 0, 20 * m}, 0},
+		{times{lock: 10 * m, off: 11 * m, suspend: 20 * m}, false, true, false, [nsteps]time.Duration{}, 0},
+		{times{lock: 10 * m, off: 11 * m, suspend: 20 * m}, true, true, false, [nsteps]time.Duration{0, 0, m, 0}, 0},
+		{times{}, true, false, false, [nsteps]time.Duration{}, 0},
 	} {
-		if got := c.t.due(c.locked, c.awake, c.mains); got != c.want {
+		if got := c.t.due(c.locked, c.lockedAt, c.awake, c.mains); got != c.want {
 			t.Errorf("%+v locked %v awake %v mains %v: %v, not %v", c.t, c.locked, c.awake, c.mains, got, c.want)
 		}
 	}

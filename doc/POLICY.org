@@ -226,7 +226,7 @@ cat palette.sh >/wm/settings/colors     # with the full tree mounted
 p9msg -w settings/colors reset
 #+end_example
 
-It tells the policy with =do settings KEY=RRGGBB ...= and =do wallpaper FILE=. warren
+It tells the policy with =do settings KEY=RRGGBB ...= and =do wallpaper FILE= (without a file after a reset: the policy's own). warren
 recolours borders, menus, bar and new terminals, open ones not, and keeps it all in a reload.
 What isn't set there comes from =init.lua=, else from =~/.config/theme/current.sh=
 (=accent bg bg_alt border fg fg_dim urgent=) and =~/.config/theme/wallpaper= if they exist,

@@ -57,7 +57,11 @@ func busSocket() string {
 
 // watchSleep does it until something fails.
 func watchSleep(addr string, lock func()) error {
-	c, told, err := dialBus(addr)
+	c, told, err := dialWith(addr, func(m *dbus.Message) {
+		if m.Type != dbus.TypeMethodReply { // one is what we ask for
+			closeFDs(m)
+		}
+	})
 	if err != nil {
 		return err
 	}
@@ -66,6 +70,9 @@ func watchSleep(addr string, lock func()) error {
 	defer cancel()
 	if err := c.AddMatchSignalContext(ctx, dbus.WithMatchSender(login1), dbus.WithMatchObjectPath(loginObj),
 		dbus.WithMatchInterface(manager), dbus.WithMatchMember("PrepareForSleep")); err != nil {
+		return err
+	}
+	if _, err := call(c, busName, busObj, busName+".AddMatch", "type='signal',sender='"+busName+"',member='NameOwnerChanged',arg0='"+login1+"'"); err != nil {
 		return err
 	}
 	delay := dbus.UnixFD(-1)
@@ -91,6 +98,14 @@ func watchSleep(addr string, lock func()) error {
 		return err
 	}
 	for m := range told {
+		// another logind knows nothing of what the one before had promised
+		var name, was, is string
+		if m.Name == busName+".NameOwnerChanged" && m.Sender == busName && dbus.Store(m.Body, &name, &was, &is) == nil && name == login1 && is != "" {
+			if err := inhibit(); err != nil {
+				return err
+			}
+			continue
+		}
 		if m.Name != manager+".PrepareForSleep" || len(m.Body) != 1 {
 			continue
 		}

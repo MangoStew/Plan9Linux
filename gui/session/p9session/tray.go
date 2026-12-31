@@ -293,6 +293,12 @@ func (t *tray) add(c *dbus.Conn, sender, what string) {
 	t.items = append(t.items, i)
 	i.poke() // before drop can close it
 	t.mu.Unlock()
+	if _, err := call(c, busName, busObj, busName+".GetNameOwner", i.owner); err != nil { // it left before it was in the list
+		t.mu.Lock()
+		t.drop(i)
+		t.mu.Unlock()
+		return
+	}
 	c.Emit(watcherObj, watcher+".StatusNotifierItemRegistered", i.service+string(i.path))
 	for range i.dirty { // until drop
 		t.ask(c, i)

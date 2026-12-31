@@ -1702,3 +1702,28 @@ the desktop / on the slow machine (N4020):
   change it goes once more, without loss. Text that scrolls stays QOI.
 - All squares go in one write: each write of its own costs several round trips.
 - Not tried: a slow or real network (glados was off), a real film's player.
+
+** A review of what is new (2026-12-31; headless only, tty2 untried)
+
+Three reviews of the last stage: p9wm's core and pictures, p9session, warren's panels. They found 36 mistakes, nearly all shown to
+happen, and all are mended. A fourth, of who may do what (keys, tokens, p9view, the lock), didn't run. The worst:
+
+- =p9ui :switch= gave a file name to =rm -rf= without quotes: with a blank in =TMPDIR= it deleted another directory.
+- A media player that answers nonsense ended p9session, and with it the lock when idle.
+- An idle lock that failed was never tried again. =screen on= and coming back from another VT didn't start the time anew, so the
+  screen went off, or the machine to sleep, at once.
+- A number too large in =settings/arrange= left p9wm without a policy, the built-in one too: no bar and no keys.
+- Pasting a screenshot into Wayland programs never worked: =ctl image FILE= was always "bad ctl message", and shot.lua hid it.
+- A key held while the screen went off stayed down; its going up, or a film's end, turned the screen on.
+- A picture that failed on a bad network wasn't sent again until something changed; and one that failed ended compression for good.
+- An event file dropped a line that was still waiting: for "playing, paused, playing" a slow reader ended with paused.
+- A title like =2 0= was taken for warren's own notes in its status, and after a reload every event failed.
+
+What they have in common: two sides that each pass their tests, and an error between them that nobody sees (=pcall=, =2>/dev/null=).
+
+- *=kill= of p9desk left the other desktop running*: =p9 rfork= waits for its command and didn't pass signals on. It does now.
+- *Step 32's failure* is no wrong blur. What the screen shows was right each time; the =dump= made a moment later had 2 pixels
+  in a row of the bare background where a window's border belongs, and the next dump had not. 1488 pictures drawn and read
+  again with the same content showed none. So the GPU (AMD, Mesa) or its driver now and then leaves a few out. The test takes
+  up to 16 such pixels once, if the screen is right, and says so; a blur that is wrong is more, and stays.
+- Not tested: a tap of Alt that wakes the monitors (=kms.c=, by reading only), as no test has a keyboard there.

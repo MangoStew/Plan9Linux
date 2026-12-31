@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"time"
@@ -25,12 +26,16 @@ const (
 // dialBus connects to a bus. Signals come one after another, as they were
 // sent; at the end their channel is closed.
 func dialBus(addr string) (*dbus.Conn, <-chan *dbus.Signal, error) {
+	return dialWith(addr, closeFDs)
+}
+
+func dialWith(addr string, seen dbus.Interceptor) (*dbus.Conn, <-chan *dbus.Signal, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	late := time.AfterFunc(10*time.Second, cancel)
 	defer late.Stop()
 	c, err := dbus.Connect(addr, dbus.WithContext(ctx),
 		dbus.WithSignalHandler(dbus.NewSequentialSignalHandler()),
-		dbus.WithIncomingInterceptor(closeFDs))
+		dbus.WithIncomingInterceptor(seen))
 	if err != nil {
 		cancel()
 		return nil, nil, err
@@ -40,19 +45,41 @@ func dialBus(addr string) (*dbus.Conn, <-chan *dbus.Signal, error) {
 	return c, told, nil
 }
 
-// closeFDs closes what comes with calls and signals: we take none.
+// closeFDs closes the files that come with a message: we take none.
 func closeFDs(m *dbus.Message) {
-	if m.Type != dbus.TypeMethodCall && m.Type != dbus.TypeSignal {
-		return
-	}
+	fds := map[int]bool{} // one may be named twice
 	for _, v := range m.Body {
-		switch v := v.(type) {
-		case dbus.UnixFD:
-			syscall.Close(int(v))
-		case []dbus.UnixFD:
-			for _, fd := range v {
-				syscall.Close(int(fd))
-			}
+		fdsIn(reflect.ValueOf(v), fds)
+	}
+	for fd := range fds {
+		syscall.Close(fd)
+	}
+}
+
+// fdsIn finds them in variants, lists and structs as well.
+func fdsIn(v reflect.Value, fds map[int]bool) {
+	switch v.Kind() {
+	case reflect.Interface, reflect.Pointer:
+		fdsIn(v.Elem(), fds)
+	case reflect.Slice, reflect.Array:
+		switch v.Type().Elem().Kind() {
+		case reflect.Uint8, reflect.String, reflect.Int64, reflect.Float64: // a picture, say
+			return
+		}
+		for i := range v.Len() {
+			fdsIn(v.Index(i), fds)
+		}
+	case reflect.Map:
+		for i := v.MapRange(); i.Next(); {
+			fdsIn(i.Value(), fds)
+		}
+	case reflect.Struct:
+		if w, ok := v.Interface().(dbus.Variant); ok {
+			fdsIn(reflect.ValueOf(w.Value()), fds)
+		}
+	case reflect.Int32:
+		if fd, ok := v.Interface().(dbus.UnixFD); ok {
+			fds[int(fd)] = true
 		}
 	}
 }

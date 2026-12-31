@@ -55,10 +55,9 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    =/usr/local/bin= is still of 2026-12-23). A large kitty: type, scroll, =seq 200000=, type in one while two
    others print; then p9wm.log must not say "can't use a ... buffer". On the slow machine's own screen
    the user can't tell native from Wayland (2026-12-24), and its log has no such line. The desktop's tty2 untried.
-- [ ] 1o. =step32-blur.sh= fails now and then ("as if all blurs were new", largest difference 119): 1 run in 3 or 4,
-   before the sockets were general and after. Not looked into.
-- [ ] 1x. =step13-ports.sh sock= fails when the machine is busy ("slow: the pointer's last place"): the program sleeps 9 s, and the
-   script may take longer to move the pointer 400 times. The test's fault: let the program wait for a file instead.
+- [X] 1o. =step32-blur.sh= failed now and then: not a blur, but two pixels that the GPU left out of a dump, not of the screen
+   (doc/RESULTS.org, "A review of what is new"). The test now tells the two apart.
+- [X] 1x. =step13-ports.sh sock= failed when the machine was busy: the program now waits for the script, not 9 s.
 - [ ] 1v. The bar and the wallpaper, =p9ui :bar= and =:wall= (=p9panel= until 2026-12-24), on tty2 (needs you): clicks and
    the date on the bar, =p9msg do wallpaper FILE=, two monitors, another scale. Headless only, tty2 untried.
 - [ ] 1w. What a desktop made of scripts needs, on tty2 (needs you): =p9ui gui/examples/widgets.lua= twice: drag it by its title
@@ -298,13 +297,13 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step4-policy.sh= | policy and events | 45 |
 | =step5-wsys.sh= | window views, =-ns=; see its top for p9mountd | 18 with p9mountd, 13 without |
 | =step6-outputs.sh= | monitors, faked with =ctl outputs A 800x600 B 1000x700= | 32 |
-| =step7-wayland.sh= | real kitty; a menu and bars | 48 |
+| =step7-wayland.sh= | real kitty; a menu and bars; a picture to paste | 49 |
 | =step8-files.sh= | window files; run as step 5 | 61 with p9mountd |
 | =step9-import.sh= | import/export between two p9d; run as step 5. =P9D= from =guix build -f guix-tools.scm= if the installed one is older | 17 |
 | =step10-sdl.sh= | SDL, OpenGL, chocolate-doom; run as step 5 | 33, on the GPU 35 |
 | =step11-gpu.sh= | GPU against CPU pixels with =ctl gpucheck=, OpenGL clients, viewports, explicit sync, input regions | 50 |
 | =step12-kms.sh= | kms.c with a faked seat and commits | 110 |
-| =step13-ports.sh= | emacs by p9wl, mpv, kitty by window files, on the GPU too; p9win's sockets and a rude program (=sock=); run as step 5 | 111 |
+| =step13-ports.sh= | emacs by p9wl, mpv, kitty by window files, on the GPU too; p9win's sockets and a rude program (=sock=); =p9wm -b win= far away, pictures that fail, the monitors off (=win=); run as step 5 | 129 |
 | =step14-views.sh= | wsyswin: a program sees only its own windows; run as step 5 |  |
 | =step15-warren.sh= | warren, its first =init.lua=, and the effects; needs a GPU or llvmpipe | 76 |
 | =step16-remote.sh= | rcpu, rexport, reconnecting, devices, =/env=; run as step 9 | 38 |
@@ -317,7 +316,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step24-daily.sh= | scales, on the CPU and the GPU; idle and its lock | 49 |
 | =step25-rude.sh= | Wayland and devdraw clients that break the rules | 11 |
 | =step26-any.sh= | =experiments/rcpu-any= and =res=, =make -j= with it; run as step 9 | 10, without p9mountd 8 |
-| =step30-desk.sh= | =p9wm -b win=, p9desk by a real sshd: picture, input, keys, snarf, sound, its end; run as step 9 | 39 |
+| =step30-desk.sh= | =p9wm -b win=, p9desk by a real sshd: picture, input, keys, snarf, sound, its end; run as step 9 | 41 |
 | =step27-panel.sh= | panels, p9ui :bar and :wall, warren's bar; the second half needs a GPU or llvmpipe | 88 |
 | =step28-menu.sh= | =p9ui :menu=, the launcher, by itself and warren's | 18 |
 | =step29-ui.sh= | p9ui: its files from the shell, scripts, windows, the power menu | 68 |
@@ -326,7 +325,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step35-ssh.sh= | import -ssh and exportfs by a real sshd here: directories, =/net=, connecting again, refusals, a key for one tree; run as step 9 | 20 |
 | =step37-desktop.sh= | modifiers, hover, clip, bad images, title bars, drag and drop, widgets, the tray; =wm.after=, =dragend=, =enter=, =wm.look=; =P9WM_GPU=on= too | 93 |
 | =step38-activate.sh= | a click on a notification brings its program's window, and it doesn't come by itself | 13 |
-| =step39-panels.sh= | warren's panels, alt-tab, screenshots, =/wm/clip=, =/wm/media=, what =:settings= keeps | 35 |
+| =step39-panels.sh= | warren's panels, alt-tab, screenshots, =/wm/clip=, =/wm/media=, what =:settings= keeps | 44 |
 | =step36-vnet.sh= | =experiments/vnet=: bytes both ways, 12 connections, a refusal, names; =/net= without it; run as step 35 | 12 |
 | =step34-view.sh= | p9view in a VM: =/wm= and sudo in a window, mounts shared or not, abuse by hand, doing without; p9greet under the real greetd; p9invite with shadow and with busybox; needs QEMU, no root | 111 |
 

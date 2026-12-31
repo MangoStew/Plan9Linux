@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"plan9linux/9p/srv9p"
 	"plan9linux/gui/wmsrv"
@@ -24,6 +26,7 @@ import (
 // event is "snarf secret".
 
 const (
+	clipWait    = 50 * time.Millisecond
 	maxClips    = 50
 	maxClip     = 1 << 20
 	maxClipHead = 300 // characters
@@ -38,13 +41,19 @@ type clips struct {
 	wm     *wmsrv.WM
 	mu     sync.Mutex
 	last   int
-	l      []clip // the last first
+	copies atomic.Int64 // p9wm said so many: snarf, or snarf secret
+	l      []clip       // the last first
 	events wmsrv.Events
 }
 
 // told is after p9wm's event snarf.
 func (c *clips) told() {
-	if s, err := c.wm.Read("snarf"); err == nil {
+	n := c.copies.Load()
+	s, err := c.wm.Read("snarf")
+	// What we got may be a later one, and a password: p9wm says so at the same
+	// time. A later one that isn't is read again anyway.
+	time.Sleep(clipWait)
+	if err == nil && c.copies.Load() == n {
 		c.add(s)
 	}
 }
