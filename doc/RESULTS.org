@@ -1626,3 +1626,15 @@ Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do w
   come unasked are closed by us (=closeFDs=).
 - Tried: a dbus-daemon with a logind and an icon of ours (go test, with -race), a bus that never answers, steps 20, 22, 24 and 37.
   Not with a real program's icon, nor a real suspend.
+
+** D-Bus's notifications come into /wm/notify (2026-12-31; headless only, tty2 untried)
+
+- p9session is =org.freedesktop.Notifications= on the session bus, in mako's place, and adds what D-Bus has and the files had not:
+  whose it is, a time of its own, one that replaces another, and choices (=choose ID N=). Lines of =event= without these are as before.
+- Only p9run's own p9session takes the name, as with the tray (else =-only notify,dbus=): one for a test would take the
+  notifications of the desktop it runs in. If mako has it already, ours waits in line and says so. A bus with mako's service file
+  starts mako when one is sent before p9session is there.
+- A program may replace or close only its own (by its connection). One that is gone doesn't come back with its old number, against
+  the specification: it gets a new one. notify-send -r from another process therefore makes a new one.
+- We say that we have no markup, but notify-send passes it on unasked: =b i u a img= and the entities are taken out.
+- A test bus's configuration needs =<allow eavesdrop="true"/>= in its policy: without a rule for receiving, no reply arrives.

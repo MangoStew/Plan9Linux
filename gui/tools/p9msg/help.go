@@ -94,7 +94,7 @@ Write to a file of p9wm's tree:
   settings/wallpaper       a file name; reset
   notify/send, notify/urgent
                            a notification
-  notify/ctl               dismiss ID, dismiss all
+  notify/ctl               dismiss ID, dismiss all, choose ID N
   session/ctl              lock, logout, idle MINUTES, restart|stop|start NAME
 settings, notify and session need p9session, which warren starts.
 `,

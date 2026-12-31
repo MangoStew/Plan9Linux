@@ -78,7 +78,7 @@ it doesn't move.
   =gui/lua/modules.lua=: the bar's battery, Wi-Fi, volume and so on; it reads =/sys= and =/proc=, and asks the usual programs.
 - =gui/session/p9session/tray.go=, =dbus.go=: =/wm/tray=, and what D-Bus it takes, by godbus.
 - =gui/p9wm/services.go=, =gui/wmsrv=: other programs' trees in =/wm=: =gui/session/p9session=
-  (=notify.go=, =settings.go=, the rest is =/wm/session=). The lock: =gui/p9wm/lock.go=, =gui/session/p9auth=; its looks:
+  (=notify.go=, =notifybus.go=, =settings.go=, the rest is =/wm/session=). The lock: =gui/p9wm/lock.go=, =gui/session/p9auth=; its looks:
   =gui/lua/lock.lua=, by =/wm/lockstate= and the panel layer =lock= (=lockdraw= in =core.c=).
   =gui/session/p9run= starts it all on a VT.
 - =gui/session/p9greet=: the login screen's program, =/wm/login=; =greetd.go=: greetd, which does what needs root. The

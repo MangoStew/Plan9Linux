@@ -129,13 +129,15 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    (=experiments/p9wl-wlroots=); main keeps p9wl. The rest would be ported there; p9wl goes only when steps 7, 10, 11, 17, 24, 25, 31 and 37 pass, and after tty2.
 - [ ] 1c6. p9session in D-Bus's place (the user's aim, 2026-12-31): what the desktop says over D-Bus becomes files under =/wm=, and
    in the end no dbus-daemon is needed. Done: the tray, sleep (as a client, by godbus). Then:
-   - notifications: =org.freedesktop.Notifications= into =/wm/notify=, instead of mako (1a);
+   - [X] notifications: =org.freedesktop.Notifications= into =/wm/notify=, instead of mako (=notifybus.go=). Headless only, tty2
+     untried. To try there: take mako's line out of =~/.config/p9wm/session/run=, then =notify-send -A yes=Yes -A no=No hello=
+     and a click on a button; a browser's or a chat's. Missing: pictures; a click doesn't bring a Wayland program's window to
+     the front (p9wl does nothing for xdg-activation's =activate=);
    - media players (MPRIS), and the portals (open a file, share the screen), as files;
    - last, p9session listens at =$XDG_RUNTIME_DIR/bus= itself, so that programs that only know D-Bus reach the files without a
      dbus-daemon. godbus reads and writes the messages; names, match rules, passing on and starting services are ours to write.
      The system bus (logind, NetworkManager, bluez) is another's, and stays.
-- [ ] 1a. Missing, for package =panel= or p9ui: D-Bus's notifications (mako shows
-   them), calendar, icons in the launcher.
+- [ ] 1a. Missing, for package =panel= or p9ui: calendar, icons in the launcher.
    To try on tty2 (needs you): warren's bar and its map, on by default.
 - [ ] 2. =/wm= under glenda on tty2: the user got "file does not exist" /
    "permission denied" reading =winid= and writing =label= (2026-12-21).
@@ -299,7 +301,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step17-x.sh= | X programs, a window's text; see its top | 19 |
 | =step18-two.sh= | step 9 and 16's main parts between two machines, by ssh to =FAR=user@host=; see its top | 30, without p9mountd there |
 | =step19-services.sh= | services in =/wm=, and =/wm/settings= | 23 |
-| =step20-notify.sh= | =/wm/notify= | 15 |
+| =step20-notify.sh= | =/wm/notify=, and D-Bus's in it | 26 |
 | =step21-rio.sh= | a window's files against rio(4), raw 9P | 66 |
 | =step22-lock.sh= | the lock, its looks (=p9ui :lock=), p9auth, p9session, p9run's restarts | 44 |
 | =step24-daily.sh= | scales, on the CPU and the GPU; idle and its lock | 49 |

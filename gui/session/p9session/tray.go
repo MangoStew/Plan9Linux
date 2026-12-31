@@ -142,16 +142,7 @@ func (t *tray) run() {
 		return
 	}
 	t.icons = dir
-	said := ""
-	for {
-		if addr := sessionBus(); addr != "" {
-			if err := t.watch(addr); err != nil && err.Error() != said {
-				said = err.Error()
-				log.Printf("tray: %s", said)
-			}
-		}
-		time.Sleep(3 * time.Second)
-	}
+	onBus("tray", t.watch)
 }
 
 // watch is on the bus until that ends.

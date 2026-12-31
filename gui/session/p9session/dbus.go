@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +13,7 @@ import (
 )
 
 // D-Bus, by godbus: what other programs only say there, p9session puts into
-// files (tray.go) or acts on (sleep.go).
+// files (tray.go, notifybus.go) or acts on (sleep.go).
 
 const (
 	busName = "org.freedesktop.DBus"
@@ -74,6 +75,20 @@ func sessionBus() string {
 		}
 	}
 	return ""
+}
+
+// onBus runs watch, which is there until the bus ends, whenever there is one.
+func onBus(name string, watch func(addr string) error) {
+	said := ""
+	for {
+		if addr := sessionBus(); addr != "" {
+			if err := watch(addr); err != nil && err.Error() != said {
+				said = err.Error()
+				log.Printf("%s: %s", name, said)
+			}
+		}
+		time.Sleep(3 * time.Second)
+	}
 }
 
 func unixAddr(path string) string { return "unix:path=" + dbus.EscapeBusAddressValue(path) }

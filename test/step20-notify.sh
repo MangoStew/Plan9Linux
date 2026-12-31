@@ -4,10 +4,11 @@
 cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 export PATH="$PWD/bin:$PATH" NAMESPACE=$T/ns P9SRV=$T/srv
-unset DISPLAY WAYLAND_DISPLAY
+unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+export XDG_RUNTIME_DIR=$T/ns	# no bus but ours
 mkdir -p "$T/ns" "$T/srv"
-P= Q= F=
-trap 'kill $P $Q $F 2>/dev/null; rm -rf "$T"' EXIT
+P= Q= F= D= U= N=
+trap 'kill $P $Q $F $D $U $N 2>/dev/null; rm -rf "$T"' EXIT
 pass=0 fail=0
 t() { eval "$1"; }
 waitfor() { for i in $(seq 60); do eval "$1" >/dev/null 2>&1 && return 0; sleep 0.05; done; return 1; }
@@ -47,9 +48,50 @@ check "a flood pushes no urgent one out" t "now >$T/now; [ \$(wc -l <$T/now) = 5
 p9msg -w notify/ctl dismiss all
 check "dismiss all"       t "[ -z \"\$(now)\" ] && ev 'gone 2'"
 check "only what was asked for" t "! p9msg -r session/state && ! p9msg -r settings/colors && ! p9session -only nonsense && ! p9session -only notify true"
+
+# D-Bus's: notify-send is a program that knows only that
+if command -v dbus-daemon >/dev/null && command -v notify-send >/dev/null; then
+	export DBUS_SESSION_BUS_ADDRESS="unix:path=$T/bus"
+	owned() { timeout 2 dbus-send --session --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.NameHasOwner string:org.freedesktop.Notifications | grep -q "boolean $1"; }
+	ask() { : >"$T/said"; timeout 10 notify-send "$@" >"$T/said" 2>&1 & N=$!; }
+	said() { waitfor "! kill -0 $N" && [ "$(cat "$T/said")" = "$1" ]; }
+	draw() { p9msg -r ui/$($W ls ui | grep '^[0-9]' | tail -1)/draw; }
+	click() { p9msg mouse $1 $2 0; p9msg mouse $1 $2 $3; p9msg mouse $1 $2 0; }
+	# no service files: else the bus starts mako
+	echo "<busconfig><type>session</type><listen>$DBUS_SESSION_BUS_ADDRESS</listen><auth>EXTERNAL</auth><policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>" >"$T/bus.conf"
+	dbus-daemon --config-file="$T/bus.conf" --nofork 2>"$T/bus.log" & D=$!
+	waitfor '[ -S $T/bus ]'
+	sleep 0.5; check "-only notify leaves D-Bus's alone" owned false
+	kill $Q $F; wait $Q $F 2>/dev/null
+	p9session -only notify,dbus 2>"$T/n.log" & Q=$!
+	waitfor 'p9msg -r notify/log' && waitfor 'owned true'
+	p9msg -f notify/event >"$T/ev" & F=$!
+	p9ui :osd 2>"$T/osd.log" & U=$!
+	sleep 0.2
+	timeout 5 notify-send -a mail 'New <mail>' '<b>From</b> A &amp; B'
+	check "notify-send"       ev 'new {"id":1,"urgent":false,"title":"New <mail>","body":"From A & B","app":"mail"}'
+	check "it is drawn, and whose it is" waitfor 'draw | grep -q "New <mail>" && draw | grep -q "^text.*\"mail\""'
+	check "and in the log"    t "p9msg -r notify/log | grep -q '  \[mail\] New <mail>: From A & B'"
+	timeout 5 notify-send -r 1 -t 0 other; check "not replaced by another program" t "ev 'new {\"id\":2,\"urgent\":false,\"title\":\"other\",\"body\":\"\"}' && now | grep -q mail"
+	p9msg -w notify/ctl dismiss all
+	ask -t 0 -A default=Open -A yes=Accept -A no=Refuse call
+	check "with choices"      waitfor 'draw | grep -q Refuse'
+	cp "$T/ev" "$T/ev.choices"
+	click 700 70 1; check "a button of it"    said no
+	ask -t 0 -A default=Open -A yes=Accept call; waitfor 'draw | grep -q Accept'
+	click 600 30 1; check "a click on the rest" said default
+	ask -t 0 -A default=Open call; waitfor 'draw | grep -q call'
+	click 600 30 4; check "button 3 only dismisses" said ''
+	ask -t 300 brief; check "its own time"  ev 'gone 6'	# not after 6 s
+	check "no complaints"     t '[ ! -s $T/osd.log ] && [ ! -s $T/n.log ]'
+	kill $U $D; U= D=
+else
+	echo "SKIP: no dbus-daemon, or no notify-send"
+fi
+
 p9msg quit; wait $P; P=
 check "it ends with p9wm" waitfor "! kill -0 $Q && [ ! -e $T/srv/wm/notify ]"
 Q= F=
 echo "$pass passed, $fail failed"
-[ $fail = 0 ] || tail -5 "$T"/*log
+[ $fail = 0 ] || tail -n 5 "$T"/*log
 [ $fail = 0 ]

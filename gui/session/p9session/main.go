@@ -17,8 +17,9 @@
 //
 //	p9session [-only NAME,...] [COMMAND...]
 //
-// -only: these of session, settings, notify and tray. tray is without it only
-// for p9run's own p9wm: another mustn't take the icons of the desktop it is
+// -only: these of session, settings, notify, tray and dbus, which is D-Bus's
+// notifications in notify. tray and dbus are without it only for p9run's own
+// p9wm: another mustn't take the icons and notifications of the desktop it is
 // in. Without session nothing locks,
 // and no COMMAND is run: for a p9wm in a window, say.
 //
@@ -278,7 +279,7 @@ to keep running. p9msg -w session/ctl lock, logout or idle MINUTES tells it what
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("p9session: ")
-	names := []string{"notify", "settings", "session", "tray"}
+	names := []string{"notify", "settings", "session", "tray", "dbus"}
 	only := flag.String("only", strings.Join(names, ","), "which of these to be")
 	usage.Parse(help)
 	want := map[string]bool{}
@@ -291,7 +292,10 @@ func main() {
 	explicit := false
 	flag.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "only" })
 	if srv := os.Getenv("P9SRV"); !explicit && (srv == "" || os.Getenv("P9WM_SESSION") != srv) {
-		want["tray"] = false
+		want["tray"], want["dbus"] = false, false
+	}
+	if explicit && want["dbus"] && !want["notify"] {
+		log.Fatal("dbus needs notify")
 	}
 	s := &session{idle: defaultIdle, reidle: make(chan struct{}, 1)}
 	told := s.told
@@ -316,7 +320,11 @@ func main() {
 			})
 		}
 	}
-	full, view := (&notes{}).trees()
+	n := &notes{}
+	if want["dbus"] {
+		go onBus("notify", n.watch)
+	}
+	full, view := n.trees()
 	serve("notify", full, view)
 	set := newSettings(w)
 	serve("settings", set.tree(true), set.tree(false))

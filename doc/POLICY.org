@@ -215,7 +215,12 @@ p9msg -r notify/log                     # what you missed
 =p9ui :osd= shows them, at the top right, and a click dismisses one; warren sees to both, unless
 =warren.osd= or =warren.notify= is false. To do it your own way, read =event= and write
 =dismiss ID= to =ctl=. The =/wm= of a window has =send= and
-=urgent= only. What programs send by D-Bus doesn't come here: mako shows it (a line in =~/.config/p9wm/session/run=).
+=urgent= only. 
+
+What programs send by D-Bus (=org.freedesktop.Notifications=) comes here too, if =p9run= started p9wm and there is a session bus
+(below, at =/wm/tray=): no mako or dunst is needed, and a line for one in =~/.config/p9wm/session/run= must go, as only one
+program can have them. Such a one may ask something: its choices are buttons, and a click elsewhere on it is the program's
+default; button 3 only dismisses. In files that is =choose ID N= to =ctl=.
 
 =/wm/tray= has the icons that programs put on a bar (StatusNotifier; not the older kind of X): =event= tells of them,
 =N/menu= is one's menu, =ctl= takes the clicks (the top of =gui/session/p9session/tray.go=). =p9ui :bar -tray= shows them;
