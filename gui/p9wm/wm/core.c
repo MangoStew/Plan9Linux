@@ -6364,6 +6364,10 @@ ctl(int nf, char **f, char *rest)
 			return reply("!dump: %r");
 		return reply("");
 	}
+	if(strcmp(f[0], "token") == 0 && nf == 2 && strlen(f[1]) < 40){	/* who shows it may come to the front */
+		ext_send("token %s", f[1]);
+		return reply("");
+	}
 	if(strcmp(f[0], "unfocus") == 0 && nf == 1){
 		focus(nil);
 		return reply("");

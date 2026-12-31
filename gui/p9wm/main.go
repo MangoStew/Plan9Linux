@@ -14,6 +14,8 @@
 //	                      press RUNE [mods] | release RUNE
 //	                      outputs NAME WxH ... (headless: fake monitors) |
 //	                      unfocus | dump file.ppm | redraw | reload | quit |
+//	                      token T (a Wayland program with this activation token
+//	                      may bring its window to the front) |
 //	                      lock (then only the user's password unlocks: lock.go)
 //	event          read: one line per event, from the open on: new N,
 //	               close N, focus N, label N text, geom N x0 y0 x1 y1 (in a

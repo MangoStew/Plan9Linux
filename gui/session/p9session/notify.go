@@ -85,6 +85,8 @@ type notes struct {
 	shown  []*note
 	log    []string
 	events wmsrv.Events
+
+	wm *wmsrv.WM // nil in a test
 }
 
 // clean leaves text that is safe to show: no control characters, nor those

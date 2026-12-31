@@ -711,6 +711,19 @@ wm.on("focus", function(id)
 	end
 end)
 
+-- a program's window is to come to the front, wherever it is: after a click on its
+-- notification, say (p9wl sees to it that the user wanted it)
+wm.on("ask", function(id, what)
+	local w = win[id]
+	if what ~= "activate" or not w then return end
+	if id == scratch and not visible(id) then return commands.scratchpad() end
+	selmon = monof(id)
+	local m = mon(selmon)
+	if w.ws == m.ws then return focus(id) end
+	m.sel[w.ws] = id
+	warren.view(w.ws)
+end)
+
 wm.on("label", function() status() end)
 
 wm.on("full", function(id, on)

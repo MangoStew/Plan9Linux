@@ -131,8 +131,9 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    in the end no dbus-daemon is needed. Done: the tray, sleep (as a client, by godbus). Then:
    - [X] notifications: =org.freedesktop.Notifications= into =/wm/notify=, instead of mako (=notifybus.go=). Headless only, tty2
      untried. To try there: take mako's line out of =~/.config/p9wm/session/run=, then =notify-send -A yes=Yes -A no=No hello=
-     and a click on a button; a browser's or a chat's. Missing: pictures; a click doesn't bring a Wayland program's window to
-     the front (p9wl does nothing for xdg-activation's =activate=);
+     and a click on a button; a browser's or a chat's. Missing: pictures;
+   - [X] a click on one brings its program's window to the front, from another workspace too (xdg-activation in p9wl, =ask N
+     activate= in warren). Headless only, tty2 untried: click a browser's or a chat's while on another workspace. X programs untried;
    - media players (MPRIS), and the portals (open a file, share the screen), as files;
    - last, p9session listens at =$XDG_RUNTIME_DIR/bus= itself, so that programs that only know D-Bus reach the files without a
      dbus-daemon. godbus reads and writes the messages; names, match rules, passing on and starting services are ours to write.
@@ -315,6 +316,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step32-blur.sh= | a kept blur is what a new one would be, after random changes (KMS as step 12, and headless); =geom= in a drag; no gap in a window made larger; =damagetest.c= | 18 |
 | =step35-ssh.sh= | import -ssh and exportfs by a real sshd here: directories, =/net=, connecting again, refusals, a key for one tree; run as step 9 | 20 |
 | =step37-desktop.sh= | modifiers, hover, clip, bad images, title bars, drag and drop, widgets, the tray; =wm.after=, =dragend=, =enter=, =wm.look=; =P9WM_GPU=on= too | 93 |
+| =step38-activate.sh= | a click on a notification brings its program's window, and it doesn't come by itself | 13 |
 | =step36-vnet.sh= | =experiments/vnet=: bytes both ways, 12 connections, a refusal, names; =/net= without it; run as step 35 | 12 |
 | =step34-view.sh= | p9view in a VM: =/wm= and sudo in a window, mounts shared or not, abuse by hand, doing without; p9greet under the real greetd; p9invite with shadow and with busybox; needs QEMU, no root | 111 |
 

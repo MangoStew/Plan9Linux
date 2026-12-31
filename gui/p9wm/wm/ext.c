@@ -49,7 +49,8 @@
  *	warp S x y			the pointer goes there, in S's window
  *	relative on			a program wants "moved"
  *	snarf text
- *	ask S N WHAT			after "desk", for the policy: a program with
+ *	ask S N WHAT			after "desk", or if WHAT is activate, for the
+ *					policy: a program with
  *					window S, or a taskbar with window N, wants
  *					max 0|1, min 0|1, full 0|1, move, resize, size W H,
  *					activate, close; or (N 0) workspace I
@@ -88,6 +89,8 @@
  *					mouse's buttons 8 and 16 too
  *	drop ok				a drag's buttons are up; ok 0: it is called off
  *	outside				a press outside all overlays
+ *	token T				the user wants a program to come to the front:
+ *					one that shows this xdg-activation token may
  *	close S
  *	snarf text
  */

@@ -1638,3 +1638,12 @@ Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do w
   the specification: it gets a new one. notify-send -r from another process therefore makes a new one.
 - We say that we have no markup, but notify-send passes it on unasked: =b i u a img= and the entities are taken out.
 - A test bus's configuration needs =<allow eavesdrop="true"/>= in its policy: without a rule for receiving, no reply arrives.
+
+** A program's window comes to the front if the user wanted it (2026-12-31; headless only, tty2 untried)
+
+- xdg-activation in p9wl: a token counts, once and for 10 s, if its program had the keyboard or was clicked in the last 5 s, or if
+  it is p9wm's (=token T= in =/wm/ctl=). Others are given, as the protocol wants, but do nothing: no program takes the focus.
+- When a notification is chosen p9session makes such a token, and tells its program by =ActivationToken= before =ActionInvoked=.
+  Programs that don't know that signal ask with a token of their own, which is no good, so for 3 s after p9wm's the first that asks
+  may come. That could be another program that asks just then.
+- p9wl only says =ask S 0 activate=; the policy moves the window. One without =wm.on("ask")= does nothing, as before.

@@ -220,7 +220,7 @@ p9msg -r notify/log                     # what you missed
 What programs send by D-Bus (=org.freedesktop.Notifications=) comes here too, if =p9run= started p9wm and there is a session bus
 (below, at =/wm/tray=): no mako or dunst is needed, and a line for one in =~/.config/p9wm/session/run= must go, as only one
 program can have them. Such a one may ask something: its choices are buttons, and a click elsewhere on it is the program's
-default; button 3 only dismisses. In files that is =choose ID N= to =ctl=.
+default; button 3 only dismisses. Either lets the program bring its window to the front. In files that is =choose ID N= to =ctl=.
 
 =/wm/tray= has the icons that programs put on a bar (StatusNotifier; not the older kind of X): =event= tells of them,
 =N/menu= is one's menu, =ctl= takes the clicks (the top of =gui/session/p9session/tray.go=). =p9ui :bar -tray= shows them;
@@ -364,6 +364,8 @@ if another policy is loaded:
   wants something, and nothing happens unless the policy does it. =what= is
   =max=, =min=, =full= (a is 0 or 1), =move=, =resize=, =size= (a by b, without
   the border), =activate=, =close=, or, with id 0, =workspace= (a).
+  =activate= comes without =desk= too: a Wayland program wants its window in front, and the user did something for it (a click on
+  its notification, or in the program that sent it). warren goes to its workspace.
 
 * /wm/event
 

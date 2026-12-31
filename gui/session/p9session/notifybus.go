@@ -7,6 +7,7 @@ package main
 // Not here: pictures, sounds, and markup, which is taken out.
 
 import (
+	"crypto/rand"
 	"errors"
 	"log"
 	"regexp"
@@ -51,6 +52,11 @@ func (s *notes) watch(addr string) error {
 				n.from = string(from)
 				n.tell = func(l []signal) {
 					for _, m := range l {
+						if m.name == "ActionInvoked" {
+							if t := s.token(); t != "" {
+								c.Emit(notifierObj, notifier+".ActivationToken", m.args[0], t)
+							}
+						}
 						c.Emit(notifierObj, notifier+"."+m.name, m.args...)
 					}
 				}
@@ -88,6 +94,19 @@ func (s *notes) watch(addr string) error {
 	for range told {
 	}
 	return errors.New("the bus is gone")
+}
+
+// token lets the program whose notification was clicked bring its window to the
+// front: p9wl knows it, too.
+func (s *notes) token() string {
+	if s.wm == nil {
+		return ""
+	}
+	t := rand.Text()
+	if err := s.wm.Ctl("token " + t); err != nil {
+		return ""
+	}
+	return t
 }
 
 // fromBus is a notification as D-Bus has it, and how long it stays; 0: until it
@@ -139,5 +158,6 @@ const notifierXML = `<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Int
 <method name="Notify"><arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="as" direction="in"/><arg type="a{sv}" direction="in"/><arg type="i" direction="in"/><arg type="u" direction="out"/></method>
 <method name="CloseNotification"><arg type="u" direction="in"/></method>
 <signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
+<signal name="ActivationToken"><arg type="u"/><arg type="s"/></signal>
 <signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
 </interface></node>`

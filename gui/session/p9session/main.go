@@ -320,7 +320,7 @@ func main() {
 			})
 		}
 	}
-	n := &notes{}
+	n := &notes{wm: w}
 	if want["dbus"] {
 		go onBus("notify", n.watch)
 	}
