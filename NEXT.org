@@ -127,6 +127,13 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
 - [X] 1c4. =x/crypto= for =ccpoly= (doc/RESULTS.org, "A clean-up, and where the time goes").
 - [ ] 1c5. p9wl on wlroots (doc/RESULTS.org, "p9wl on wlroots"): on its own branch for now, =p9wl-wlroots=, where a sketch works
    (=experiments/p9wl-wlroots=); main keeps p9wl. The rest would be ported there; p9wl goes only when steps 7, 10, 11, 17, 24, 25, 31 and 37 pass, and after tty2.
+- [ ] 1c6. p9session in D-Bus's place (the user's aim, 2026-12-31): what the desktop says over D-Bus becomes files under =/wm=, and
+   in the end no dbus-daemon is needed. Done: the tray, sleep (as a client, by godbus). Then:
+   - notifications: =org.freedesktop.Notifications= into =/wm/notify=, instead of mako (1a);
+   - media players (MPRIS), and the portals (open a file, share the screen), as files;
+   - last, p9session listens at =$XDG_RUNTIME_DIR/bus= itself, so that programs that only know D-Bus reach the files without a
+     dbus-daemon. godbus reads and writes the messages; names, match rules, passing on and starting services are ours to write.
+     The system bus (logind, NetworkManager, bluez) is another's, and stays.
 - [ ] 1a. Missing, for package =panel= or p9ui: D-Bus's notifications (mako shows
    them), calendar, icons in the launcher.
    To try on tty2 (needs you): warren's bar and its map, on by default.

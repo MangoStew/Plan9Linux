@@ -39,6 +39,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/godbus/dbus/v5"
 	"plan9linux/9p/srv9p"
 	"plan9linux/gui/wmsrv"
 )
@@ -62,13 +63,14 @@ type trayItem struct {
 	Menu     bool   `json:"menu"`
 	OnlyMenu bool   `json:"onlymenu"`
 
-	service, path string // as it registered
-	owner         string // the connection's own name
-	menu          string // that object
-	shown         string // the event that was sent last
-	made          string // the icon file, if it is ours
-	dirty         chan struct{}
-	dir           srv9p.Node
+	service string // as it registered, and
+	path    dbus.ObjectPath
+	owner   string          // the connection's own name
+	menu    dbus.ObjectPath // that object
+	shown   string          // the event that was sent last
+	made    string          // the icon file, if it is ours
+	dirty   chan struct{}
+	dir     srv9p.Node
 }
 
 type tray struct {
@@ -76,7 +78,7 @@ type tray struct {
 	icons string // our directory for them
 
 	mu     sync.Mutex
-	c      *conn
+	c      *dbus.Conn
 	last   int
 	items  []*trayItem
 	events wmsrv.Events
@@ -154,118 +156,115 @@ func (t *tray) run() {
 
 // watch is on the bus until that ends.
 func (t *tray) watch(addr string) error {
-	c, err := dialConn(addr, t.told)
+	c, told, err := dialBus(addr)
 	if err != nil {
 		return err
 	}
 	t.mu.Lock()
 	t.c = c
 	t.mu.Unlock()
-	ended := make(chan error, 1)
-	go func() { ended <- c.run() }()
 	defer func() {
-		c.b.c.Close()
+		c.Close()
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		for len(t.items) > 0 {
 			t.drop(t.items[0])
 		}
 	}()
+	if err := t.export(c); err != nil {
+		return err
+	}
 	for _, rule := range []string{
 		"type='signal',interface='" + itemIface + "'",
 		"type='signal',sender='" + busName + "',member='NameOwnerChanged'",
 	} {
-		if _, err := c.call(busName, busObj, busName, "AddMatch", "s", rule); err != nil {
+		if _, err := call(c, busName, busObj, busName+".AddMatch", rule); err != nil {
 			return err
 		}
 	}
 	// We wait in line if another desktop has it.
-	v, err := c.call(busName, busObj, busName, "RequestName", "su", watcher, uint32(0))
+	v, err := call(c, busName, busObj, busName+".RequestName", watcher, uint32(0))
 	if err != nil {
 		return err
 	}
-	if len(v) == 1 && v[0] == uint32(2) {
+	if len(v) == 1 && v[0] == uint32(dbus.RequestNameReplyInQueue) {
 		log.Print("tray: another program shows the icons of this session bus; ours is empty until it ends")
 	}
-	c.signal(watcherObj, watcher, "StatusNotifierHostRegistered", "")
-	return <-ended
+	c.Emit(watcherObj, watcher+".StatusNotifierHostRegistered")
+	for m := range told {
+		t.told(m)
+	}
+	return errors.New("the bus is gone")
 }
 
-// told is what the bus brings: calls to the watcher, and signals.
-func (t *tray) told(m *busMsg) {
-	v, err := m.values()
-	str := func(i int) string {
-		if i < len(v) {
-			s, _ := v[i].(string)
-			return s
-		}
-		return ""
-	}
-	if m.kind == msgSignal {
-		switch {
-		case err != nil:
-		case m.name == "NameOwnerChanged" && m.sender == busName && str(2) == "":
-			t.mu.Lock()
-			for _, i := range slices.Clone(t.items) {
-				if i.owner == str(0) || i.service == str(0) {
-					t.drop(i)
-				}
-			}
-			t.mu.Unlock()
-		case m.iface == itemIface && strings.HasPrefix(m.name, "New"):
-			t.mu.Lock()
-			for _, i := range t.items {
-				if i.owner == m.sender && i.path == m.path {
-					i.poke()
-				}
-			}
-			t.mu.Unlock()
-		}
-		return
-	}
+// told is a signal: an item changed, or its program is gone.
+func (t *tray) told(m *dbus.Signal) {
 	t.mu.Lock()
-	c := t.c
-	t.mu.Unlock()
-	props := func() []any {
-		l := []any{}
+	defer t.mu.Unlock()
+	if m.Name == busName+".NameOwnerChanged" && m.Sender == busName {
+		var name, was, is string
+		if dbus.Store(m.Body, &name, &was, &is) != nil || is != "" {
+			return
+		}
+		for _, i := range slices.Clone(t.items) {
+			if i.owner == name || i.service == name {
+				t.drop(i)
+			}
+		}
+	} else if strings.HasPrefix(m.Name, itemIface+".New") {
+		for _, i := range t.items {
+			if i.owner == m.Sender && i.path == m.Path {
+				i.poke()
+			}
+		}
+	}
+}
+
+// export has the bus's programs find the watcher at c.
+func (t *tray) export(c *dbus.Conn) error {
+	props := func() map[string]dbus.Variant {
+		l := []string{}
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		for _, i := range t.items {
-			l = append(l, i.service+i.path)
+			l = append(l, i.service+string(i.path))
 		}
-		return []any{
-			[]any{"RegisteredStatusNotifierItems", variant{"as", l}},
-			[]any{"IsStatusNotifierHostRegistered", variant{"b", true}},
-			[]any{"ProtocolVersion", variant{"i", int32(0)}},
+		return map[string]dbus.Variant{
+			"RegisteredStatusNotifierItems":  dbus.MakeVariant(l),
+			"IsStatusNotifierHostRegistered": dbus.MakeVariant(true),
+			"ProtocolVersion":                dbus.MakeVariant(int32(0)),
 		}
 	}
-	switch {
-	case err != nil:
-		c.refuse(m, "InvalidArgs")
-	case m.iface == "org.freedesktop.DBus.Peer" && m.name == "Ping":
-		c.answer(m, "")
-	case m.iface == "org.freedesktop.DBus.Introspectable" && m.name == "Introspect":
-		c.answer(m, "s", introspection)
-	case m.path != watcherObj:
-		c.refuse(m, "UnknownObject")
-	case m.name == "RegisterStatusNotifierHost":
-		c.answer(m, "")
-	case m.name == "RegisterStatusNotifierItem" && str(0) != "":
-		c.answer(m, "")
-		go t.add(c, m.sender, str(0))
-	case m.iface == propIface && m.name == "GetAll":
-		c.answer(m, "a{sv}", props())
-	case m.iface == propIface && m.name == "Get":
-		for _, p := range props() {
-			if kv := p.([]any); kv[0] == str(1) {
-				c.answer(m, "v", kv[1])
-				return
-			}
+	for iface, methods := range map[string]map[string]any{
+		watcher: {
+			"RegisterStatusNotifierHost": func(string) *dbus.Error { return nil },
+			"RegisterStatusNotifierItem": func(sender dbus.Sender, what string) *dbus.Error {
+				if what == "" {
+					return &dbus.ErrMsgInvalidArg
+				}
+				go t.add(c, string(sender), what)
+				return nil
+			},
+		},
+		propIface: {
+			"GetAll": func(string) (map[string]dbus.Variant, *dbus.Error) { return props(), nil },
+			"Get": func(_, name string) (dbus.Variant, *dbus.Error) {
+				v, ok := props()[name]
+				if !ok {
+					return v, dbus.NewError(busName+".Error.UnknownProperty", nil)
+				}
+				return v, nil
+			},
+		},
+		"org.freedesktop.DBus.Introspectable": {
+			"Introspect": func() (string, *dbus.Error) { return introspection, nil },
+		},
+	} {
+		if err := c.ExportMethodTable(methods, watcherObj, iface); err != nil {
+			return err
 		}
-		c.refuse(m, "UnknownProperty")
-	default:
-		c.refuse(m, "UnknownMethod")
 	}
+	return nil
 }
 
 const introspection = `<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
@@ -281,12 +280,12 @@ const introspection = `<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object I
 </interface></node>`
 
 // add takes an item. what is a name on the bus, or an object of the sender's.
-func (t *tray) add(c *conn, sender, what string) {
+func (t *tray) add(c *dbus.Conn, sender, what string) {
 	i := &trayItem{service: what, path: "/StatusNotifierItem", owner: sender, dirty: make(chan struct{}, 1)}
 	if what[0] == '/' {
-		i.service, i.path = sender, what
+		i.service, i.path = sender, dbus.ObjectPath(what)
 	} else if what != sender {
-		v, err := c.call(busName, busObj, busName, "GetNameOwner", "s", what)
+		v, err := call(c, busName, busObj, busName+".GetNameOwner", what)
 		if err != nil || len(v) != 1 {
 			return
 		}
@@ -303,7 +302,7 @@ func (t *tray) add(c *conn, sender, what string) {
 	t.items = append(t.items, i)
 	i.poke() // before drop can close it
 	t.mu.Unlock()
-	c.signal(watcherObj, watcher, "StatusNotifierItemRegistered", "s", i.service+i.path)
+	c.Emit(watcherObj, watcher+".StatusNotifierItemRegistered", i.service+string(i.path))
 	for range i.dirty { // until drop
 		t.ask(c, i)
 		time.Sleep(50 * time.Millisecond) // it says all that is new at once
@@ -332,12 +331,12 @@ func (t *tray) drop(i *trayItem) {
 		os.Remove(i.made)
 	}
 	c := t.c
-	go c.signal(watcherObj, watcher, "StatusNotifierItemUnregistered", "s", i.service+i.path)
+	go c.Emit(watcherObj, watcher+".StatusNotifierItemUnregistered", i.service+string(i.path))
 }
 
 // ask reads what the item is now, and tells of it.
-func (t *tray) ask(c *conn, i *trayItem) {
-	v, err := c.call(i.owner, i.path, propIface, "GetAll", "s", itemIface)
+func (t *tray) ask(c *dbus.Conn, i *trayItem) {
+	v, err := call(c, i.owner, i.path, propIface+".GetAll", itemIface)
 	if err != nil || len(v) != 1 {
 		return
 	}
@@ -379,7 +378,10 @@ func (t *tray) ask(c *conn, i *trayItem) {
 		os.Remove(i.made)
 	}
 	i.Name, i.Title, i.Tip, i.Icon, i.made, i.Urgent = s("Id"), s("Title"), tip, icon, made, urgent
-	i.menu, _ = d["Menu"].(string)
+	i.menu, _ = d["Menu"].(dbus.ObjectPath)
+	if m, ok := d["Menu"].(string); ok {
+		i.menu = dbus.ObjectPath(m)
+	}
 	if i.menu == "/" || i.menu == "/NO_DBUSMENU" {
 		i.menu = ""
 	}
@@ -405,11 +407,10 @@ func (t *tray) ask(c *conn, i *trayItem) {
 // pixmap makes a file of an a(iiay), its largest up to 64 pixels: another name
 // for another picture, as they are kept by those who draw them.
 func (t *tray) pixmap(id int, v any) string {
-	l, _ := v.([]any)
+	l, _ := v.([][]any)
 	var w, h int
 	var pix []byte
-	for _, e := range l {
-		f, _ := e.([]any)
+	for _, f := range l {
 		if len(f) != 3 {
 			continue
 		}
@@ -548,7 +549,7 @@ func (t *tray) ctl(m string) error {
 	}
 	t.mu.Lock()
 	i, c := t.find(int(n[0])), t.c
-	var menu string
+	var menu dbus.ObjectPath
 	if i != nil {
 		menu = i.menu
 	}
@@ -560,11 +561,11 @@ func (t *tray) ctl(m string) error {
 	switch {
 	case method != "" && len(f) == 4:
 		// some answer only when their window closed
-		go c.call(i.owner, i.path, itemIface, method, "ii", n[1], n[2])
+		go call(c, i.owner, i.path, itemIface+"."+method, n[1], n[2])
 	case f[0] == "scroll" && len(f) == 3:
-		go c.call(i.owner, i.path, itemIface, "Scroll", "is", n[1], "vertical")
+		go call(c, i.owner, i.path, itemIface+".Scroll", n[1], "vertical")
 	case f[0] == "choose" && len(f) == 3 && menu != "":
-		_, err := c.call(i.owner, menu, menuIface, "Event", "isvu", n[1], "clicked", variant{"i", int32(0)}, uint32(time.Now().Unix()))
+		_, err := call(c, i.owner, menu, menuIface+".Event", n[1], "clicked", dbus.MakeVariant(int32(0)), uint32(time.Now().Unix()))
 		return err
 	default:
 		return want
@@ -585,7 +586,7 @@ type entry struct {
 func (t *tray) menu(id int) (string, error) {
 	t.mu.Lock()
 	i, c := t.find(id), t.c
-	path := ""
+	path := dbus.ObjectPath("")
 	if i != nil {
 		path = i.menu
 	}
@@ -593,8 +594,8 @@ func (t *tray) menu(id int) (string, error) {
 	if path == "" {
 		return "", errors.New("it has no menu")
 	}
-	c.call(i.owner, path, menuIface, "AboutToShow", "i", int32(0)) // some make it only now
-	v, err := c.call(i.owner, path, menuIface, "GetLayout", "iias", int32(0), int32(-1), []any{})
+	call(c, i.owner, path, menuIface+".AboutToShow", int32(0)) // some make it only now
+	v, err := call(c, i.owner, path, menuIface+".GetLayout", int32(0), int32(-1), []string{})
 	if err != nil {
 		return "", err
 	}
@@ -608,13 +609,22 @@ func (t *tray) menu(id int) (string, error) {
 	return string(b) + "\n", err
 }
 
+// dict is an a{sv}, without the variants.
+func dict(v any) map[string]any {
+	d := map[string]any{}
+	m, _ := v.(map[string]dbus.Variant)
+	for k, v := range m {
+		d[k] = v.Value()
+	}
+	return d
+}
+
 // entries are those of an av of (ia{sv}av).
 func entries(v any, depth int) []entry {
 	l := []entry{}
-	kids, _ := v.([]any)
+	kids, _ := v.([]dbus.Variant)
 	for _, k := range kids {
-		x, _ := k.(variant)
-		f, _ := x.v.([]any)
+		f, _ := k.Value().([]any)
 		if len(f) != 3 || depth > 8 || len(l) >= 500 {
 			continue
 		}

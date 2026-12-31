@@ -57,7 +57,7 @@ it doesn't move.
   strokes, =script.go= and =ui.lua= the Lua side, a client of those files.
   A window is =panel.Desk.Window=: the same type as a panel, from =/wm/clone=.
 - Large programs for p9ui, to strain it: https://github.com/MangoStew/p9wm-showcase (was =gui/showcase/=).
-- =vendor/=: golang.org/x/image and x/crypto and what they need, gopher-lua (Lua 5.1 in Go, for p9ui) (=go mod vendor=).
+- =vendor/=: golang.org/x/image and x/crypto and what they need, gopher-lua (Lua 5.1 in Go, for p9ui), godbus (for p9session) (=go mod vendor=).
   guix-tools.scm takes only x/crypto and x/sys of it: what =9p/= imports must be named there.
 - =gui/p9wm/wm/ext.c=: the socket to p9wl (=$NAMESPACE/p9wm.wl=) and its messages;
   =core.c= "p9wl's surfaces" shows them (=Ext=: window or overlay).
@@ -76,7 +76,7 @@ it doesn't move.
 - =gui/wmsrv=: the connection to p9wm's files that all our Go programs use (=Dial=, =Read=, =Write=; =panel.Desk= is one).
 - =gui/panel/p9ui/carry.go=: drag and drop between canvases. =gui/lua/widgets.lua=: the widgets, in Lua.
   =gui/lua/modules.lua=: the bar's battery, Wi-Fi, volume and so on; it reads =/sys= and =/proc=, and asks the usual programs.
-- =gui/session/p9session/tray.go=, =dbus.go=: =/wm/tray=, and what D-Bus it takes.
+- =gui/session/p9session/tray.go=, =dbus.go=: =/wm/tray=, and what D-Bus it takes, by godbus.
 - =gui/p9wm/services.go=, =gui/wmsrv=: other programs' trees in =/wm=: =gui/session/p9session=
   (=notify.go=, =settings.go=, the rest is =/wm/session=). The lock: =gui/p9wm/lock.go=, =gui/session/p9auth=; its looks:
   =gui/lua/lock.lua=, by =/wm/lockstate= and the panel layer =lock= (=lockdraw= in =core.c=).
@@ -100,7 +100,8 @@ it doesn't move.
 * Pitfalls
 
 - gopher-lua in =vendor/= is changed (=forget=, =table.go=: deleted keys were kept for ever). =go mod vendor= undoes it
-  (=git checkout vendor/github.com/yuin/gopher-lua= brings it back);
+  (=git checkout vendor/github.com/yuin/gopher-lua= brings it back), and adds 7.6 MB, =golang.org/x/sys/unix=, that godbus
+  needs only on FreeBSD: delete it, and its line in =modules.txt=;
   =TestForget= then fails. Its licence is MIT.
 - What changes the screen calls =damage=, or =damageover(who, r)= if only who's own picture did: a wrong who leaves an
   old blur in the windows over or under it (=test/step32-blur.sh=).

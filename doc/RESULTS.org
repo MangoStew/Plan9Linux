@@ -1616,3 +1616,13 @@ Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do w
   methods and tablets easier.
 - Against it: wlroots changes its interface with each release (0.19, 0.20), so its source must be pinned; and what p9wl learned
   from real programs (Firefox, SDL, Xwayland) must be kept.
+
+** p9session's D-Bus is godbus's (2026-12-31; headless only, tty2 untried)
+
+- godbus (v5.2.4, BSD, vendored) for our own client: 680 lines less, tests included, and p9session is 0.4 MB larger. It also does
+  what ours didn't: big-endian messages, sending file descriptors, addresses with escapes. =/wm/tray= and the lock before sleep are
+  as before.
+- It has no time limit of its own for connecting or for a call: =dialBus= (10 s) and =call= (5 s) set one. File descriptors that
+  come unasked are closed by us (=closeFDs=).
+- Tried: a dbus-daemon with a logind and an icon of ours (go test, with -race), a bus that never answers, steps 20, 22, 24 and 37.
+  Not with a real program's icon, nor a real suspend.
