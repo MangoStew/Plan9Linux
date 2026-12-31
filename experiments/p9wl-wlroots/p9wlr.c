@@ -140,6 +140,11 @@ static struct wl_list surfs, dbufs;
 static struct wlr_surface *cursor;
 static int curhx, curhy, framearmed;
 static Surf *kfocus;
+static uint32_t down[64];		/* keys the focused client has down */
+static int ndown;
+static unsigned char pressed[768];	/* as kbd knows */
+static struct xkb_context *xkb;
+static char *basemap;			/* the keymap's text, before addkey */
 static struct { uint32_t format, pad; uint64_t mod; } *formats;
 
 static uint32_t
@@ -1255,20 +1260,43 @@ static void
 onmods(struct wl_listener *l, void *data)
 {
 	(void)l; (void)data;
-	wlr_seat_keyboard_notify_modifiers(seat, &kbd.modifiers);
+	wlr_seat_keyboard_send_modifiers(seat, &kbd.modifiers);
 }
 
+/* Straight to the client, past wlroots' grabs: that a menu or a drag has the
+ * keyboard is p9wm's business. */
 static void
-onkey(int code, int down, int swallowed)
+sendkey(int code, int press)
 {
-	static char sent[768];
-	struct wlr_keyboard_key_event e = { msec(), code, true, down };
+	int i;
 
-	if(code < 0 || code >= nelem(sent))
+	if(kfocus == NULL)
 		return;
-	if(down ? !swallowed : sent[code])
-		wlr_seat_keyboard_notify_key(seat, e.time_msec, code, down);
-	sent[code] = down && !swallowed;
+	for(i = 0; i < ndown && down[i] != (uint32_t)code; i++)
+		;
+	if(press){
+		if(i < ndown || ndown == nelem(down))
+			return;
+		down[ndown++] = code;
+	}else{
+		if(i == ndown)
+			return;		/* its press went elsewhere */
+		down[i] = down[--ndown];
+	}
+	wlr_seat_keyboard_send_key(seat, msec(), code, press);
+}
+
+/* A physical key. swallowed: p9wm used it, or a Plan 9 window has it. */
+static void
+onkey(int code, int press, int swallowed)
+{
+	struct wlr_keyboard_key_event e = { msec(), code, true, press };
+
+	if(code < 0 || code >= nelem(pressed) || pressed[code] == press)
+		return;
+	pressed[code] = press;
+	if(!press || !swallowed)
+		sendkey(code, press);
 	wlr_keyboard_notify_key(&kbd, &e);
 }
 
@@ -1279,8 +1307,9 @@ focus(Surf *s)
 
 	if(s == old)
 		return;
+	ndown = 0;
 	kfocus = s;
-	if(s)
+	if(s)			/* keys already down (super-return's, say) aren't the client's */
 		wlr_seat_keyboard_enter(seat, s->s, NULL, 0, &kbd.modifiers);
 	else
 		wlr_seat_keyboard_clear_focus(seat);
@@ -1336,58 +1365,178 @@ onmouse(Surf *s, int mx, int my, int b, uint32_t ms)
 	buttons = b & 7;
 }
 
+/* The pointer scrolls by dx dy, in 1/256 as wl_fixed_t is: where it is, so
+ * a mouse message came before. */
 static void
 onscroll(int dx, int dy, int source, uint32_t ms)
 {
-	int i, d[2] = { dy, dx };
+	static int moving[2], part[2];	/* by wl_pointer's axis: down, right */
+	struct wlr_seat_client *c = seat->pointer_state.focused_client;
+	struct wl_resource *p;
+	int a, stop, fine, d[2] = { dy, dx }, n[2] = { 0, 0 };
 
-	for(i = 0; i < 2; i++)
-		if(d[i] || dx == 0 && dy == 0)
-			wlr_seat_pointer_notify_axis(seat, ms, i, d[i]/256.0,
-				source == WL_POINTER_AXIS_SOURCE_WHEEL ? d[i]*8/256 : 0,
-				source, WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
-	wlr_seat_pointer_notify_frame(seat);
+	stop = dx == 0 && dy == 0;
+	fine = 0;		/* it counts parts of notches, too */
+	if(c)
+		wl_resource_for_each(p, &c->pointers)
+			fine |= wl_resource_get_version(p) >= WL_POINTER_AXIS_VALUE120_SINCE_VERSION;
+	if(source == WL_POINTER_AXIS_SOURCE_WHEEL)
+		for(a = 0; a < 2; a++){
+			part[a] += d[a];
+			n[a] = part[a]/(15*256);
+			part[a] -= n[a]*15*256;
+			/* to older programs wlroots says nothing of a part, but we do */
+			n[a] = fine ? d[a]*120/(15*256) : n[a]*120;
+		}
+	for(a = 0; a < 2; a++){
+		if(d[a] || stop && moving[a])	/* 0 means that it stops */
+			wlr_seat_pointer_send_axis(seat, ms, a, d[a]/256., n[a], source, WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
+		moving[a] = !stop && (moving[a] || d[a]) && source != WL_POINTER_AXIS_SOURCE_WHEEL;
+	}
+	wlr_seat_pointer_send_frame(seat);
+}
+
+static xkb_keysym_t
+runesym(int r)
+{
+	switch(r){
+	case 8: return XKB_KEY_BackSpace;
+	case 9: return XKB_KEY_Tab;
+	case 10: case 13: return XKB_KEY_Return;
+	case 27: return XKB_KEY_Escape;
+	case 127: return XKB_KEY_Delete;
+	case 0x80: return XKB_KEY_Down;
+	case 0xF00D: return XKB_KEY_Home;
+	case 0xF00E: return XKB_KEY_Up;
+	case 0xF00F: return XKB_KEY_Page_Up;
+	case 0xF011: return XKB_KEY_Left;
+	case 0xF012: return XKB_KEY_Right;
+	case 0xF013: return XKB_KEY_Page_Down;
+	case 0xF014: return XKB_KEY_Insert;
+	case 0xF018: return XKB_KEY_End;
+	}
+	if(r > 0xF000 && r <= 0xF00C)
+		return XKB_KEY_F1 + r - 0xF001;
+	return xkb_utf32_to_keysym(r);
+}
+
+/* Take m, which is ours. keep: it has the old one's keys, so what is held and
+ * locked stays so. */
+static void
+usekeymap(struct xkb_keymap *m, int keep)
+{
+	struct wlr_keyboard_modifiers old = kbd.modifiers;
+
+	if(!keep){
+		memset(pressed, 0, sizeof pressed);
+		kbd.num_keycodes = 0;
+	}
+	wlr_keyboard_set_keymap(&kbd, m);	/* the clients get it */
+	xkb_keymap_unref(m);
+	if(keep){
+		wlr_keyboard_notify_modifiers(&kbd, old.depressed, old.latched, old.locked, old.group);
+		wlr_seat_keyboard_send_modifiers(seat, &kbd.modifiers);
+	}
 }
 
 static void
 setkeymap(const char *text)
 {
-	struct xkb_context *c;
 	struct xkb_keymap *m;
 
-	c = xkb_context_new(0);
-	m = text ? xkb_keymap_new_from_string(c, text, XKB_KEYMAP_FORMAT_TEXT_V1, 0) : xkb_keymap_new_from_names(c, NULL, 0);
-	if(m)
-		wlr_keyboard_set_keymap(&kbd, m);
-	xkb_keymap_unref(m);
-	xkb_context_unref(c);
+	m = text ? xkb_keymap_new_from_string(xkb, text, XKB_KEYMAP_FORMAT_TEXT_V1, 0) : xkb_keymap_new_from_names(xkb, NULL, 0);
+	if(m == NULL){
+		fprintf(stderr, "p9wl: bad keymap\n");
+		return;
+	}
+	free(basemap);
+	basemap = xkb_keymap_get_as_string(m, XKB_KEYMAP_FORMAT_TEXT_V1);
+	usekeymap(m, 0);
 }
 
-/* As p9wl's, without letters that are on no key. */
+/* Give a key that types nothing the symbol want, for a letter that is on no key.
+ * It keeps it: a program may read the keymap long after the key. */
+static int
+addkey(xkb_keysym_t want)
+{
+	struct xkb_keymap *m;
+	xkb_keycode_t c;
+	const char *name;
+	char sym[64], *s, *t, *p, *q;
+	size_t n;
+
+	if(want == XKB_KEY_NoSymbol || xkb_keysym_get_name(want, sym, sizeof sym) <= 0)
+		return 0;
+	/* not above 255: X programs can't have those */
+	for(c = 255; c > 8; c--)
+		if(xkb_keymap_key_get_name(kbd.keymap, c) && xkb_keymap_num_layouts_for_key(kbd.keymap, c) == 0)
+			break;
+	if(c == 8)
+		return 0;
+	name = xkb_keymap_key_get_name(kbd.keymap, c);
+	if((s = xkb_keymap_get_as_string(kbd.keymap, XKB_KEYMAP_FORMAT_TEXT_V1)) == NULL)
+		return 0;
+	m = NULL;
+	n = strlen(s) + sizeof sym + 64;
+	if((p = strstr(s, "xkb_symbols")) && (p = strchr(p, '{'))){
+		q = p+1;
+		t = xcalloc(n);
+		snprintf(t, n, "%.*s\n\tkey <%s> { [ %s ] };%s", (int)(q-s), s, name, sym, q);
+		m = xkb_keymap_new_from_string(xkb, t, XKB_KEYMAP_FORMAT_TEXT_V1, 0);
+		free(t);
+	}
+	free(s);
+	if(m == NULL)
+		return 0;
+	usekeymap(m, 1);
+	return 1;
+}
+
+/* Type rune r with p9wm's modifiers mods, as if on the keyboard. */
 static void
 onrune(int r, int mods)
 {
 	static const int mk[] = { KEY_LEFTSHIFT, KEY_LEFTCTRL, KEY_LEFTALT, KEY_LEFTMETA };
-	const xkb_keysym_t *y;
+	const xkb_keysym_t *syms;
 	xkb_keysym_t want;
-	int i, l, c;
+	xkb_keycode_t c;
+	int i, l, n, added;
 
-	want = r == 10 ? XKB_KEY_Return : r == 8 ? XKB_KEY_BackSpace : r == 9 ? XKB_KEY_Tab : r == 27 ? XKB_KEY_Escape : xkb_utf32_to_keysym(r);
-	for(l = 0; l < 2; l++)
-		for(c = 9; c < 256; c++){
-			if(xkb_keymap_key_get_syms_by_level(kbd.keymap, c, 0, l, &y) < 1 || y[0] != want)
+	if(kbd.keymap == NULL)
+		return;
+	want = runesym(r);
+	added = 0;
+again:
+	/* first the keys X programs can have, up to 255: newer keymaps give
+	 * $ a second one, 442 */
+	for(n = 0; n < 4; n++)
+		for(l = n%2, c = xkb_keymap_min_keycode(kbd.keymap); c <= xkb_keymap_max_keycode(kbd.keymap); c++){
+			if(c < 8 || (c > 255) != n/2 || xkb_keymap_key_get_syms_by_level(kbd.keymap, c, 0, l, &syms) < 1 || syms[0] != want)
 				continue;
 			mods |= l;
-			for(i = 0; i < 4; i++)
+			for(i = 0; i < nelem(mk); i++)
 				if(mods & 1<<i)
 					onkey(mk[i], 1, 0);
 			onkey(c-8, 1, 0);
 			onkey(c-8, 0, 0);
-			for(i = 0; i < 4; i++)
+			for(i = 0; i < nelem(mk); i++)
 				if(mods & 1<<i)
 					onkey(mk[i], 0, 0);
 			return;
 		}
+	if(!added++){
+		if(addkey(want))
+			goto again;
+		if(basemap){	/* all spare keys taken: start over */
+			char *s = strdup(basemap);
+			setkeymap(s);
+			free(s);
+			wlr_seat_keyboard_send_modifiers(seat, &kbd.modifiers);
+			if(addkey(want))
+				goto again;
+		}
+	}
+	fprintf(stderr, "p9wl: no key types U+%04X\n", r);
 }
 
 /* ---- outputs ---- */
@@ -1533,11 +1682,15 @@ run(char *m, int fd)
 
 	if(sscanf(m, "mouse %d %d %d %d %u", &id, &a, &b, &c, &ms) == 5)
 		onmouse(id ? surfid(id) : NULL, a, b, c, ms);
-	else if(sscanf(m, "scroll %d %d %d %d %u", &id, &a, &b, &c, &ms) == 5)
+	else if(sscanf(m, "scroll %d %d %d %d %u", &id, &a, &b, &c, &ms) == 5 && c >= 0 && c <= 2)
 		onscroll(a, b, c, ms);
 	else if(sscanf(m, "key %d %d %d", &a, &b, &c) == 3)
 		onkey(a, b, c);
-	else if(sscanf(m, "rune %d %d", &a, &b) == 2)
+	else if(strcmp(m, "release") == 0){
+		for(a = 0; a < nelem(pressed); a++)
+			if(pressed[a])
+				onkey(a, 0, 1);
+	}else if(sscanf(m, "rune %d %d", &a, &b) == 2)
 		onrune(a, b);
 	else if(sscanf(m, "focus %d %d", &id, &a) == 2){
 		curout = a;
@@ -1671,7 +1824,8 @@ main(int argc, char **argv)
 	LISTEN(&seat->events.request_set_selection, &sel, onsel);
 	wlr_keyboard_init(&kbd, &kbdimpl, "p9wm");
 	LISTEN(&kbd.events.modifiers, &mods, onmods);
-	wlr_keyboard_set_repeat_info(&kbd, 25, 400);
+	wlr_keyboard_set_repeat_info(&kbd, 30, 500);	/* as gui/p9wm/wm/kms.c */
+	xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	setkeymap(NULL);
 	wlr_seat_set_keyboard(seat, &kbd);
 
