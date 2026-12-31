@@ -22,6 +22,7 @@
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include <linux/input-event-codes.h>
@@ -40,6 +41,8 @@
 #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_primary_selection.h>
+#include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_shm.h>
 #include <wlr/types/wlr_subcompositor.h>
@@ -54,7 +57,7 @@
 #define LISTEN(sig, l, f) ((l)->notify = (f), wl_signal_add((sig), (l)))
 #define OF(l, type, field) ((type*)((char*)(l) - offsetof(type, field)))
 
-enum { Maxmsg = 65536 + 64, Maxpart = 256, Maxout = 8 };
+enum { Maxmsg = 65536 + 64, Maxsel = 65535, Maxpart = 256, Maxout = 8 };
 enum { One = 120 };	/* a scale of 1, as wp_fractional_scale counts */
 
 typedef struct Box Box;
@@ -1247,14 +1250,256 @@ onsetcursor(struct wl_listener *l, void *data)
 	showcursor();
 }
 
+/* ---- the selection: text, shared with p9wm's snarf ----
+ * A program's own source stays as long as it is good: others may want what
+ * isn't text of it. Then, or if p9wm has something newer, ours takes its place. */
+
+static const char *textmime[] = { "text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT" };
+
+static char *snarf;
+static char *image;		/* a png that is the selection, in place of the text */
+static size_t imagelen;
+static struct wl_event_source *offering;	/* offer is to be called, soon */
+
+static void
+noimage(void)
+{
+	free(image);
+	image = NULL;
+}
+
+/* It may be more than a pipe takes: a process of its own waits for the reader. */
+static void
+giveimage(int fd)
+{
+	size_t w;
+	ssize_t k;
+	pid_t pid;
+
+	if((pid = fork()) == 0){
+		if(fork() != 0)
+			_exit(0);
+		signal(SIGPIPE, SIG_DFL);
+		signal(SIGALRM, SIG_DFL);
+		alarm(60);
+		fcntl(fd, F_SETFL, 0);
+		for(w = 0; w < imagelen; w += k)
+			if((k = write(fd, image+w, imagelen-w)) <= 0)
+				break;
+		_exit(0);
+	}
+	if(pid > 0)
+		waitpid(pid, NULL, 0);
+}
+
+static void
+oursend(struct wlr_data_source *src, const char *mime, int32_t fd)
+{
+	size_t n, w;
+	ssize_t k;
+
+	(void)src;
+	if(strcmp(mime, "image/png") == 0){
+		if(image)
+			giveimage(fd);
+		close(fd);
+		return;
+	}
+	/* at most Maxsel bytes: that fits a pipe, so no need to wait */
+	fcntl(fd, F_SETFL, O_NONBLOCK);
+	n = snarf ? strlen(snarf) : 0;
+	for(w = 0; w < n; w += k)
+		if((k = write(fd, snarf+w, n-w)) <= 0)
+			break;
+	close(fd);
+}
+
+static void
+ourgone(struct wlr_data_source *src)
+{
+	free(src);
+}
+
+static const struct wlr_data_source_impl oursrc = { .send = oursend, .destroy = ourgone };
+
+static void
+addmime(struct wl_array *a, const char *mime)
+{
+	char **p;
+
+	if((p = wl_array_add(a, sizeof *p)) != NULL)
+		*p = strdup(mime);
+}
+
+/* The selection is ours: the snarf text, or an image. */
+static void
+offer(void)
+{
+	struct wlr_data_source *src;
+	int i;
+
+	if(offering)
+		wl_event_source_remove(offering);
+	offering = NULL;
+	src = NULL;
+	if(image || snarf && snarf[0]){
+		src = xcalloc(sizeof *src);
+		wlr_data_source_init(src, &oursrc);
+		if(image)
+			addmime(&src->mime_types, "image/png");
+		else for(i = 0; i < nelem(textmime); i++)
+			addmime(&src->mime_types, textmime[i]);
+	}
+	/* the old serial: with a new one wlroots would take a program's next copy,
+	 * by an event from before, for one that came too late */
+	wlr_seat_set_selection(seat, src, seat->selection_serial);
+}
+
+static void
+onoffer(void *arg)
+{
+	(void)arg;
+	offering = NULL;		/* an idle source goes by itself */
+	offer();
+}
+
+static char *selbuf;		/* being read from a program */
+static int nsel;
+static int secret;		/* it is a password manager's */
+static int selfd = -1;
+static struct wl_event_source *selev;
+
+static void
+endsel(void)
+{
+	if(selev)
+		wl_event_source_remove(selev);
+	selev = NULL;
+	if(selfd >= 0)
+		close(selfd);
+	selfd = -1;
+	free(selbuf);
+	selbuf = NULL;
+}
+
+static int
+onseltext(int fd, uint32_t mask, void *data)
+{
+	int n;
+
+	(void)mask; (void)data;
+	n = read(fd, selbuf+nsel, Maxsel-nsel);
+	if(n < 0 && (errno == EAGAIN || errno == EINTR))
+		return 0;
+	if(n > 0)
+		nsel += n;
+	if(n > 0 && nsel < Maxsel)
+		return 0;
+	if(nsel == 0){		/* it gave nothing: what was there stays */
+		endsel();
+		offer();
+		return 0;
+	}
+	selbuf[nsel] = 0;
+	free(snarf);
+	snarf = strdup(selbuf);
+	noimage();
+	if(secret)
+		tell("secret");
+	tell("snarf %s", snarf);
+	endsel();
+	return 0;
+}
+
+static int
+hasmime(struct wl_array *a, const char *mime)
+{
+	char **p;
+
+	wl_array_for_each(p, a)
+		if(strcmp(*p, mime) == 0)
+			return 1;
+	return 0;
+}
+
+/* A program copied. Read it at once: it stays after the program exits. */
 static void
 onsel(struct wl_listener *l, void *data)
 {
 	struct wlr_seat_request_set_selection_event *e = data;
+	int i, p[2];
 
 	(void)l;
 	wlr_seat_set_selection(seat, e->source, e->serial);
+	if(e->source == NULL)
+		return;
+	for(i = 0; i < nelem(textmime) && !hasmime(&e->source->mime_types, textmime[i]); i++)
+		;
+	if(i == nelem(textmime) || pipe2(p, O_CLOEXEC|O_NONBLOCK) < 0)
+		return;
+	endsel();
+	secret = hasmime(&e->source->mime_types, "x-kde-passwordManagerHint");
+	wlr_data_source_send(e->source, textmime[i], p[1]);	/* and closes it */
+	selbuf = xcalloc(Maxsel+1);
+	nsel = 0;
+	selfd = p[0];
+	selev = wl_event_loop_add_fd(loop, p[0], WL_EVENT_READABLE, onseltext, NULL);
 }
+
+/* Nobody has the selection: we do, but not from inside wlroots' own change. */
+static void
+onselset(struct wl_listener *l, void *data)
+{
+	(void)l; (void)data;
+	if(seat->selection_source == NULL && offering == NULL && (image || snarf && snarf[0]))
+		offering = wl_event_loop_add_idle(loop, onoffer, NULL);
+}
+
+static void
+setsnarf(const char *text)
+{
+	if(image)
+		noimage();
+	else if(snarf && strcmp(snarf, text) == 0)
+		return;		/* our own, coming back */
+	free(snarf);
+	snarf = strdup(text);
+	offer();
+}
+
+static void
+setimage(const char *file)
+{
+	struct stat st;
+	int fd;
+
+	if((fd = open(file, O_RDONLY|O_CLOEXEC)) < 0 || fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)
+	|| st.st_size == 0 || st.st_size > 256<<20)
+		fprintf(stderr, "p9wl: image %.200s: can't read it\n", file);
+	else{
+		noimage();
+		image = xcalloc(st.st_size);
+		imagelen = read(fd, image, st.st_size);
+		if(imagelen != (size_t)st.st_size)
+			noimage();
+		offer();
+	}
+	if(fd >= 0)
+		close(fd);
+}
+
+/* What is marked, for button 2 to paste: it is between Wayland programs, and
+ * gone with the one it is from; Plan 9 ones have only the snarf buffer. */
+static void
+onprimary(struct wl_listener *l, void *data)
+{
+	struct wlr_seat_request_set_primary_selection_event *e = data;
+
+	(void)l;
+	wlr_seat_set_primary_selection(seat, e->source, e->serial);
+}
+
+/* ---- keys ---- */
 
 static void
 onmods(struct wl_listener *l, void *data)
@@ -1732,6 +1977,10 @@ run(char *m, int fd)
 	}
 	else if(sscanf(m, "out %31s %d %d %d %d %d", name, &a, &b, &c, &d, &id) == 6 && id > 0)
 		addout(name, a, b, c, d, id);
+	else if(strncmp(m, "image ", 6) == 0)
+		setimage(m+6);
+	else if(strncmp(m, "snarf ", 6) == 0)
+		setsnarf(m+6);
 	else if(strcmp(m, "keymap") == 0 && fd >= 0 && fstat(fd, &st) == 0 && st.st_size > 0){
 		p = mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
 		if(p != MAP_FAILED){
@@ -1776,7 +2025,7 @@ main(int argc, char **argv)
 {
 	static const struct wlr_keyboard_impl kbdimpl = { "p9wm" };
 	static const uint32_t shmformats[] = { DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888 };
-	static struct wl_listener surface, toplevel, popup, layer, deco, setcursor, sel, mods;
+	static struct wl_listener surface, toplevel, popup, layer, deco, setcursor, sel, selset, prim, mods;
 	struct wlr_compositor *comp;
 	struct wlr_xdg_shell *xdg;
 	struct sockaddr_un sa = { AF_UNIX };
@@ -1810,6 +2059,7 @@ main(int argc, char **argv)
 	wlr_shm_create(dpy, 1, shmformats, nelem(shmformats));
 	wlr_viewporter_create(dpy);
 	wlr_data_device_manager_create(dpy);
+	wlr_primary_selection_v1_device_manager_create(dpy);
 	wlr_xdg_output_manager_v1_create(dpy, layout);
 	xdg = wlr_xdg_shell_create(dpy, 6);
 	LISTEN(&xdg->events.new_toplevel, &toplevel, ontoplevel);
@@ -1822,6 +2072,8 @@ main(int argc, char **argv)
 	wlr_seat_set_capabilities(seat, WL_SEAT_CAPABILITY_POINTER|WL_SEAT_CAPABILITY_KEYBOARD);
 	LISTEN(&seat->events.request_set_cursor, &setcursor, onsetcursor);
 	LISTEN(&seat->events.request_set_selection, &sel, onsel);
+	LISTEN(&seat->events.set_selection, &selset, onselset);
+	LISTEN(&seat->events.request_set_primary_selection, &prim, onprimary);
 	wlr_keyboard_init(&kbd, &kbdimpl, "p9wm");
 	LISTEN(&kbd.events.modifiers, &mods, onmods);
 	wlr_keyboard_set_repeat_info(&kbd, 30, 500);	/* as gui/p9wm/wm/kms.c */
