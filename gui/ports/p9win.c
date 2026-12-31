@@ -57,7 +57,8 @@ struct P9win {
 	uint32_t *pix;
 	int w, h, stride;
 	int remote;		/* p9wm can't see our memory: write images, */
-	int plain;		/* not compressed: it is an old one */
+	int plain;		/* not compressed: it is an old one, */
+	int qoi, noqoi;		/* as it took one; it refused so many, and none was taken */
 	int full, before[4];
 	int focused, tellfocus;
 	/* by files: */
@@ -1249,6 +1250,8 @@ p9win_show(P9win *w, int x0, int y0, int x1, int y1)
 		snprintf(m, 61, "%11s %11d %11d %11d %11d ", "qoi", x0, y0, x1, y1);
 		q = squeeze(w, x0, y0, x1, y1, m+60);
 		r = put(w->dir, "window", m, q-m);
+		if(r == 0)
+			w->qoi = 1;
 	}
 	if(r < 0){
 		snprintf(m, 61, "%11s %11d %11d %11d %11d ", "x8r8g8b8", x0, y0, x1, y1);
@@ -1256,7 +1259,8 @@ p9win_show(P9win *w, int x0, int y0, int x1, int y1)
 		for(y = y0; y < y1; y++, q += n)
 			memcpy(q, (char*)w->pix + (size_t)y*w->stride + 4*x0, n);
 		r = put(w->dir, "window", m, q-m);
-		if(r == 0)
+		/* an old one refuses each; a new one may fail now and then */
+		if(r == 0 && !w->qoi && ++w->noqoi == 3)
 			w->plain = 1;
 	}
 	free(m);
@@ -1303,6 +1307,8 @@ p9win_showfar(P9win *w, const int (*part)[4], int n, const void *more, size_t nm
 	if(nmore > 0)
 		memcpy(q, more, nmore);
 	r = put(w->dir, "window", m, q-m+nmore);
+	if(r == 0)
+		w->qoi = 1;
 	free(m);
 	if(r == 0 && w->sock >= 0)
 		sendshow(w, "sync", 4);

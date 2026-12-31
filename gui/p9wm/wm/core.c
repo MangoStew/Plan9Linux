@@ -3282,10 +3282,13 @@ static uint lastinput;
 static int unlit;		/* the monitors are off ("screen off") */
 static int telltouch;		/* somebody waits for the next input ("touch") */
 static int eatcode, eatbutton;	/* what turned them on is for no program: until it is up */
+static int wheeling;		/* core_mouse is called for a wheel: the buttons are as they were */
+static int withmod;		/* a binding with a modifier ran, and that is still down */
 
 void
 core_lit(void)
 {
+	lastinput = wm_msec();	/* else they go off again at once */
 	if(!unlit)
 		return;
 	unlit = 0;
@@ -3337,7 +3340,7 @@ static void
 unwatch(Win *w)
 {
 	if(watched(w))
-		active();
+		lastinput = wm_msec();	/* not active(): nobody touched anything */
 }
 
 /* Milliseconds; if a window is watched, 0 and its number. */
@@ -3350,7 +3353,7 @@ idle(void)
 	if(!lk.on)	/* nobody sees it then */
 		for(i = 0; (w = anywin(i)) != nil; i++)
 			if(watched(w)){
-				active();
+				lastinput = wm_msec();
 				return reply("0 %d", w->id);
 			}
 	return reply("%ud 0", wm_msec() - lastinput);
@@ -5358,7 +5361,7 @@ core_mouse(int x, int y, int b, int mods, uint ms)
 		eatbutton = 1;
 	active();
 	if(eatbutton){
-		if((b & 7) == 0)
+		if((b & 7) == 0 && !wheeling)
 			eatbutton = 0;
 		b &= ~7;
 	}
@@ -5657,11 +5660,12 @@ core_scroll(double dx, double dy, int source, int mods, uint ms)
 {
 	Ext *e;
 	double k;
-	int b;
+	int b, was;
 
+	was = unlit;
 	active();
 	keymods = mods;
-	if(back == nil || lk.on)
+	if(back == nil || lk.on || was)
 		return;
 	k = inputs[source == Swheel ? Imouse : Itouchpad].scroll;
 	dx *= k;
@@ -5679,10 +5683,12 @@ core_scroll(double dx, double dy, int source, int mods, uint ms)
 	}
 	notches += dy/15;
 	b = ui.b & 7;
+	wheeling = 1;
 	for(; notches <= -1 || notches >= 1; notches += notches < 0 ? 1 : -1){
 		core_mouse(ui.xy.x, ui.xy.y, b | (notches < 0 ? 8 : 16), mods, ms);
 		core_mouse(ui.xy.x, ui.xy.y, b, mods, ms);
 	}
+	wheeling = 0;
 }
 
 void
@@ -5697,6 +5703,8 @@ core_swipe(int fingers, double dx, double dy, int mods)
 {
 	char *way;
 
+	if(unlit)
+		swipe.done = 1;
 	active();
 	if(lk.on || swipe.done || ui.state != Idle)
 		return;
@@ -5757,6 +5765,15 @@ core_key(int r, int base, int mods)
 		typerune(r, base, mods);	/* Wayland clients repeat keys themselves */
 }
 
+/* alt-tab's end */
+static void
+modsup(void)
+{
+	if(withmod && !lk.on)
+		event("released");
+	withmod = 0;
+}
+
 static int
 ismod(int code)
 {
@@ -5764,34 +5781,36 @@ ismod(int code)
 		|| code == KEY_LEFTCTRL || code == KEY_RIGHTCTRL;
 }
 
-void
+/* 1: it turned the monitors on, and is nothing else. */
+int
 core_keycode(int code, int down, int r, int base, int mods)
 {
-	static int withmod;
 	int bound;
 
 	if(unlit && down)
 		eatcode = code;
-	active();
+	if(down || !unlit)	/* one that goes up may have been down for long */
+		active();
 	if(eatcode && eatcode == code){
-		if(!down)
+		if(!down){
 			eatcode = 0;
-		return;
+			if(ismod(code))
+				modsup();
+		}
+		return 1;
 	}
 	if(lk.on){
 		withmod = 0;
 		lockcode(code, down, r);
 		if(down)
 			lockkey(r, mods);
-		return;
+		return 0;
 	}
 	bound = down && r >= 0 && bindkey(r, base, mods);
 	if(bound && mods)
 		withmod = 1;
-	if(!down && withmod && ismod(code)){	/* alt-tab's end */
-		withmod = 0;
-		event("released");
-	}
+	if(!down && ismod(code))
+		modsup();
 	extfocus();
 	/* p9wl follows the modifiers, so it gets the others' keys as well */
 	ext_send("key %d %d %d", code, down, bound || kbdext() == nil);
@@ -5799,6 +5818,7 @@ core_keycode(int code, int down, int r, int base, int mods)
 		keystate(code, down, base);
 	if(down && r >= 0 && !bound)
 		typerune(r, base, mods);
+	return 0;
 }
 
 /* A key that no keyboard sent (/wm/ctl): down, up or both. p9wl gets
@@ -5810,9 +5830,10 @@ injectkey(int r, int mods, int how)
 	int code, was;
 
 	was = unlit;
-	active();
-	if(was)
-		return;
+	if((how & Kdn) || !was)
+		active();
+	if(was)		/* it only turned them on; but what is down has to go up */
+		how &= ~Kdn;
 	code = -1 - r;		/* no evdev code is negative */
 	if(lk.on){
 		if(how & Kdn)
@@ -5872,6 +5893,8 @@ core_focusout(void)
 	Win *w;
 
 	ext_send("release");	/* we won't see the keys go up */
+	eatcode = eatbutton = 0;
+	modsup();
 	lk.nmods = 0;
 	nheld = 0;
 	ntapkeys = 0;
@@ -6796,6 +6819,8 @@ core_request(const char *req)
 		rest = (char*)req+8;
 	if(strncmp(req, "ctl do ", 7) == 0)
 		rest = (char*)req+7;
+	if(strncmp(req, "ctl image ", 10) == 0)
+		rest = (char*)req+10;
 	nf = tokenize(s, f, nelem(f));
 	out = nil;
 	if(nf == 0)

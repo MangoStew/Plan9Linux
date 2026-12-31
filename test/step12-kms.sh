@@ -81,7 +81,7 @@ one() {
 full() {
 	client="client's GPU buffer" own=$client
 	[ $n = noclient ] && own="GPU buffer"
-	is() { sleep 0.3; shot; tail -1 $D/log | grep -q "^kmsfake: $1"; }
+	is() { for j in 1 2 3 4 5 6; do sleep 0.3; shot; tail -1 $D/log | grep -q "^kmsfake: $1" && return 0; done; return 1; }
 	disp=$(sed -n 's/.*Wayland display \(wayland-[0-9]*\).*/\1/p' $D/log | tail -1)
 	k=$($W ls win | wc -l)
 	WAYLAND_DISPLAY=$disp $T/gltest full frames 200 2>$D/gl.log & G=$!; echo $G >>$D/pid

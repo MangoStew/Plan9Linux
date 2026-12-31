@@ -35,6 +35,7 @@ enum {
 	Often = 3,		/* so many changes, each... */
 	Soon = 150,		/* ...so many ms after the one before was sent: it moves */
 	Still = 300,		/* and so many without one: it doesn't */
+	Again = 1000,		/* so long after a picture that failed, all is sent */
 };
 
 typedef struct Part Part;
@@ -46,6 +47,7 @@ static int width, height;
 static uint32_t *old;		/* the pixels p9win_pixels gave last, */
 static int oldstride, oldheight;
 static int fresh = 1;		/* nothing there has been shown */
+static uint32_t again;		/* the last wasn't: when to try, even if nothing changes */
 
 typedef struct Square Square;
 struct Square {
@@ -383,8 +385,11 @@ w_ready(void)
 
 	pthread_mutex_lock(&mu);
 	busy = job.busy;
-	if(job.failed)
+	if(job.failed){
+		job.failed = 0;
 		fresh = 1;
+		again = (wm_msec() + Again) | 1;
+	}
 	pthread_mutex_unlock(&mu);
 	return !busy;
 }
@@ -523,6 +528,7 @@ post(void)
 	pthread_mutex_lock(&mu);
 	job.busy = 1;
 	job.failed = 0;
+	again = 0;
 	pthread_cond_signal(&work);
 	pthread_mutex_unlock(&mu);
 }
@@ -557,9 +563,13 @@ still(int sharpen)
 static int
 w_timeout(void)
 {
-	if(nblurred == 0 || fresh || !w_ready())
+	int d;
+
+	if(!w_ready())
 		return -1;	/* done, the thread wakes us */
-	return still(0);
+	if(again)
+		return (d = (int)(again - wm_msec())) > 0 ? d : 0;
+	return nblurred > 0 && !fresh ? still(0) : -1;
 }
 
 static int
@@ -572,6 +582,10 @@ w_dispatch(int revents)
 	if(nblurred > 0 && !fresh && w_ready() && still(1) == 0){
 		job.nsharp = join(Cqoi, job.sharp);
 		post();
+	}
+	if(again && (int)(wm_msec() - again) >= 0){
+		again = 0;
+		core_damageall();
 	}
 	if((revents & POLLIN) == 0)
 		return 0;

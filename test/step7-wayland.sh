@@ -186,6 +186,11 @@ waitfor "[ -n \"\$(new)\" ]"; F=$(new)
 sleep 0.5
 typ 'DEVDRAW=/none 9term sleep 600 &'
 check "9term from kitty: its own window" waitfor "[ \"\$(new | wc -l)\" = 2 ] && [ \"\$(new | grep -vx '$F' | xargs -I{} $W read win/{}/label | cut -c1-4)\" != p9wl ]"
+if command -v wl-paste >/dev/null; then
+	printf '\211PNG\r\n\032\nas good as one' >"$T/a picture.png"
+	c image "$T/a picture.png"
+	check "a picture to paste"         waitfor "timeout 2 env WAYLAND_DISPLAY=wayland-0 wl-paste -n -t image/png | cmp - '$T/a picture.png'"
+fi
 c quit; wait $P; r=$?; P=
 check "quit"                       test $r = 0
 check "p9wl left with it"          waitfor "! pgrep -f '$T/ns/p9wm.wl'"

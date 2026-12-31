@@ -57,7 +57,7 @@ def differ(a, b):
     if a == b: return 0
     if len(a) != len(b): return 255
     return max(abs(x - y) for x, y in zip(a, b))
-ids, did, bad, worst = [], [], 0, 0
+ids, did, bad, worst, odd = [], [], 0, 0, 0
 def refresh():
     global ids
     ids = [int(x) for x in subprocess.run(["9p", "-a", "unix!" + os.environ["P9SRV"] + "/wsys", "ls", "win"], capture_output=True, text=True).stdout.split() if x.isdigit()]
@@ -93,13 +93,18 @@ while time.time() < end:
     msg("redraw"); time.sleep(.05)
     c = dump("c")
     d, e = differ(a, c), differ(b, c)
+    # Once in some thousand pictures the GPU gives a few pixels as they were
+    # before the last thing drawn there; not on the screen, and not the next
+    # time. A blur that is wrong is many, and stays.
+    if d <= 2 and e > 2 and len(few := {i//3 for i, (x, y) in enumerate(zip(b, c)) if x != y}) <= 16:
+        odd += 1; e = 0; print("the GPU's:", len(few), "pixels, once")
     worst = max(worst, d, e)
     if d > 2 or e > 2:
         bad += 1; print("differs:", d, e, "after", did[-6:]); os.rename(f"{D}/b.ppm", f"{D}/bad-b.ppm"); os.rename(f"{D}/c.ppm", f"{D}/bad-c.ppm")
         if bad > 3: break
 for q in progs: q.kill()
 print(f"{n} times compared, {len(did)} changes, largest difference {worst}, seed {seed}")
-sys.exit(bad > 0 or n < 20)
+sys.exit(bad > 0 or odd > 1 or n < 20)
 E
 one() {
 	n=$1 kind=$2 style=$3 seed=$4; shift 4

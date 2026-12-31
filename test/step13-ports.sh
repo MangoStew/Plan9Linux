@@ -15,12 +15,12 @@ if [ $# != 1 ]; then
 	guix build -f gui/ports/guix.scm >/dev/null 2>&1 || echo "gui/ports/guix.scm doesn't build"
 	R=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
 	trap 'rm -rf "$R"' EXIT
-	for i in emacs mpv sock kitty kittygpu; do
+	for i in emacs mpv sock win kitty kittygpu; do
 		{ sh test/step13-ports.sh $i >$R/$i 2>&1; echo $? >$R/$i.status; } &
 	done
 	wait
 	bad=0
-	for i in emacs mpv sock kitty kittygpu; do
+	for i in emacs mpv sock win kitty kittygpu; do
 		echo "== $i"; cat $R/$i
 		[ "$(cat $R/$i.status)" = 0 ] || bad=1
 	done
@@ -89,7 +89,7 @@ terminal() {
 case $1 in
 sock)	# p9win's sockets (sock in shm) and a program that doesn't behave
 	. ./cc.sh; check "builds" $CC -w -o $T/socktest test/socktest.c -lpthread
-	run "sh -c '$T/socktest >>$L 2>&1'"
+	run "sh -c '$T/socktest $T/awake >>$L 2>&1'"
 	has asleep; has sockets
 	for i in shown "a second program: in use" "no slot: said at the next show" "not a memfd: refused" "nonsense: refused, and it goes on" \
 		"paced: a frame" "paced: lost" "opened and closed 20"; do
@@ -102,6 +102,7 @@ sock)	# p9win's sockets (sock in shm) and a program that doesn't behave
 	for i in $(seq 200); do c mouse $((200+i)) 200 0; c mouse $((200+i)) 210 0; done
 	c release 0x62
 	c mouse 321 234 0; echo 'resize 100 100 600 480' | $W write win/$N/ctl
+	sleep 0.3; : >$T/awake
 	waitfor "grep -q '^last' $L"; check "slow: its socket was full" has "it was full"
 	check "slow: the pointer's last place, and no key stuck" has "last at 217 130; no key is down"
 	check "slow: the last size"       has "size 492 372"
@@ -109,6 +110,58 @@ sock)	# p9win's sockets (sock in shm) and a program that doesn't behave
 	echo delete | $W write win/$N/ctl
 	check "its window deleted: it hears" has gone
 	check "p9wm lives"                $W read ctl
+	;;
+win)	# p9wm in a window (-b win) that is far away: pictures that fail, and its monitors off
+	. ./cc.sh; check "builds" $CC -w -shared -fPIC -o $T/badpic.so test/badpic.c -ldl
+	mkdir $T/in $T/in/ns; I="9p -a unix!$T/in/wsys"; ic() { echo "$*" | $I write ctl; }
+	for i in super-x alt-tab swipe3-right; do echo "wm.bind('$i', function() wm.tell('ran $i') end)"; done >$T/in.lua
+	echo "P9NOSHM=1 LD_PRELOAD=$T/badpic.so P9SRV=$T/in NAMESPACE=$T/in/ns exec $PWD/bin/p9wm -b win -init $T/in.lua -term 'sleep 600' 2>>$T/err" >$T/nest
+	run "sh $T/nest"
+	rgb() { tail -c +61 | od -An -v -tx4 -w4 | cut -c 4- | cksum; }
+	same() { a=$($W read win/$N/window | rgb); b=$($I read screen | rgb); [ "$a" = "$b" ] && [ "${#a}" -gt 12 ]; }
+	check "starts, and is shown"      waitfor same
+	check "compressed"                grep -q qoi $T/kinds
+	: >$T/badonce; ic new -r 20 20 220 220; waitfor same
+	: >$T/kinds; ic new -r 240 20 440 220
+	check "one that failed: the next are compressed all the same" t "waitfor same && grep -q qoi $T/kinds && ! grep -q x8r8 $T/kinds"
+	: >$T/bad; ic new -r 20 240 220 380; sleep 0.5
+	check "they fail"                 t "! same"
+	rm $T/bad
+	check "then all is shown, though nothing changes" waitfor same
+
+	# what turns the monitors on does nothing else, and nothing else turns them on
+	$I read event >$T/ev & D="$D $!"
+	$I read win/2/kbd >$T/kbd & D="$D $!"
+	$I read win/2/mouse >$T/mouse & D="$D $!"
+	echo current | $I write win/2/ctl; echo current | $W write win/$N/ctl; ic mouse 300 100 0; sleep 0.3
+	dark() { : >$T/ev; ic screen off; waitfor "grep -q 'screen off' $T/ev"; }
+	lit() { waitfor "grep -q 'screen on' $T/ev"; }
+	unlit() { sleep 0.3; ! grep -q 'screen on' $T/ev; }
+	c press 0x71; waitfor "tr '\0' '\n' <$T/kbd | grep -aqx kq"; dark; c release 0x71
+	check "a key goes up: still off, and the program has it" t "unlit && tr '\0' '\n' <$T/kbd | grep -aqx K"
+	ic screen on; ic press 0x71; dark; : >$T/kbd; ic release 0x71
+	check "one of ctl's as well"      t "unlit && tr '\0' '\n' <$T/kbd | grep -aqx K"
+	c press 0xF868; c press 0x78 8
+	check "super turns them on, and x with it is bound" t "lit && waitfor 'grep -q \"ran super-x\" $T/ev'"
+	c release 0x78; c release 0xF868
+	check "super goes up: told"       waitfor "grep -q released $T/ev"
+	dark; ic scroll 0 45; sleep 0.2
+	check "a wheel only turns them on" t "lit && ! tr -d '\0' <$T/mouse | grep -aqE 'm +[-0-9]+ +[-0-9]+ +(8|16) '"
+	dark; ic swipe 3 500 0
+	check "a swipe, too"              t "lit && sleep 0.2 && ! grep -q 'ran swipe' $T/ev"
+	ic swipe 3 500 0
+	ic scroll 0 45
+	check "the next goes to the program" waitfor "tr -d '\0' <$T/mouse | grep -aqE 'm +[-0-9]+ +[-0-9]+ +(8|16) '"
+	check "and a swipe does something"   waitfor "grep -q 'ran swipe3-right' $T/ev"
+	dark; ic mouse 300 100 1; ic scroll 0 45; ic mouse 302 100 1; ic mouse 303 100 0; sleep 0.2
+	check "a click, too, with a wheel in it" t "lit && ! tr -d '\0' <$T/mouse | grep -aqE 'm +[-0-9]+ +[-0-9]+ +1 '"
+	ic mouse 304 100 1; sleep 0.1; ic mouse 304 100 0
+	check "the next is a click"       waitfor "tr -d '\0' <$T/mouse | grep -aqE 'm +[-0-9]+ +[-0-9]+ +1 '"
+	sleep 1; dark; ic screen on; read -r a b <<X
+$($I read idle)
+X
+	check "on, by a program: the time starts anew" test "$a" -lt 900
+	echo delete | $W write win/$N/ctl
 	;;
 emacs)
 	e=$(guix build emacs-pgtk 2>/dev/null | pick | withbin emacs)
@@ -280,7 +333,7 @@ kitty|kittygpu)
 	check "closes without asking"     waitfor "[ \$(wins) = 0 ] && ! pgrep -f 'sleep 987'"
 	;;
 *)
-	echo "usage: step13-ports.sh [emacs|mpv|kitty|kittygpu]"; exit 2;;
+	echo "usage: step13-ports.sh [emacs|mpv|sock|win|kitty|kittygpu]"; exit 2;;
 esac
 c quit; wait $P; r=$?; P=
 check "quit"                      test $r = 0

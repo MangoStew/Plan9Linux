@@ -1196,7 +1196,7 @@ static void
 key(uint32_t code, int down)
 {
 	xkb_keysym_t s;
-	int r, ctlalt, base, mods;
+	int r, ctlalt, base, mods, eaten;
 
 	code += 8;
 	s = xkb_state_key_get_one_sym(k.xstate, code);
@@ -1204,12 +1204,13 @@ key(uint32_t code, int down)
 		xkb_state_mod_name_is_active(k.xstate, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0;
 	xkb_state_update_key(k.xstate, code, down ? XKB_KEY_DOWN : XKB_KEY_UP);
 	if(!down){
-		core_keycode(code-8, 0, -1, -1, 0);
+		eaten = core_keycode(code-8, 0, -1, -1, 0);
 		if(k.repkey == code)
 			k.repkey = 0;
 		if(isalt(s) && k.altdown){
 			k.altdown = 0;
-			core_key(P9_Kalt, P9_Kalt, 0);
+			if(!eaten)
+				core_key(P9_Kalt, P9_Kalt, 0);
 		}
 		return;
 	}

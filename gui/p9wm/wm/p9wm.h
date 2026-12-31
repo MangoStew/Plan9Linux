@@ -229,7 +229,7 @@ void core_key(int rune, int base, int mods);	/* repeats, compose */
 /* Every physical key, down and up; code is evdev's, rune -1 for none
  * (modifiers, releases); on a press base names the key, modifiers too, if
  * a rune can (else -1). The first press comes here, not to core_key. */
-void core_keycode(int code, int down, int rune, int base, int mods);
+int core_keycode(int code, int down, int rune, int base, int mods);
 /* For a keyboard laid out unlike the keymap: base went down and typed r; up. */
 void core_rune(int r, int base, int mods);
 void core_runeup(int base);
