@@ -1691,3 +1691,14 @@ the desktop / on the slow machine (N4020):
 - The 4th byte of an x8r8g8b8 pixel isn't kept, so tests compare the colours only.
 - =dev/screen= made and sent the same JPEG again for each frame of a still screen. Now only changes, and one a second.
 - A dead disk mounted on =/mnt= makes p9desk fail with "move_mount -> /mnt/term: input/output error"; step 30 passes with an empty /mnt.
+
+** What moves is sent as JPEGs (2026-12-31; headless only, tty2 untried)
+
+- A film of 640x360, 25 pictures a second for 5 s, by p9desk on one machine: 37.7 MB by QOI, 4.8 MB with JPEGs of quality 75, all
+  125 drawn. Of a processor's time that took 1.4 s there and 1 s here. Text and whole pictures are as before.
+- Go's image/jpeg does it, in strips of 192 rows at once: 1366x768 in 16 ms on one processor, 6 ms on four; read in 6 ms.
+- A square of 64 by 64 is a JPEG if it changed three times, each within 150 ms after the one before was sent (so a slow network
+  counts as well), and neighbouring pixels differ a little (a photograph) or nearly everywhere (noise). After 300 ms without a
+  change it goes once more, without loss. Text that scrolls stays QOI.
+- All squares go in one write: each write of its own costs several round trips.
+- Not tried: a slow or real network (glados was off), a real film's player.

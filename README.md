@@ -147,7 +147,8 @@ and gives them again. Closing the window ends the session.
   none of your files.
 - Sound is for programs that speak PulseAudio's protocol (`-sound=false`,
   `-mic=false`). The microphone is on only while one records.
-- Pictures are compressed without loss: text some 40 times smaller, photographs 3 times. Films still want a fast network.
+- Pictures are compressed without loss, text some 40 times. What moves and looks like a photograph is sent as JPEGs, and
+  once more without loss when it is still. `-jpeg 90`: better ones; `-jpeg 0`: none. A film of 640x360 takes 1 MB/s.
 - By hand: `p9wm -b win` in a `p9wm -ns` window is a p9wm in that window.
 
 ### Devices as files

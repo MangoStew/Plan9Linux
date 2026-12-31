@@ -21,6 +21,7 @@ import (
 	"plan9linux/9p/proto"
 	"plan9linux/9p/srv9p"
 	"plan9linux/gui/p9wm/wm"
+	"plan9linux/gui/photo"
 	"plan9linux/gui/qoi"
 )
 
@@ -49,7 +50,8 @@ import (
 //	         write: such images, one after another; each is shown, whole,
 //	         where its rectangle says. "qoi" for the kind of pixels: they
 //	         are x8r8g8b8, compressed as qoiformat.org says, without its
-//	         header and end (gui/qoi)
+//	         header and end (gui/qoi). "jpeg": 12 bytes follow, how long
+//	         it is, and then the file
 //
 //	shm      the fast way to show pictures, for programs on this machine: they
 //	         stay in memory the program shares, and p9wm copies them once.
@@ -1348,8 +1350,9 @@ type imageWriter struct {
 	r    [4]int
 	y    int          // next row
 	line int          // bytes in one
-	qoi  *qoi.Decoder // nil: buf is the pixels
-	pix  []byte       // what it made of buf, not yet loaded
+	qoi  *qoi.Decoder // for that kind
+	jpeg bool         // it is one, not yet decoded
+	pix  []byte       // what these made of buf, not yet loaded; nil: buf is the pixels
 }
 
 func le32(b []byte, v ...int) []byte {
@@ -1394,7 +1397,31 @@ func (w *imageWriter) write(p []byte) error {
 			}
 			w.buf = w.buf[imgHeader:]
 		}
+		if w.jpeg {
+			n := 12
+			if len(w.buf) >= n {
+				l, err := strconv.Atoi(strings.TrimSpace(string(w.buf[:n])))
+				if err != nil || l <= 0 || l > 64<<20 {
+					w.buf = nil
+					return errors.New("bad length of a jpeg")
+				}
+				n += l
+			}
+			if len(w.buf) < n || n == 12 {
+				return nil
+			}
+			var err error
+			if w.pix, err = photo.Decode(w.buf[12:n], w.r[2]-w.r[0], w.r[3]-w.r[1]); err != nil {
+				w.buf = nil
+				return err
+			}
+			w.buf = w.buf[n:]
+			w.jpeg = false
+		}
 		from := &w.buf
+		if w.pix != nil {
+			from = &w.pix
+		}
 		if w.qoi != nil {
 			var n int
 			w.pix, n = w.qoi.Decode(w.pix, w.buf, min(w.r[3]-w.y, max(1, 1<<20/w.line))*w.line)
@@ -1410,7 +1437,7 @@ func (w *imageWriter) write(p []byte) error {
 			w.buf = nil
 			return err
 		}
-		if w.qoi != nil {
+		if w.pix != nil {
 			w.pix = append(w.pix[:0], w.pix[rows*w.line:]...)
 		} else {
 			w.buf = w.buf[rows*w.line:]
@@ -1434,9 +1461,13 @@ func (w *imageWriter) header(h string) error {
 	if len(f) != 5 {
 		return bad
 	}
-	w.qoi, w.pix = nil, nil
-	if f[0] == "qoi" {
+	w.qoi, w.jpeg, w.pix = nil, false, nil
+	switch f[0] {
+	case "qoi":
 		w.qoi = qoi.NewDecoder()
+		f[0] = "x8r8g8b8"
+	case "jpeg":
+		w.jpeg = true
 		f[0] = "x8r8g8b8"
 	}
 	ch, depth := strtochan(f[0])

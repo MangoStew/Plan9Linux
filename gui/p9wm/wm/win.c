@@ -8,6 +8,10 @@
  * p9win.h allows one thread at a time. These two share a P9win, but not what
  * they touch in it: the core's reads events and sizes; pixels are the
  * thread's from post() until it says it is done, and the core's otherwise.
+ *
+ * Over a network all goes without loss (p9win.c), but squares of the picture
+ * that change all the time and look like a photograph: those are JPEGs, until
+ * they are still for a moment. Then they are sent once more, without loss.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -26,6 +30,12 @@
 #define nelem(a) ((int)(sizeof(a)/sizeof(a)[0]))
 
 enum { Maxpart = 8, Gap = 24, Maxcur = 64 };	/* Gap: rows that part two changes */
+enum {
+	Side = 64,		/* of a square */
+	Often = 3,		/* so many changes, each... */
+	Soon = 150,		/* ...so many ms after the one before was sent: it moves */
+	Still = 300,		/* and so many without one: it doesn't */
+};
 
 typedef struct Part Part;
 struct Part { int x0, y0, x1, y1; };
@@ -33,8 +43,25 @@ struct Part { int x0, y0, x1, y1; };
 static P9win *win;
 static int ep = -1, efd = -1;
 static int width, height;
-static uint32_t *old;		/* the pixels p9win_pixels gave last */
+static uint32_t *old;		/* the pixels p9win_pixels gave last, */
+static int oldstride, oldheight;
 static int fresh = 1;		/* nothing there has been shown */
+
+typedef struct Square Square;
+struct Square {
+	uint32_t when;		/* it changed last, */
+	uint8_t n;		/* for the nth time soon after another */
+	uint8_t now;		/* it changed in this picture: Cqoi or Cjpeg */
+	uint8_t blurred;	/* a JPEG is what is there */
+};
+enum { Cno, Cqoi, Cjpeg };
+static Square *squares;
+static int nx, ny;		/* so many */
+static int nblurred;
+static int quality = 75;	/* $P9WM_JPEG; 0: never */
+
+/* photo.go */
+long p9photo(void *pix, int stride, int h, int x0, int y0, int x1, int y1, int quality, void **out);
 
 /* for the thread */
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
@@ -42,6 +69,11 @@ static pthread_cond_t work = PTHREAD_COND_INITIALIZER;
 static struct {
 	Part part[Maxpart];
 	int npart;
+	int (*sharp)[4];	/* or these, over a network: room for all squares, */
+	int nsharp;
+	int (*blur)[4];		/* and those as JPEGs */
+	int nblur;
+	uint32_t done;		/* when it was done with the last */
 	int busy;		/* it has the pixels */
 	int failed;		/* they weren't shown */
 	uint32_t cur[Maxcur*Maxcur];
@@ -49,12 +81,45 @@ static struct {
 	int wx, wy, warp;
 } job;
 
+/* The squares' parts, all in one write. */
+static int
+showfar(void)
+{
+	char *more, *s;
+	void *b;
+	size_t n;
+	long k;
+	int i, r;
+
+	more = NULL;
+	n = 0;
+	for(i = r = 0; i < job.nblur && r == 0; i++){
+		k = p9photo(old, oldstride, oldheight, job.blur[i][0], job.blur[i][1], job.blur[i][2], job.blur[i][3], quality, &b);
+		if(k < 0)
+			r = -1;
+		else{
+			if((s = realloc(more, n+k)) == NULL)
+				r = -1;
+			else{
+				more = s;
+				memcpy(more+n, b, k);
+				n += k;
+			}
+			free(b);
+		}
+	}
+	if(r == 0)
+		r = p9win_showfar(win, (const int(*)[4])job.sharp, job.nsharp, more, n);
+	free(more);
+	return r;
+}
+
 static void*
 shower(void *a)
 {
 	static uint32_t cur[Maxcur*Maxcur];
 	Part part[Maxpart];
-	int i, n, bad, newcur, cw, ch, hx, hy, warp, wx, wy;
+	int i, n, far, bad, newcur, cw, ch, hx, hy, warp, wx, wy;
 	uint64_t one = 1;
 
 	(void)a;
@@ -63,6 +128,7 @@ shower(void *a)
 		while(!job.busy && !job.newcur && !job.warp)
 			pthread_cond_wait(&work, &mu);
 		n = job.busy ? job.npart : 0;
+		far = job.busy && job.nsharp + job.nblur > 0;
 		memcpy(part, job.part, sizeof part);
 		if((newcur = job.newcur) != 0){
 			memcpy(cur, job.cur, sizeof cur);
@@ -79,12 +145,16 @@ shower(void *a)
 		for(i = bad = 0; i < n; i++)
 			if(p9win_show(win, part[i].x0, part[i].y0, part[i].x1, part[i].y1) < 0)
 				bad = 1;
-		if(n > 0 && !bad)
+		if(far && showfar() < 0)
+			bad = 1;
+		if((n > 0 || far) && !bad)
 			p9win_vsync(win);
 
 		pthread_mutex_lock(&mu);
-		if(n > 0){
+		if(n > 0 || far){
 			job.busy = 0;
+			job.npart = job.nsharp = job.nblur = 0;
+			job.done = wm_msec();
 			job.failed = bad;
 			if(write(efd, &one, sizeof one) < 0)
 				perror("p9wm: eventfd");
@@ -265,6 +335,12 @@ w_init(int w, int h, const char *arg)
 {
 	struct epoll_event ev;
 	pthread_t t;
+	char *s;
+
+	if((s = getenv("P9WM_JPEG")) != NULL && *s){
+		quality = atoi(s);
+		quality = quality < 0 ? 0 : quality > 100 ? 100 : quality;
+	}
 
 	(void)w; (void)h; (void)arg;
 	if(!p9win_here()){
@@ -296,8 +372,195 @@ w_init(int w, int h, const char *arg)
 }
 
 static int w_fd(void) { return ep; }
-static int w_timeout(void) { return -1; }
 static void w_flush(void) { }
+
+/* ---- squares ---- */
+
+static int
+w_ready(void)
+{
+	int busy;
+
+	pthread_mutex_lock(&mu);
+	busy = job.busy;
+	if(job.failed)
+		fresh = 1;
+	pthread_mutex_unlock(&mu);
+	return !busy;
+}
+
+/* Does it look like a photograph? Then what is beside each other is a little
+ * different; in text and windows it is the same, or something else. */
+static int
+isphoto(int sx, int sy)
+{
+	const uint32_t *p;
+	int x, y, x1, y1, r, g, b, n, soft, hard;
+
+	x1 = (sx+1)*Side < width ? (sx+1)*Side : width;
+	y1 = (sy+1)*Side < height ? (sy+1)*Side : height;
+	n = soft = hard = 0;
+	for(y = sy*Side; y < y1; y += 4){
+		p = (const uint32_t*)((char*)old + (size_t)y*oldstride);
+		for(x = sx*Side+1; x < x1; x++, n++){
+			if(((p[x] ^ p[x-1]) & 0xFFFFFF) == 0)
+				continue;
+			r = (int)(p[x]>>16&255) - (int)(p[x-1]>>16&255);
+			g = (int)(p[x]>>8&255) - (int)(p[x-1]>>8&255);
+			b = (int)(p[x]&255) - (int)(p[x-1]&255);
+			if(abs(r) < 24 && abs(g) < 24 && abs(b) < 24)
+				soft++;
+			else
+				hard++;
+		}
+	}
+	return n > 0 && (4*soft > n || 2*hard > n);
+}
+
+/* The squares that are to go as kind, joined to rectangles. */
+static int
+join(int kind, int (*r)[4])
+{
+	Square *s;
+	int x, y, a, b, n;
+
+	n = 0;
+	for(y = 0; y < ny; y++)
+		for(x = 0; x < nx; x = b){
+			b = x+1;
+			if(squares[y*nx+x].now != kind)
+				continue;
+			while(b < nx && squares[y*nx+b].now == kind)
+				b++;
+			for(a = y; a < ny; a++){
+				for(s = &squares[a*nx+x]; s < &squares[a*nx+b] && s->now == kind; s++)
+					;
+				if(s < &squares[a*nx+b])
+					break;
+				for(s = &squares[a*nx+x]; s < &squares[a*nx+b]; s++){
+					s->now = Cno;
+					nblurred += (kind == Cjpeg) - s->blurred;
+					s->blurred = kind == Cjpeg;
+				}
+			}
+			r[n][0] = x*Side;
+			r[n][1] = y*Side;
+			r[n][2] = b*Side < width ? b*Side : width;
+			r[n][3] = a*Side < height ? a*Side : height;
+			n++;
+		}
+	return n;
+}
+
+/* A picture has changed: are there squares for a JPEG, or that were one? If
+ * not, all goes by its parts. */
+static int
+moving(void)
+{
+	Square *s;
+	uint32_t t, last;
+	int i, any;
+
+	t = wm_msec();
+	any = 0;
+	for(i = 0; i < nx*ny; i++){
+		s = &squares[i];
+		if(!s->now)
+			continue;
+		last = s->when;
+		if((int32_t)(job.done - last) > 0)
+			last = job.done;
+		if(t - last >= Soon)
+			s->n = 0;
+		if(s->n < Often)
+			s->n++;
+		s->when = t;
+		if(s->n >= Often && isphoto(i%nx, i/nx))
+			s->now = Cjpeg;
+		if(s->now == Cjpeg || s->blurred)
+			any = 1;
+	}
+	return any;
+}
+
+static void
+clearsquares(void)
+{
+	if(squares)
+		memset(squares, 0, nx*ny*sizeof squares[0]);
+	nblurred = 0;
+}
+
+/* As many as the window needs; for the thread too, which isn't at work now. */
+static int
+mksquares(void)
+{
+	int x, y;
+
+	x = (width+Side-1)/Side;
+	y = (height+Side-1)/Side;
+	if(squares && x == nx && y == ny)
+		return 0;
+	free(squares);
+	free(job.sharp);
+	free(job.blur);
+	nblurred = 0;
+	nx = x;
+	ny = y;
+	squares = calloc(nx*ny, sizeof squares[0]);
+	job.sharp = calloc(nx*ny, sizeof job.sharp[0]);
+	job.blur = calloc(nx*ny, sizeof job.blur[0]);
+	if(squares && job.sharp && job.blur)
+		return 0;
+	free(squares);
+	squares = NULL;
+	return -1;
+}
+
+static void
+post(void)
+{
+	pthread_mutex_lock(&mu);
+	job.busy = 1;
+	job.failed = 0;
+	pthread_cond_signal(&work);
+	pthread_mutex_unlock(&mu);
+}
+
+/* ms until a blurred square has been still for long enough; -1: there is none.
+ * sharpen: mark those. */
+static int
+still(int sharpen)
+{
+	Square *s;
+	uint32_t t;
+	int i, d, least;
+
+	least = -1;
+	t = wm_msec();
+	for(i = 0; i < nx*ny; i++){
+		s = &squares[i];
+		if(!s->blurred)
+			continue;
+		d = Still - (int)(t - s->when);
+		if(d <= 0){
+			d = 0;
+			if(sharpen)
+				s->now = Cqoi;
+		}
+		if(least < 0 || d < least)
+			least = d;
+	}
+	return least;
+}
+
+static int
+w_timeout(void)
+{
+	if(nblurred == 0 || fresh || !w_ready())
+		return -1;	/* done, the thread wakes us */
+	return still(0);
+}
 
 static int
 w_dispatch(int revents)
@@ -306,6 +569,10 @@ w_dispatch(int revents)
 	uint64_t v;
 	int w, h, resized;
 
+	if(nblurred > 0 && !fresh && w_ready() && still(1) == 0){
+		job.nsharp = join(Cqoi, job.sharp);
+		post();
+	}
 	if((revents & POLLIN) == 0)
 		return 0;
 	while(read(efd, &v, sizeof v) > 0)
@@ -347,19 +614,6 @@ w_dispatch(int revents)
 	return 0;
 }
 
-static int
-w_ready(void)
-{
-	int busy;
-
-	pthread_mutex_lock(&mu);
-	busy = job.busy;
-	if(job.failed)
-		fresh = 1;
-	pthread_mutex_unlock(&mu);
-	return !busy;
-}
-
 /* Copy what changed, and find where that is: the network is slower than
  * looking at every pixel. */
 static void
@@ -370,14 +624,19 @@ w_present(const uint32_t *pix, int stride, int w, int h, const Damage *d)
 	Box r;
 	uint32_t *to;
 	const uint32_t *from;
-	int i, st, n, y, a, b, last;
+	int i, st, n, y, a, b, c, e, last, far;
+	Square *sq;
 
 	if((to = p9win_pixels(win, w, h, &st)) == NULL)
 		return;
+	oldstride = st;
+	oldheight = h;
+	far = quality > 0 && p9win_far(win) && w == width && h == height && mksquares() == 0;
 	if(to != old)
 		fresh = 1;
 	old = to;
 	if(fresh){
+		clearsquares();
 		all.n = 1;
 		all.b[0] = (Box){ 0, 0, w, h };
 		d = &all;
@@ -399,6 +658,13 @@ w_present(const uint32_t *pix, int stride, int w, int h, const Damage *d)
 				while(from[b-1] == to[b-1])
 					b--;
 			}
+			if(far && !fresh)
+				for(c = a; c < b; c = e){
+					e = (c/Side+1)*Side < b ? (c/Side+1)*Side : b;
+					sq = &squares[y/Side*nx + c/Side];
+					if(!sq->now && memcmp(from+c, to+c, 4*(e-c)) != 0)
+						sq->now = Cqoi;
+				}
 			memcpy(to+a, from+a, 4*(b-a));
 			if(n == 0 || y - last > Gap && n < Maxpart){
 				p = &part[n++];
@@ -415,16 +681,22 @@ w_present(const uint32_t *pix, int stride, int w, int h, const Damage *d)
 			last = y;
 		}
 	}
-	fresh = 0;
-	if(n == 0)
+	if(n == 0){
+		fresh = 0;
 		return;
-	pthread_mutex_lock(&mu);
-	memcpy(job.part, part, sizeof part);
-	job.npart = n;
-	job.busy = 1;
-	job.failed = 0;
-	pthread_cond_signal(&work);
-	pthread_mutex_unlock(&mu);
+	}
+	if(far && !fresh && moving()){
+		job.nblur = join(Cjpeg, job.blur);
+		job.nsharp = join(Cqoi, job.sharp);
+	}else{
+		memcpy(job.part, part, sizeof part);
+		job.npart = n;
+		if(far)
+			for(i = 0; i < nx*ny; i++)
+				squares[i].now = Cno;
+	}
+	fresh = 0;
+	post();
 }
 
 static void

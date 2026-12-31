@@ -49,6 +49,7 @@ check "window: compressed"        waitfor "[ \$(px 164 124) = 0a0b0c ] && [ \$(p
 { qoi 60; qoi 100; } | $W write win/1/window
 check "window: two of them"       waitfor "[ \$(px 235 139) = 0a0b0c ]"
 check "window: one too long"      t "! { hdr qoi 60 60 61 61; printf '\375'; } | $W write win/1/window"
+check "window: a bad jpeg"        t "! { hdr jpeg 0 0 8 8; printf '%11s nojpeg' 6; } | $W write win/1/window && ! { hdr jpeg 0 0 8 8; printf '%11s ' -1; } | $W write win/1/window"
 $W read screen >$T/s.was; $W read screen.qoi >$T/s.qoi
 check "screen.qoi: smaller"       t "[ \"\$(head -c 4 $T/s.qoi)\" = qoif ] && [ \$(wc -c <$T/s.qoi) -lt 40000 ]"
 c new -r 0 0 808 608; { hdr qoi 0 0 800 600; tail -c +15 $T/s.qoi | head -c -8; } | $W write win/3/window

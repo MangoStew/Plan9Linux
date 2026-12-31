@@ -32,6 +32,7 @@ import (
 
 type request struct {
 	Sound, Mic bool
+	JPEG       *int // nil: an older p9desk
 	XKB, Args  []string
 }
 

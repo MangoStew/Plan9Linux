@@ -43,6 +43,7 @@ var (
 	there = flag.Bool("there", false, usage.Internal+"on the other machine, at the end of an ssh")
 	path  = flag.String("p", "", "p9desk's `path` there, if it isn't in $PATH")
 	sound = flag.Bool("sound", true, "play its sound here")
+	films = flag.Int("jpeg", 75, "`quality`, 1 to 100, of what moves and is no text, until it is still; 0: as good as there, but slow")
 	mic   = flag.Bool("mic", true, "programs there may record from the microphone here")
 )
 
@@ -138,7 +139,7 @@ func near(host string, args []string) error {
 			xkb = append(xkb, "XKB_DEFAULT_"+k+"="+v)
 		}
 	}
-	c, serve, err := overSSH(host, dir, request{Sound: *sound, Mic: *mic, XKB: xkb, Args: args})
+	c, serve, err := overSSH(host, dir, request{Sound: *sound, Mic: *mic, JPEG: films, XKB: xkb, Args: args})
 	if err != nil {
 		return err
 	}
@@ -260,6 +261,9 @@ func far() error {
 		if k, v, _ := strings.Cut(v, "="); strings.HasPrefix(k, "XKB_DEFAULT_") {
 			os.Setenv(k, v)
 		}
+	}
+	if r.JPEG != nil {
+		os.Setenv("P9WM_JPEG", fmt.Sprint(*r.JPEG))
 	}
 	if r.Sound || r.Mic {
 		undo, err := startSound(dir, "/mnt/term/audio", r.Sound, r.Mic)

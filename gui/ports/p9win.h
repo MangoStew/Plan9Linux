@@ -17,6 +17,7 @@
  */
 #ifndef P9WIN_H
 #define P9WIN_H
+#include <stddef.h>
 #include <stdint.h>
 
 typedef struct P9win P9win;
@@ -81,6 +82,13 @@ void	p9win_ask(P9win*, int w, int h);	/* a size we'd like; a P9resize if we get 
 uint32_t*	p9win_pixels(P9win*, int w, int h, int *stride);
 /* Show a part. When it returns the pixels may be drawn in again. */
 int	p9win_show(P9win*, int x0, int y0, int x1, int y1);
+/*
+ * Over a network: n parts at once, x0 y0 x1 y1 each, and then more pictures as
+ * the file window takes them, which the program made itself (JPEGs, say).
+ * p9win_far says whether that is of use: 0 if p9wm has our memory.
+ */
+int	p9win_far(P9win*);
+int	p9win_showfar(P9win*, const int (*part)[4], int n, const void *more, size_t nmore);
 /*
  * Pictures in GPU memory, which p9wm shows without a copy if it draws on a
  * GPU of this machine; else -1, and p9win_pixels is the way. slot: 0 to 3;

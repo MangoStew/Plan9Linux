@@ -211,7 +211,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    super-escape, dragging, a resize); real sound and microphone. Between two real machines it works, headless, but wants
    much set up outside p9 and p9d (the table in =doc/RESULTS.org=, "p9desk between two real machines").
    To do: =kill= of p9desk leaves the desktop running, =p9 rfork= passes no signals on. Missing, in this order:
-   films (pictures are compressed without loss now; JPEG for what moves and is no text); a session that goes on when the connection ends, to attach
+   H.264 on the GPU for full-screen films and games (pictures are QOI now, what moves is JPEG; to measure by Wi-Fi); a session that goes on when the connection ends, to attach
    to again; what is already on that machine's screen; sound of programs that speak PipeWire only;
    the scale of the monitor here.
 - [ ] 5d. SDL on tty2 (needs you): doc/INSTALL.org "SDL programs"; mouse-look and
@@ -299,7 +299,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step5-wsys.sh= | window views, =-ns=; see its top for p9mountd | 18 with p9mountd, 13 without |
 | =step6-outputs.sh= | monitors, faked with =ctl outputs A 800x600 B 1000x700= | 32 |
 | =step7-wayland.sh= | real kitty; a menu and bars | 48 |
-| =step8-files.sh= | window files; run as step 5 | 60 with p9mountd |
+| =step8-files.sh= | window files; run as step 5 | 61 with p9mountd |
 | =step9-import.sh= | import/export between two p9d; run as step 5. =P9D= from =guix build -f guix-tools.scm= if the installed one is older | 17 |
 | =step10-sdl.sh= | SDL, OpenGL, chocolate-doom; run as step 5 | 33, on the GPU 35 |
 | =step11-gpu.sh= | GPU against CPU pixels with =ctl gpucheck=, OpenGL clients, viewports, explicit sync, input regions | 50 |
@@ -317,7 +317,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step24-daily.sh= | scales, on the CPU and the GPU; idle and its lock | 49 |
 | =step25-rude.sh= | Wayland and devdraw clients that break the rules | 11 |
 | =step26-any.sh= | =experiments/rcpu-any= and =res=, =make -j= with it; run as step 9 | 10, without p9mountd 8 |
-| =step30-desk.sh= | =p9wm -b win=, p9desk by a real sshd: picture, input, keys, snarf, sound, its end; run as step 9 | 36 |
+| =step30-desk.sh= | =p9wm -b win=, p9desk by a real sshd: picture, input, keys, snarf, sound, its end; run as step 9 | 39 |
 | =step27-panel.sh= | panels, p9ui :bar and :wall, warren's bar; the second half needs a GPU or llvmpipe | 88 |
 | =step28-menu.sh= | =p9ui :menu=, the launcher, by itself and warren's | 18 |
 | =step29-ui.sh= | p9ui: its files from the shell, scripts, windows, the power menu | 68 |

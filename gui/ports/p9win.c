@@ -1266,6 +1266,50 @@ p9win_show(P9win *w, int x0, int y0, int x1, int y1)
 }
 
 int
+p9win_far(P9win *w)
+{
+	return w->pix != NULL && w->remote && !w->plain;
+}
+
+int
+p9win_showfar(P9win *w, const int (*part)[4], int n, const void *more, size_t nmore)
+{
+	char *m, *q;
+	size_t size;
+	int i, r;
+	const int *p;
+
+	if(!p9win_far(w)){
+		errno = EINVAL;
+		return -1;
+	}
+	size = nmore + 1;
+	for(i = 0; i < n; i++){
+		p = part[i];
+		if(p[0] < 0 || p[1] < 0 || p[2] > w->w || p[3] > w->h || p[0] >= p[2] || p[1] >= p[3]){
+			errno = EINVAL;
+			return -1;
+		}
+		size += 61 + (size_t)4*(p[2]-p[0])*(p[3]-p[1]);
+	}
+	if((m = malloc(size)) == NULL)
+		return -1;
+	q = m;
+	for(i = 0; i < n; i++){
+		p = part[i];
+		snprintf(q, 61, "%11s %11d %11d %11d %11d ", "qoi", p[0], p[1], p[2], p[3]);
+		q = squeeze(w, p[0], p[1], p[2], p[3], q+60);
+	}
+	if(nmore > 0)
+		memcpy(q, more, nmore);
+	r = put(w->dir, "window", m, q-m+nmore);
+	free(m);
+	if(r == 0 && w->sock >= 0)
+		sendshow(w, "sync", 4);
+	return r;
+}
+
+int
 p9win_dmabuf(P9win *w, int slot, int wid, int hgt, uint32_t format, uint64_t modifier,
 	int n, const int *fd, const int *off, const int *stride)
 {
