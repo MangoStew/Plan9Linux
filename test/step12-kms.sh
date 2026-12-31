@@ -18,6 +18,10 @@ wayland-scanner client-header $xdg $T/xdg.h
 wayland-scanner private-code $xdg $T/xdg.c
 $CC -O1 -w -I$T -o $T/gltest test/gltest.c $T/xdg.c $($PKG_CONFIG --cflags --libs wayland-client wayland-egl egl glesv2) || exit 1
 
+# an arrow of our own, its hot spot at 3 4 (6 8 on a dense monitor)
+$CC -O1 -w -o $T/xcursortest test/xcursortest.c gui/p9wm/wm/xcursor.c && $T/xcursortest $T/theme || exit 1
+export XCURSOR_PATH=$T/theme/.icons XCURSOR_THEME=mine XCURSOR_SIZE=24
+
 # one NAME WANTED-BUFFER [VAR=VALUE] [p9wm flags]: in its own directory
 one() {
 	n=$1 want=$2 var=$3; shift 3
@@ -36,6 +40,7 @@ one() {
 	check "starts"             waitfor "$W read ctl"
 	[ $fail = 0 ] || { grep -v "^r\|^$" $D/log | head -30; echo "$n: $pass passed, $fail failed"; return; }
 	check "the first frame"    same
+	check "the arrow is the theme's" waitfor "grep -qE '^kmsfake: cursor (3 4|6 8)\$' $D/log"
 	c new 9term; sleep 1
 	check "a window"           same
 	for i in 1 2 3 4 5 6 7 8; do c key "ls -l /; echo $i

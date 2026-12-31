@@ -55,6 +55,9 @@ struct Damage {
 void damage_add(Damage *d, Box b);
 int damage_whole(Damage *d, Box b);
 
+/* xcursor.c: the arrow of $XCURSOR_THEME; NULL: plan9port's. */
+const uint32_t *xcursor_arrow(int times, int *w, int *h, int *hx, int *hy);
+
 /*
  * An output backend. One is active; all calls happen on the core thread.
  * The core draws into its own XRGB8888 buffer; present copies the damaged

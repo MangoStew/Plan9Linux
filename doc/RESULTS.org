@@ -1663,3 +1663,9 @@ Twelve things that an Xfce-like desktop in Lua (XF9P, p9wm-showcase) had to do w
 - gopher-lua's =math.huge= isn't infinity: =1/0 == math.huge= is false there.
 - A test whose =XDG_RUNTIME_DIR= is its own and that shows the bar's volume makes pactl start a pulseaudio, which stays. Set
   =PULSE_SERVER= to something that isn't there, as step 39 does.
+
+** The arrow of an Xcursor theme (2026-12-31; headless only, tty2 untried)
+
+- =xcursor.c= reads the theme itself (a table and plain pixels): no libXcursor. Animated ones show their first picture.
+- Pictures over 64 pixels are passed over, as KMS's cursor buffer is 64 by 64: on a monitor at 3 times, 24 becomes 64, not 72.
+- Many themes, "default" among them, are only an =Inherits= line; those are followed, at most 16.

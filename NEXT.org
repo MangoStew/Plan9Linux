@@ -146,6 +146,7 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
    play and print keys; a real player's song in the bar; paste a screenshot into a browser; copy a password in KeePassXC and
    look that super-v hasn't it; =:settings= with two monitors. An old =~/.config/p9wm/init.lua= needs the new keys and bar
    modules added. Headless only (step 39), tty2 untried.
+- [ ] 1c9. The arrow from =$XCURSOR_THEME= (=xcursor.c=), on tty2 (needs you). Headless only (steps 12, 32), tty2 untried.
 - [X] 1a. Calendar, icons in the launcher (1c8).
    To try on tty2 (needs you): warren's bar and its map, on by default.
 - [ ] 2. =/wm= under glenda on tty2: the user got "file does not exist" /
@@ -321,7 +322,7 @@ Everything runs inside =./dev.sh= (Guix shell from =manifest.scm=, PLAN9 set).
 | =step28-menu.sh= | =p9ui :menu=, the launcher, by itself and warren's | 18 |
 | =step29-ui.sh= | p9ui: its files from the shell, scripts, windows, the power menu | 68 |
 | =step31-input.sh= | scrolling, swipes, =/wm/input=, volume keys, notifications on the screen, primary selection, drag and drop, a locked pointer | 77 |
-| =step32-blur.sh= | a kept blur is what a new one would be, after random changes (KMS as step 12, and headless); =geom= in a drag; no gap in a window made larger; =damagetest.c= | 18 |
+| =step32-blur.sh= | a kept blur is what a new one would be, after random changes (KMS as step 12, and headless); =geom= in a drag; no gap in a window made larger; =damagetest.c=, =xcursortest.c= | 19 |
 | =step35-ssh.sh= | import -ssh and exportfs by a real sshd here: directories, =/net=, connecting again, refusals, a key for one tree; run as step 9 | 20 |
 | =step37-desktop.sh= | modifiers, hover, clip, bad images, title bars, drag and drop, widgets, the tray; =wm.after=, =dragend=, =enter=, =wm.look=; =P9WM_GPU=on= too | 93 |
 | =step38-activate.sh= | a click on a notification brings its program's window, and it doesn't come by itself | 13 |

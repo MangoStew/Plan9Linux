@@ -69,6 +69,10 @@ On a weak GPU: ~wm.style{ blur = 0, shadow = 0, alpha = false }~.
 =wm.slide(dx, dy)=: windows hidden and shown from now on move by that; 0, 0:
 they just fade.
 
+The arrow is that of the Xcursor theme =$XCURSOR_THEME=, =$XCURSOR_SIZE= (24) large, if they are set before =p9run=; else
+plan9port's. It is looked for where other programs do: =$XCURSOR_PATH=, or =~/.local/share/icons=, =~/.icons=, =icons= in each of
+=$XDG_DATA_DIRS=, =/usr/share/icons=. The cross, the box and programs' own Plan 9 cursors stay.
+
 * Bars and scripts
 
 | =wm.status(text)= | one line for =/wm/status=, and the event =status TEXT= |

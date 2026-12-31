@@ -443,8 +443,9 @@ showcursor(Cursor *c)
 {
 	static u32int pix[Maxcurk*16*Maxcurk*16];
 	static Cursor copy;
+	const uint32_t *t;
 	u32int v;
-	int x, y, i, k;
+	int x, y, i, k, w, h, hx, hy;
 
 	if(c == nil)
 		c = &arrow;
@@ -457,6 +458,10 @@ showcursor(Cursor *c)
 	shown = &copy;
 	shownk = k;
 	shownext = 0;
+	if(c == &arrow && backend && backend->setcursor && (t = xcursor_arrow(k, &w, &h, &hx, &hy)) != nil){
+		backend->setcursor(t, w, h, hx, hy);
+		return;
+	}
 	for(y = 0; y < 16*k; y++)
 		for(x = 0; x < 16*k; x++){
 			i = 2*(y/k) + x/k/8;

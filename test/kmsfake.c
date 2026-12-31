@@ -384,5 +384,11 @@ drmModeAtomicCommit(int fd, const drmModeAtomicReqPtr r, uint32_t flags, void *d
 }
 
 int drmModeSetCursor(int fd, uint32_t c, uint32_t bo, uint32_t w, uint32_t h) { return 0; }
-int drmModeSetCursor2(int fd, uint32_t c, uint32_t bo, uint32_t w, uint32_t h, int32_t x, int32_t y) { return 0; }
+int drmModeSetCursor2(int fd, uint32_t c, uint32_t bo, uint32_t w, uint32_t h, int32_t x, int32_t y) {
+	static int ox = -1, oy = -1;
+
+	if(x != ox || y != oy)
+		fprintf(stderr, "kmsfake: cursor %d %d\n", ox = x, oy = y);
+	return 0;
+}
 int drmModeMoveCursor(int fd, uint32_t c, int x, int y) { return 0; }
