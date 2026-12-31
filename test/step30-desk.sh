@@ -196,6 +196,10 @@ waitfor '[ -S "$(fsrv)/wsys" ]'; waitfor same
 fc quit
 check "quit there: p9desk ends"     waitfor '! kill -0 $X'
 check "and its window"              waitfor '[ -z "$($W ls win)" ]'
+$DESK -sound=false -mic=false "$A" -init "$T/far.lua" 2>"$T/desk3.log" & X=$!
+waitfor '[ -S "$(fsrv)/wsys" ]'; waitfor same; kill $X
+check "killed: p9desk ends"         waitfor '! kill -0 $X'
+check "and nothing is left"         waitfor '[ -z "$($W ls win)" ] && ! pgrep -f "$T/far/run/p9desk"'
 check "that key runs nothing else"  t '! timeout 10 ssh -p $SPORT 127.0.0.1 "echo a shell" </dev/null 2>&1 | grep -q "a shell"'
 : >"$T/auth"
 check "refused, and told"           t '! $DESK "$A" 2>"$T/err" && grep -qi "permission denied" "$T/err"'

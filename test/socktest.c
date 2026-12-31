@@ -43,7 +43,7 @@ main(int argc, char **argv)
 	signal(SIGHUP, SIG_IGN);	/* p9wm sends it with a deleted window */
 	if((w = p9win_open(0)) == NULL)
 		return 1;
-	if(argc > 1){		/* the second program in one window */
+	if(argc > 1 && strcmp(argv[1], "2") == 0){	/* the second program in one window */
 		say("opened");
 		return 0;
 	}
@@ -92,7 +92,8 @@ main(int argc, char **argv)
 	say("opened and closed 20");
 	/* the test moves the pointer, types and resizes meanwhile */
 	say("asleep");
-	sleep(9);
+	while(argc > 1 && access(argv[1], F_OK) < 0)	/* until the test is done with that */
+		usleep(50000);
 	i = 0;
 	while(p9win_event(w, &e)){
 		if(e.type == P9mouse){

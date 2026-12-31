@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -79,8 +80,25 @@ func rforkMain(args []string) error {
 			AmbientCaps:                []uintptr{capSysAdmin},
 		}
 	}
-	if err := cmd.Run(); err != nil {
+	// We only wait, but who started us knows our pid and not the command's: what
+	// it is told by a signal goes on to it. A terminal's ^C and ^\ it has got too.
+	sig := make(chan os.Signal, 8)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGINT, syscall.SIGQUIT)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		for s := range sig {
+			if s != syscall.SIGINT && s != syscall.SIGQUIT {
+				cmd.Process.Signal(s)
+			}
+		}
+	}()
+	if err := cmd.Wait(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
+			if st, ok := ee.Sys().(syscall.WaitStatus); ok && st.Signaled() {
+				os.Exit(128 + int(st.Signal())) // as a shell says it
+			}
 			os.Exit(ee.ExitCode())
 		}
 		return err
