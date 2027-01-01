@@ -65,7 +65,7 @@ func run(file string, args []string) error {
 		"clone": h.clone, "close": h.close, "picture": h.picture,
 		"read": h.read, "write": h.write, "listen": h.listen, "after": h.after, "spawn": h.spawn,
 		"follow": h.follow, "json": h.json, "width": h.width, "line": h.line, "lines": h.lines,
-		"imagesize": h.imagesize, "shot": h.shot, "words": h.words, "icon": h.icon,
+		"imagesize": h.imagesize, "shot": h.shot, "words": h.words, "icon": h.icon, "files": h.files,
 	} {
 		sys.RawSetString(name, L.NewFunction(func(L *lua.LState) int {
 			n, err := f(L)

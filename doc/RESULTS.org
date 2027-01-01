@@ -1727,3 +1727,13 @@ What they have in common: two sides that each pass their tests, and an error bet
   again with the same content showed none. So the GPU (AMD, Mesa) or its driver now and then leaves a few out. The test takes
   up to 16 such pixels once, if the screen is right, and says so; a blur that is wrong is more, and stays.
 - Not tested: a tap of Alt that wakes the monitors (=kms.c=, by reading only), as no test has a keyboard there.
+
+** Which file: /wm/choose, and the portals (2027-01-01; headless only, tty2 untried)
+
+- Browsers and other programs ask the desktop for a file by D-Bus (=org.freedesktop.portal.Desktop=). p9session answers, and asks by
+  files: =/wm/choose=, shown by =p9ui :choose=. xdg-desktop-portal and one of its backends aren't needed for that.
+- It works with a real GTK 4 program (zenity 4.2, =GTK_USE_PORTAL=1=): open, save, and cancel. Cancel crashed zenity at first: GTK
+  reads =uris= in any answer, also where there is nothing. So it is always there now, empty.
+- GTK writes that =org.freedesktop.portal.Inhibit= isn't there, and goes on. Firefox and Chromium are untried.
+- An answer goes only to the program that asked, and only that one can take its question back. If it leaves the bus, its window goes.
+- Sharing the screen needs a PipeWire stream, so it isn't a matter of files alone, and isn't done.

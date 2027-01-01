@@ -20,7 +20,7 @@ var Init string
 //go:embed greet.lua
 var Greet []byte
 
-//go:embed bar.lua calendar.lua clip.lua lock.lua login.lua menu.lua notes.lua osd.lua power.lua
+//go:embed bar.lua calendar.lua choose.lua clip.lua lock.lua login.lua menu.lua notes.lua osd.lua power.lua
 //go:embed quick.lua settings.lua shot.lua switch.lua wall.lua
 var UI embed.FS
 

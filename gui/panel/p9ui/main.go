@@ -11,6 +11,7 @@
 //	p9ui :switch ID...      the windows, small
 //	p9ui :shot              a picture of the screen, or of a part
 //	p9ui :settings          colours, wallpaper, monitors, mouse, idle times
+//	p9ui :choose            which file? For programs, and for scripts
 //	p9ui :login             the login screen, for p9greet
 //	p9ui :lock              the lock screen's looks; p9wm does the locking
 //	p9ui -lib               print the Lua library, to see what there is
@@ -116,6 +117,7 @@ Built in; p9ui :menu -h, and so on, says more about one:
   :switch ID... the windows, small, to choose one
   :shot         a picture of the screen, a window or a part
   :settings     colours, wallpaper, monitors, mouse, when it locks and goes off
+  :choose       which file? For programs that ask, and for scripts
   :login        the login screen, for p9greet
   :lock         the lock screen's looks; p9wm does the locking
 `

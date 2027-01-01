@@ -264,6 +264,19 @@ dbus-daemon --session --nofork --address=unix:path=$XDG_RUNTIME_DIR/bus
 =gui/session/p9session/media.go=). =/wm/clip= is what was in the snarf buffer: =list=, and =use ID= to =ctl= (=clip.go=). It is
 only in memory, and what a password manager copies isn't in it, if it says so as KeePassXC does.
 
+=/wm/choose= is how a program asks which file: it writes what it wants to =ask= and reads the paths (the top of
+=gui/session/p9session/choose.go=). warren is told =do choose N= and starts =p9ui :choose N=; a policy that doesn't know it gets that
+one from p9session, 3 seconds later. Scripts ask by =f=$(p9ui :choose)= (=p9ui :choose -h=).
+
+#+begin_example
+exec 3<>/wm/choose/ask; echo 'title Which picture?' >&3; cat <&3
+#+end_example
+
+Programs that know only D-Bus get there by its portals (=portal.go=): =FileChooser=, and =Settings= (dark or light and the accent,
+from =/wm/settings=) and =Screenshot= (=p9ui :shot=: the user marks it). Most ask the portal only if told to: =GTK_USE_PORTAL=1=, and in
+Firefox =widget.use-xdg-desktop-portal.file-picker= = 1. p9session has the name =org.freedesktop.portal.Desktop= then, so what else
+xdg-desktop-portal does (=OpenURI=, =Print=, =ScreenCast=) isn't there; if that runs already, it stays and ours wait.
+
 A new service in Go: package =wmsrv= does all but the files.
 
 =/wm/session= keeps the desktop's programs running (its

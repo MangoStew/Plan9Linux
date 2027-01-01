@@ -50,6 +50,7 @@ type settings struct {
 	dir                string
 	palette, wallpaper []string // the theme's: the first that exists
 	wm                 *wmsrv.WM
+	changed            func() // after new colours; may be nil
 
 	mu     sync.Mutex // the files in dir
 	events wmsrv.Events
@@ -165,6 +166,9 @@ func (s *settings) putColors(m string) error {
 		log.Printf("p9wm: %v", err)
 	}
 	s.events.Send("colors")
+	if s.changed != nil {
+		go s.changed()
+	}
 	return nil
 }
 

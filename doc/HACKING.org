@@ -84,6 +84,7 @@ it doesn't move.
 - =gui/panel/p9ui/carry.go=: drag and drop between canvases. =gui/lua/widgets.lua=: the widgets, in Lua.
   =gui/lua/modules.lua=: the bar's battery, Wi-Fi, volume and so on; it reads =/sys= and =/proc=, and asks the usual programs.
 - =gui/session/p9session/idle.go=, =light.go=: dim, lock, screen off, suspend; =clip.go=, =media.go=: =/wm/clip=, =/wm/media=.
+- =gui/session/p9session/choose.go=, =portal.go=: =/wm/choose=, and D-Bus's portals, which ask there.
 - =gui/session/p9session/tray.go=, =dbus.go=: =/wm/tray=, and what D-Bus it takes, by godbus.
 - =gui/p9wm/services.go=, =gui/wmsrv=: other programs' trees in =/wm=: =gui/session/p9session=
   (=notify.go=, =notifybus.go=, =settings.go=, the rest is =/wm/session=). The lock: =gui/p9wm/lock.go=, =gui/session/p9auth=; its looks:

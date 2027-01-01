@@ -5,7 +5,8 @@
 -- Wayland programs can paste it.
 --
 --	p9ui :shot screen, p9ui :shot window	without asking
---	-delay SECONDS	before it is taken; -file NAME; -quiet: no notification
+--	-delay SECONDS	before it is taken; -file NAME; -quiet: no notification;
+--	-nopaste: only a file
 
 local opt = { delay = 0 }
 do
@@ -14,11 +15,12 @@ do
 		local a = arg[i]
 		if a == "screen" or a == "window" then opt.what = a
 		elseif a == "-quiet" then opt.quiet = true
+		elseif a == "-nopaste" then opt.nopaste = true
 		elseif (a == "-delay" or a == "-file") and arg[i + 1] then
 			i = i + 1
 			opt[a:sub(2)] = a == "-delay" and (tonumber(arg[i]) or 0) or arg[i]
 		else
-			io.stderr:write("usage: p9ui :shot [screen | window] [-delay SECONDS] [-file NAME] [-quiet]\n")
+			io.stderr:write("usage: p9ui :shot [screen | window] [-delay SECONDS] [-file NAME] [-quiet] [-nopaste]\n")
 			os.exit(2)
 		end
 		i = i + 1
@@ -60,7 +62,7 @@ local function take(t)
 		io.stderr:write("p9ui :shot: ", tostring(h), "\n")
 		os.exit(1)
 	end
-	if file:sub(1, 1) == "/" then pcall(wm.write, "ctl", "image " .. file) end	-- to paste
+	if file:sub(1, 1) == "/" and not opt.nopaste then pcall(wm.write, "ctl", "image " .. file) end	-- to paste
 	if not opt.quiet then pcall(wm.write, "notify/send", ("Screenshot, %d by %d\n%s"):format(w, h, file)) end
 	quit()
 end

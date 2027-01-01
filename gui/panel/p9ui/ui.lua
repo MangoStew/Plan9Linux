@@ -19,6 +19,9 @@
 --	json(text)		what it says, as a table
 --	textwidth(words, { size, font })
 --	imagesize(file)		its width and height; or nil, and what is wrong with it
+--	files(dir, { "*.png" }, hidden)	what is in dir, the folders first, each { name, dir,
+--				size, time }, and of the files only such; or nil, and what is
+--				wrong. hidden: also what begins with a dot
 --	require "widgets"	buttons, text fields, lists, menus...: see gui/lua/widgets.lua
 --	require "modules"	battery, Wi-Fi, volume...: see gui/lua/modules.lua
 --	theme			colours: bg fg dim border accent ink urgent, and font
@@ -342,7 +345,7 @@ end
 function every(ms, fn) return after(ms, fn, ms) end
 function cancel(id) timers[id] = nil end
 
-spawn = sys.spawn
+spawn, files = sys.spawn, sys.files
 function quit() os.exit(0) end
 
 -- The words after an event are the modifiers held.

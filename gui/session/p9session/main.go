@@ -2,8 +2,9 @@
 // p9wm's /wm (gui/p9wm/services.go): /wm/notify, the notifications (notify.go);
 // /wm/tray, other programs' icons for the bar (tray.go);
 // /wm/media, what plays (media.go); /wm/clip, what was in the snarf buffer
-// (clip.go); /wm/settings, colours and wallpaper (settings.go); and /wm/session, which keeps
-// the desktop's programs running, and locks and ends it:
+// (clip.go); /wm/choose, which file a program may have (choose.go); /wm/settings,
+// colours and wallpaper (settings.go); and /wm/session, which keeps the
+// desktop's programs running, and locks and ends it:
 //
 //	ctl        lock | logout | idle MINUTES | restart NAME | stop NAME | start NAME
 //	state      locked or unlocked
@@ -23,10 +24,11 @@
 //
 //	p9session [-only NAME,...] [COMMAND...]
 //
-// -only: these of session, settings, notify, clip, tray, media and dbus, which
-// is D-Bus's notifications in notify. tray, media and dbus are without it only for p9run's own
-// p9wm: another mustn't take the icons and notifications of the desktop it is
-// in. Without session nothing locks,
+// -only: these of session, settings, notify, clip, choose, tray, media, dbus,
+// which is D-Bus's notifications in notify, and portal, D-Bus's questions in
+// choose and more (portal.go). Without it tray, media, dbus and portal are only
+// for p9run's own p9wm: another mustn't take the icons and notifications of the
+// desktop it is in. Without session nothing locks,
 // and no COMMAND is run: for a p9wm in a window, say.
 //
 // Each COMMAND, and each line of ~/.config/p9wm/session/run, is a shell
@@ -289,7 +291,7 @@ func (s *session) own() {
 const help = `usage: p9session [-only NAME,...] [COMMAND...]
 
 What a p9wm desktop has beside its window manager, as files in /wm: notify,
-settings, tray, media, clip and session, which locks, logs out and keeps programs running. warren
+settings, tray, media, clip, choose and session, which locks, logs out and keeps programs running. warren
 starts it.
 
 Each COMMAND, and each line of ~/.config/p9wm/session/run, is a shell command
@@ -299,7 +301,7 @@ to keep running. p9msg -w session/ctl lock, logout or idle MINUTES tells it what
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("p9session: ")
-	names := []string{"notify", "settings", "session", "tray", "dbus", "media", "clip"}
+	names := []string{"notify", "settings", "session", "tray", "dbus", "media", "clip", "choose", "portal"}
 	only := flag.String("only", strings.Join(names, ","), "which of these to be")
 	usage.Parse(help)
 	want := map[string]bool{}
@@ -312,10 +314,13 @@ func main() {
 	explicit := false
 	flag.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "only" })
 	if srv := os.Getenv("P9SRV"); !explicit && (srv == "" || os.Getenv("P9WM_SESSION") != srv) {
-		want["tray"], want["dbus"], want["media"] = false, false, false
+		want["tray"], want["dbus"], want["media"], want["portal"] = false, false, false, false
 	}
 	if explicit && want["dbus"] && !want["notify"] {
 		log.Fatal("dbus needs notify")
+	}
+	if explicit && want["portal"] && !want["choose"] {
+		log.Fatal("portal needs choose")
 	}
 	s := &session{after: times{lock: defaultIdle, off: defaultOff}, reidle: make(chan struct{}, 1)}
 	var clips clips
@@ -364,6 +369,11 @@ func main() {
 	full, view := n.trees()
 	serve("notify", full, view)
 	set := newSettings(w)
+	files := newChooser(w, set)
+	if want["portal"] {
+		go onBus("portal", newPortal(files, set).watch)
+	}
+	serve("choose", files, files.view())
 	serve("settings", set.tree(true), set.tree(false))
 	if want["tray"] {
 		t := newTray()

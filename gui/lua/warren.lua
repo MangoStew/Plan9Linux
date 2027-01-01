@@ -1118,6 +1118,11 @@ local function devices()
 	if next(places) then wm.arrange(places) end
 end
 
+function commands.choose(id)	-- p9session: a program asks which file
+	id = tostring(id):match("^%d+$")
+	if id then wm.spawn("p9ui :choose " .. id .. " " .. theme()) end
+end
+
 function commands.settings()	-- p9session, after it wrote the file
 	colours()
 	warren.restyle()
@@ -1169,7 +1174,7 @@ function warren.start()
 		wm.spawn("sh -c 'p9msg -r " .. is .. " >/dev/null 2>&1 || exec p9session" .. args .. "'")
 	end
 	if warren.session and srv and os.getenv("P9WM_SESSION") == srv then
-		services("session/state", warren.notify and "" or " -only session,settings,tray,dbus,media,clip")
+		services("session/state", warren.notify and "" or " -only session,settings,tray,dbus,media,clip,choose,portal")
 	elseif warren.notify then
 		services("notify/log", " -only notify")
 	end
