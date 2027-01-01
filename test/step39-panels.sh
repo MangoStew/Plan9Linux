@@ -2,6 +2,7 @@
 # Step-39 test, headless: warren's panels (p9ui :notes, :quick, :calendar, :clip,
 # :switch, :shot, :settings), alt-tab, and the files that they show.
 #   ./dev.sh ./build.sh && ./dev.sh test/step39-panels.sh
+# BUS=own: with p9session as the D-Bus bus, and no dbus-daemon.
 cd "$(dirname "$0")/.." || exit 1
 for i in dbus-daemon go; do command -v $i >/dev/null || { echo "SKIP: no $i"; exit 0; }; done
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
@@ -42,7 +43,12 @@ printf 'screen 1.25\n' >$T/cfg/p9wm/settings/scale
 printf 'screen 99999999999999999999 0\n' >$T/cfg/p9wm/settings/arrange	# nobody can read that
 export TMPDIR="$T/a b"; mkdir -p "$T/a b" $T/a; echo mine >$T/a/file
 echo "<busconfig><type>session</type><listen>$DBUS_SESSION_BUS_ADDRESS</listen><auth>EXTERNAL</auth><policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>" >"$T/bus.conf"
-dbus-daemon --config-file="$T/bus.conf" --nofork 2>"$T/bus.log" & PIDS="$PIDS $!"
+if [ "$BUS" = own ]; then	# p9session is the bus
+	export DBUS_SESSION_BUS_ADDRESS=unix:path=$T/run/bus
+	sed -i "s/^warren.keys/warren.bus = true; &/" "$T/init.lua"
+else
+	dbus-daemon --config-file="$T/bus.conf" --nofork 2>"$T/bus.log" & PIDS="$PIDS $!"
+fi
 p9wm -b headless -gpu off -size 1200x800 -wl -auth $T/auth -init "$T/init.lua" -term 'sleep 600' 2>"$T/log" & P=$!
 waitfor 'p9msg -r clip/list && p9msg -r notify/state && p9msg -r media/state' || { cat $T/log; exit 1; }
 c -f event >$T/ev & PIDS="$PIDS $!"

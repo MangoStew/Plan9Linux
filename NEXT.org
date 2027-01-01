@@ -139,8 +139,9 @@ What is being worked on. Code map, pitfalls, decisions: =doc/HACKING.org=. Desig
      program, =widget.use-xdg-desktop-portal.file-picker= = 1 in Firefox's =about:config=, then open and save a file;
    - share the screen (=ScreenCast=): it takes a PipeWire stream, which nothing here makes. Others' portals can't do it under
      p9wm either, as p9wl has no screencopy. p9wl on wlroots (1c5) could have that;
-   - last, p9session listens at =$XDG_RUNTIME_DIR/bus= itself, so that programs that only know D-Bus reach the files without a
-     dbus-daemon. godbus reads and writes the messages; names, match rules, passing on and starting services are ours to write.
+   - [X] p9session is the session bus itself (=gui/session/msgbus=), with =warren.bus = true=: no dbus-daemon. Off until it has been
+     used. Headless only (steps 39 and 40 with =BUS=own=), tty2 untried. To try there: that line in =init.lua=, dbus-daemon's out of
+     =~/.config/p9wm/session/run=, and no =$DBUS_SESSION_BUS_ADDRESS=; then a browser, a chat, a player, for some days.
      The system bus (logind, NetworkManager, bluez) is another's, and stays.
 - [ ] 1c7. The screen dims, goes off and wakes (=k_power= in =kms.c=, =idle.go=), on tty2 (needs you): =p9msg -w session/ctl idle 1=, =off
    2=, wait; a key wakes it and isn't typed; the same locked (off after one minute); =suspend 3=; a film keeps it on; two monitors;

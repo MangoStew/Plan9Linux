@@ -2,6 +2,7 @@
 # Step-40 test, headless: which file? p9ui :choose, /wm/choose, and the portals
 # that browsers ask by D-Bus (gui/session/p9session/{choose,portal}.go).
 #   ./dev.sh ./build.sh && ./dev.sh test/step40-choose.sh
+# BUS=own: with p9session as the D-Bus bus, and no dbus-daemon.
 cd "$(dirname "$0")/.." || exit 1
 for i in dbus-daemon go; do command -v $i >/dev/null || { echo "SKIP: no $i"; exit 0; }; done
 T=$(mktemp -d "${TMPDIR:-/tmp}/p9wm.XXXXXX")
@@ -45,7 +46,12 @@ warren.wallpaper, warren.lock = false, false
 warren.keys() warren.start()
 X2
 echo "<busconfig><type>session</type><listen>$DBUS_SESSION_BUS_ADDRESS</listen><auth>EXTERNAL</auth><policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>" >"$T/bus.conf"
-dbus-daemon --config-file="$T/bus.conf" --nofork 2>"$T/bus.log" & PIDS="$PIDS $!"
+if [ "$BUS" = own ]; then	# p9session is the bus
+	export DBUS_SESSION_BUS_ADDRESS=unix:path=$T/run/bus
+	sed -i "s/^warren.keys/warren.bus = true; &/" "$T/init.lua"
+else
+	dbus-daemon --config-file="$T/bus.conf" --nofork 2>"$T/bus.log" & PIDS="$PIDS $!"
+fi
 p9wm -b headless -gpu off -size 1200x800 -init "$T/init.lua" -term 'sleep 600' 2>"$T/log" & P=$!
 waitfor "$W ls choose && p9msg -r settings/colors && drawn screen" || waitfor "$W ls choose" || { cat $T/log; exit 1; }
 

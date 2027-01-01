@@ -1737,3 +1737,13 @@ What they have in common: two sides that each pass their tests, and an error bet
 - GTK writes that =org.freedesktop.portal.Inhibit= isn't there, and goes on. Firefox and Chromium are untried.
 - An answer goes only to the program that asked, and only that one can take its question back. If it leaves the bus, its window goes.
 - Sharing the screen needs a PipeWire stream, so it isn't a matter of files alone, and isn't done.
+
+** p9session as the D-Bus session bus (2027-01-01; headless only, tty2 untried)
+
+- =gui/session/msgbus=, 1450 lines without tests: names and who waits for them, match rules, files in messages, services that start when they
+  are called, monitors. godbus is a client only; it encodes what the bus itself says, and decodes arguments for rules that ask for one.
+- The same tests pass on it and on dbus-daemon: p9session's own, and steps 39 and 40 (=BUS=own=). dbus-send, dbus-monitor, gdbus and
+  zenity (GTK 4) work on it.
+- One that doesn't read is cut off at 128 MB; it holds nobody up. A program that goes with calls unanswered: who called is told.
+- Random messages (7 million, =go test -fuzz=) found one mistake: a number of files that no message can have asked for that much memory.
+- Off by default: a mistake there takes all programs on the bus along.

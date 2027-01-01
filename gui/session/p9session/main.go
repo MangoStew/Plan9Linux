@@ -22,7 +22,7 @@
 // A program in a window of its own namespace (p9wm -ns) has state and event
 // only.
 //
-//	p9session [-only NAME,...] [COMMAND...]
+//	p9session [-bus] [-only NAME,...] [COMMAND...]
 //
 // -only: these of session, settings, notify, clip, choose, tray, media, dbus,
 // which is D-Bus's notifications in notify, and portal, D-Bus's questions in
@@ -30,6 +30,8 @@
 // for p9run's own p9wm: another mustn't take the icons and notifications of the
 // desktop it is in. Without session nothing locks,
 // and no COMMAND is run: for a p9wm in a window, say.
+//
+// -bus: if there is no D-Bus session bus, be it (bus.go).
 //
 // Each COMMAND, and each line of ~/.config/p9wm/session/run, is a shell
 // command, whose name is its first word's last part. One that fails is
@@ -288,7 +290,7 @@ func (s *session) own() {
 	}
 }
 
-const help = `usage: p9session [-only NAME,...] [COMMAND...]
+const help = `usage: p9session [-bus] [-only NAME,...] [COMMAND...]
 
 What a p9wm desktop has beside its window manager, as files in /wm: notify,
 settings, tray, media, clip, choose and session, which locks, logs out and keeps programs running. warren
@@ -303,6 +305,7 @@ func main() {
 	log.SetPrefix("p9session: ")
 	names := []string{"notify", "settings", "session", "tray", "dbus", "media", "clip", "choose", "portal"}
 	only := flag.String("only", strings.Join(names, ","), "which of these to be")
+	bus := flag.Bool("bus", false, "be the D-Bus session bus, if there is none")
 	usage.Parse(help)
 	want := map[string]bool{}
 	for _, n := range strings.Split(*only, ",") {
@@ -360,6 +363,12 @@ func main() {
 					log.Printf("%s: %v", name, err)
 				}
 			})
+		}
+	}
+	if *bus {
+		want["bus"] = true
+		if b := startOwnBus(want); b != nil {
+			serve("bus", b, nil)
 		}
 	}
 	n := &notes{wm: w}

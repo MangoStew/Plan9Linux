@@ -260,6 +260,10 @@ warren's bar does, unless =warren.tray= is false. It takes a D-Bus session bus, 
 dbus-daemon --session --nofork --address=unix:path=$XDG_RUNTIME_DIR/bus
 #+end_example
 
+Or p9session is that bus itself, with =warren.bus = true= in =init.lua= (=p9session -bus=): then that line must go. =p9msg -r bus/names=
+says who is on it. It also starts services, by their files in =dbus-1/services=. If p9session ends, so does the bus, and many GTK
+programs end with it. New, so off.
+
 =/wm/media= is what plays, by MPRIS on the same bus: =state= is JSON, =ctl= takes =toggle=, =next=, =seek 10= and so on (the top of
 =gui/session/p9session/media.go=). =/wm/clip= is what was in the snarf buffer: =list=, and =use ID= to =ctl= (=clip.go=). It is
 only in memory, and what a password manager copies isn't in it, if it says so as KeePassXC does.

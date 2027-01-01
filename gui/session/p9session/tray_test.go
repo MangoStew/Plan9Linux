@@ -19,6 +19,16 @@ import (
 
 // startBus gives the socket of a bus of our own.
 func startBus(t *testing.T) string {
+	if os.Getenv("P9_TEST_BUS") == "own" {
+		sock := filepath.Join(t.TempDir(), "bus")
+		l, err := listenBus(sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go newBus(sock).Serve(l)
+		t.Cleanup(func() { l.Close() })
+		return sock
+	}
 	prog, err := exec.LookPath("dbus-daemon")
 	if err != nil {
 		t.Skip("no dbus-daemon")
